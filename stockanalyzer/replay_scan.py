@@ -33,6 +33,7 @@ import time
 import pandas as pd
 
 from stockanalyzer import replay
+from stockanalyzer.data.market_session import last_bar_clock
 from stockanalyzer.db import sandbox
 
 _PKG = Path(__file__).resolve().parent
@@ -198,7 +199,7 @@ def summarize(sess: replay.ReplaySession, db: Path) -> DayResult:
         block_reason=reason, block_bars=n_blocked,
         clocks=tuple(b.clock for b in sess.bars),
         closes=tuple(round(b.close, 4) for b in sess.bars),
-        complete=last.clock >= replay.REPLAY_END,
+        complete=last.clock >= min(replay.REPLAY_END, last_bar_clock(sess.day)),
     )
 
 

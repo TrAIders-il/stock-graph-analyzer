@@ -8,7 +8,8 @@ For every regular-session bar of every ticker-day it rebuilds the as-of context
 (today's bars up to that bar, yesterday's session, today's pre-market, daily bars
 before today) and asks each variant's ``signal``. The first fire per variant per
 day is the trade. It is judged stop-first over the rest of the session and
-flattened at the 15:55 bar close (``replay.judge_intraday``, the same judge as the
+flattened at the last regular bar's close, 15:55 or 12:55 on an early close
+(``replay.judge_intraday``, the same judge as the
 day-trade backtest and the replay), minus a flat per-share round-trip spread.
 
 Read the output with the guardrails in ``algolab/LEARNINGS.md``: distinct days,
@@ -24,13 +25,15 @@ import pandas as pd
 
 from stockanalyzer import replay
 from stockanalyzer.analysis import asof
+from stockanalyzer.data.market_session import regular_bars, regular_slots
 from stockanalyzer.data.schema import Timeframe
 
 from . import SETUPS
 from .base import SetupContext, SetupDecision
 
 SPREAD_PER_SHARE = 0.02     # round trip, the flat cost the book charges (store/manage)
-MIN_SESSION_BARS = 60       # of 78; fewer = half-day or an illiquid tape, skipped
+MIN_SESSION_BARS = 60       # of 78; fewer = an illiquid tape, skipped
+FULL_SESSION_SLOTS = 78     # 5-min bars in a 09:30-16:00 session
 HISTORY_SESSIONS = 14       # prior sessions handed to setups as ``ctx.history``
 MARKET = "QQQ"              # the market proxy handed to setups as ``ctx.market``
 _PRE_START = "04:00"
@@ -59,7 +62,14 @@ def fund_sign(ticker: str) -> int:
 
 
 def _regular(bars: pd.DataFrame) -> pd.DataFrame:
-    return bars.between_time(asof.REG_START, asof.REG_END, inclusive="left")
+    return regular_bars(bars)
+
+
+def enough_bars(sess: pd.DataFrame, day) -> bool:
+    """The session traded at least 60/78 of its scheduled 5-min bars. An early-close
+    day (42 slots) is judged on its own slots, the way the live setup bots judge
+    coverage on the bars so far (``setup_bots.MIN_COVERAGE``)."""
+    return len(sess) >= MIN_SESSION_BARS * regular_slots(day) / FULL_SESSION_SLOTS
 
 
 def history_before(i5: pd.DataFrame, days: list, i: int,
@@ -120,7 +130,7 @@ def run_day(hist: dict, i: int, variants: list[tuple], spread: float = SPREAD_PE
     day = days[i]
     allbars = asof.day_bars(i5, day)
     sess = _regular(allbars)
-    if len(sess) < MIN_SESSION_BARS:
+    if not enough_bars(sess, day):
         return []
     pre = allbars.between_time(_PRE_START, asof.REG_START, inclusive="left")
     prev = _regular(asof.day_bars(i5, days[i - 1])) if i > 0 else None

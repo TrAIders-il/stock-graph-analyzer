@@ -23,7 +23,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from ..data.market_session import _to_et
+from ..data.market_session import _to_et, regular_mask
 from ..session import market_phase
 from ..analysis.daycard import DayCard
 from ..analysis.signals import Direction
@@ -102,10 +102,7 @@ def median_bar_range(intraday_df: pd.DataFrame | None) -> float | None:
     """Median high-low of the frame's regular-session bars (the noise of one bar)."""
     if intraday_df is None or not len(intraday_df):
         return None
-    idx = pd.DatetimeIndex(intraday_df.index)
-    wall = idx.tz_convert("America/New_York") if idx.tz is not None else idx
-    hhmm = wall.strftime("%H:%M")
-    reg = intraday_df[(hhmm >= "09:30") & (hhmm < "16:00")]
+    reg = intraday_df[regular_mask(intraday_df.index)]
     if not len(reg):
         return None
     med = float((reg["high"] - reg["low"]).median())

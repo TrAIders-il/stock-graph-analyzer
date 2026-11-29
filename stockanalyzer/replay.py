@@ -30,6 +30,7 @@ from stockanalyzer.analysis import asof
 from stockanalyzer.setups import SETUPS, orb, reversal
 from stockanalyzer.setups.base import SetupContext, SetupDecision
 from stockanalyzer.analysis.daycard import DayCard, build_day_card
+from stockanalyzer.data.market_session import regular_bars
 from stockanalyzer.data.schema import Timeframe, validate_ohlcv
 from stockanalyzer.db.sandbox import sandbox_book
 from stockanalyzer.explain import snapshot
@@ -390,17 +391,16 @@ def _setup_reads(i5, daily_y1, day, prev_close, sess_full, bars: list,
     pre-market, daily bars before today, the market proxy), so a replayed setup trade
     matches the harness's. Live bots build the same context from the radar's frames
     in ``stockanalyzer.setup_bots``."""
-    from stockanalyzer.setups.harness import (MIN_SESSION_BARS,  # harness imports replay
+    from stockanalyzer.setups.harness import (enough_bars,  # harness imports replay
                                               history_before, market_day)
-    if not SETUPS or not bars or len(sess_full) < MIN_SESSION_BARS:
+    if not SETUPS or not bars or not enough_bars(sess_full, day):
         return bars
     variants = [(m, cfg) for m in SETUPS.values() for cfg in m.VARIANTS]
     allday = asof.day_bars(i5, day)
     pre = allday.between_time("04:00", asof.REG_START, inclusive="left")
     tdays = asof.trading_days(i5)
     prior = [d for d in tdays if d < day]
-    prev = (asof.day_bars(i5, prior[-1]).between_time(
-        asof.REG_START, asof.REG_END, inclusive="left") if prior else None)
+    prev = regular_bars(asof.day_bars(i5, prior[-1])) if prior else None
     dly = (daily_y1[asof.naive_dates(daily_y1.index) < day]
            if daily_y1 is not None else None)
     history = history_before(i5, tdays, tdays.index(day)) if day in tdays else None
@@ -426,8 +426,7 @@ def precompute_day(i5, i30, daily, day, prev_close, ticker: str = "",
     """
     day = pd.Timestamp(day).normalize()
     daily = daily_for_day(daily, day)
-    sess_full = asof.day_bars(i5, day).between_time(
-        asof.REG_START, asof.REG_END, inclusive="left")
+    sess_full = regular_bars(asof.day_bars(i5, day))
     if sess_full.empty:
         return ReplaySession(ticker, day, prev_close, None, (), sess_full)
 
