@@ -100,6 +100,8 @@ again without materially more data:**
 | H15 | **The double bottom earns only in a range** (5-min ADX(14) < 20). | 2026-11-10, in-sample split: ADX < 20 +0.22 R (73 trades / 42 dates, both halves > 0); 20–30 −0.01 R; ≥ 30 −0.02 R. | **Collecting**: variant `xfade-chop`, live bot since 2026-11-25. | Sessions after 2026-10-30 only: > 0 at ≥ 100 dates and without the best date (H8's rule). |
 | H16 | **Momentum entries need the market on their side**: Silver Bullet when QQQ is on the trade's side of its open. | 2026-11-10, in-sample split on the median of 8 peers: `sb-am-bias` +0.87 R (21) vs +0.18 R (26); `bot-gap-fixed` +0.14 vs −0.09. QQQ replaces the peer median in the variant (spec set before the first run). | **Collecting**: variant `sb-mkt`, live bot since 2026-11-25. | Sessions after 2026-10-30: > 0 at ≥ 50 dates (H9's rule). |
 | H18 | **Reversal stops sit inside the noise; a volatility stop plus a morning-only window turns the family**. | 2026-11-10, in-sample: median stop 0.6 of a 5-min bar range; entries before 11:00 +23.4 R (18) vs −7.3 R after (19) for `rev-strong-touch`. | **Collecting**: `rev-trend-vol`, `rev-strong-vol` in `REVERSAL_VARIANTS`, live bots since 2026-11-25. | Sessions after 2026-10-30: > 0 net of cost at ≥ 30 dates each. Kill a twin that is ≤ 0 there; its original (`rev-trend-confirm` / `rev-strong-touch`) is the control. Distinct from the fixed 0.5% / 1.0% stops in Ruled out. |
+| H19 | **Gap-fill reclaim (`gfr-2r`)**: after a ≥ +2% gap, a fill that holds the prior close and reclaims VWAP is support (Murphy ch. 4, role reversal). | 2026-11-29 screen, 18 tech tickers: latest 40 sessions +0.45 R (26 trades / 12 days, both halves > 0, null p < 0.005) but < 0 on ARM, LRCX, NBIS; holdout (20 before) −0.12 R (9 / 7). 11-27 alone is +10.7 R of +10.5 R over 60 sessions. **Failed its rule.** | **Backtest-only** (not in `LIVE_VARIANTS`). | Harness on sessions after 2026-11-27 only: keep if > 0 at ≥ 30 distinct dates and still > 0 without the best date; kill if ≤ 0 there. A sector-breadth filter (≥ 4 names firing the same morning) is a new variant, pre-registered before it is run. |
+| H20 | **Bull flag (`flag-mm`, `flag-2r`)**: a 5-min pole, a ≤ 50% flag, a pole-top break continues (Murphy ch. 6). | 2026-11-29 screen: −0.15 / −0.20 R (101 trades / 30 days), worse than the random-entry null (p = 1.0); holdout +0.07 / +0.08 R (69 / 17). **Failed its rule.** | **Backtest-only**; expected to be deleted. | Kill (delete the module) if still ≤ 0 on the 30 sessions after 2026-11-27. No threshold tweaks on these 60 sessions. |
 
 (H7 is reserved for the `rev-gapfill` proposal in `docs/plans/2026-10-21-sndk-snapshot-review.md`.)
 
@@ -652,3 +654,51 @@ trade's exit bar, so the linked-ticker rule refuses 3 overlapping trades instead
 idea-level view per setup; apply each hypothesis row's keep/kill rule on sessions
 after 2026-10-30 only. Kill `rev-strong-vol` / `rev-trend-vol` if ≤ 0 net of cost at
 30 dates; their originals are the control.
+
+### 2026-11-29 — two Murphy setups added backtest-only: gap-fill reclaim, bull flag (ALGORITHM CHANGE: setups added)
+
+**What changed (code):** `stockanalyzer/setups/gap_fill.py` (`gap_fill_reclaim`,
+variant `gfr-2r`) and `stockanalyzer/setups/bull_flag.py` (`bull_flag`, variants
+`flag-mm`, `flag-2r`), registered in `SETUPS`. Neither is in
+`setup_bots.LIVE_VARIANTS`: no live bot trades them. The harness, the replay's
+setups overlay and the A/B pick them up.
+
+**Why:** the user asked why no bot took the 2026-11-27 (Black Friday) semis rally
+and for the Murphy setups that would have. That day the semis gapped +3–9%, filled
+back to the 11-25 close by 09:45–10:05, held it and trended up. Every live bot had a
+reason to stand aside (Gap-and-Go: OR-high break after 11:30 or on rvol 1.0–1.4×;
+`rev-trend-*` and `sb-*`: daily trend/bias not up; `rev-strong-*`: the prior close is
+not a support candidate, so 1 confirmation; only `xfade-dbl-bottom` took AMD, +1 R).
+The two Murphy patterns that fit the day: a filled gap holding the old close as
+support (ch. 4, role reversal) and a flag after a vertical pole (ch. 6).
+
+**Spec and pass rule:** in each module's docstring, written before the first run;
+the setup-lab default rule (≥ 8 trades; avg net R > 0 in both halves, without the
+best day and on each underlying; then > 0 on the holdout).
+
+**Evidence** (harness, SOXX SMH NVDA AMD AVGO MU INTC SNDK TSM ARM MRVL LRCX AMAT
+SMCI SNXX SNDQ NBIZ NBIS; KLAC failed to download for the screen; $0.02/share):
+
+| Variant | Screen: latest 40 sessions | Null (200 reps) | Holdout: 20 before | Verdict |
+|---|---|---|---|---|
+| `gfr-2r` | +0.45 R, 26 trades / 12 days, halves +0.10 / +0.61, no best day +0.06; < 0 on ARM, LRCX, NBIS | +0.18 ± 0.09, p 0.000 | −0.12 R, 9 / 7 | fails (holdout, per-ticker) |
+| `flag-mm` | −0.15 R, 101 / 30, halves −0.56 / +0.23 | +0.27 ± 0.12, p 1.000 | +0.07 R, 69 / 17 | fails |
+| `flag-2r` | −0.20 R, 101 / 30 | +0.20 ± 0.10, p 1.000 | +0.08 R, 69 / 17 | fails |
+
+Over all 60 sessions `gfr-2r` is +10.5 R on 36 trades / 20 days, of which 11-27 is
++10.7 R (7 tickers); without that day it is ≈ −0.2 R. An off-repo screen of the same
+spec on 46 tech tickers × 60 sessions agreed: −0.03 R per trade on the 26 gap days
+other than 11-27. It is a sector-trend-day pattern (09-21, 10-21, 11-27 were the
+winning days, each with several names firing), not a per-ticker edge.
+Caveat: this branch predates the early-close fix (PR #33), so the harness still
+judges 11-27 exits on after-hours bars until 15:55.
+algo-gate (detection, `--history fast`) on `private/mbris/murphy-setups` vs
+`feat/main-safe-merge`: BLOCKED (setups added); frozen probes identical; real-history
+A/B **REGRESSION** by the whole-book rule, +6.32 -> -13.27 net R: `flag-mm` -9.36 R and
+`flag-2r` -9.34 R (42 trades each), `gfr-2r` -0.89 R (8); every existing bot unchanged.
+
+**Ruled out alongside (same study, do not repeat):** relaxing Gap-and-Go's rvol
+gate and stretching its window to 12:00 (−0.23 R per trade, 261 trades / 34 days);
+a QQQ-above-its-VWAP filter on the gap-fill entry (no improvement).
+
+**How we'll know:** H19 and H20 rows. Judge on sessions after 2026-11-27 only.

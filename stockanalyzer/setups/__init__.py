@@ -2,7 +2,7 @@
 
 - ``orb.py``        Gap-and-Go opening-range breakout (live bots ``bot-gap-*``).
 - ``reversal.py``   reversal-at-support family (live bots ``rev-*``).
-- ``silver_bullet.py``, ``double_bottom.py``  setups built on the shared contract
+- ``silver_bullet.py``, ``double_bottom.py``, ``gap_fill.py``, ``bull_flag.py``  setups built on the shared contract
   in ``base.py`` (``signal(SetupContext, cfg) -> SetupDecision``). ``harness.py``
   steps them bar by bar over real history. Since 2026-11-25 the variants named in
   ``stockanalyzer.setup_bots.LIVE_VARIANTS`` also trade as live bots, to collect data.
@@ -14,8 +14,8 @@ listed in ``SETUPS`` so the harness finds them; the
 A new setup or variant is backtest-only until it is added to ``LIVE_VARIANTS``;
 wiring one into the live bots is an algorithm change — its own [ALGO] PR.
 """
-from . import double_bottom, silver_bullet
+from . import bull_flag, double_bottom, gap_fill, silver_bullet
 
-SETUPS = {m.NAME: m for m in (silver_bullet, double_bottom)}
+SETUPS = {m.NAME: m for m in (silver_bullet, double_bottom, gap_fill, bull_flag)}
 
 __all__ = ["SETUPS"]
