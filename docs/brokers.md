@@ -13,6 +13,7 @@ stockanalyzer/brokers/
   ibkr.py      IBKRBroker: ib_async → IB Gateway
   alpaca.py    AlpacaBroker: alpaca-py → Alpaca REST
   router.py    copies virtual-book trades to the broker (not wired in yet)
+  poller.py    worker thread: checks each saved account, read-only, for the page
   __main__.py  python -m stockanalyzer.brokers check
 compose.broker.yaml   IB Gateway container + broker env for the worker
 ```
@@ -20,6 +21,32 @@ compose.broker.yaml   IB Gateway container + broker env for the worker
 **Status:** the interface, both connectors and the router are built and tested
 against stand-ins for the two libraries. Nothing in the app calls them yet.
 Connecting the router to the radar worker is the next step, as an `[ALGO]` PR.
+
+## The Broker page
+
+Top right, **🏦 Broker**. Each user connects one account and picks the bots that may
+trade on it.
+
+- **Connection:** IBKR, paper or live (live only for admins, and only when the server
+  sets `BROKER_ALLOW_LIVE=1`), the IBKR account id (optional), and under *Advanced*
+  where IB Gateway listens. Empty host / port / client id use the server's `IBKR_HOST`,
+  `IBKR_PORT`, `IBKR_CLIENT_ID`, so the same saved account works on the desktop
+  (`127.0.0.1:4002`) and in Docker (`ib-gateway:4004`). No password is stored: IB Gateway
+  holds the login.
+- **Status:** the radar worker checks each saved account every 60 s, and within ~5 s of
+  **Save** or **🔄 Check now**, and writes what it saw to `broker_status`: connected or
+  not (with what to do about it), cash, settled cash, buying power, equity, positions and
+  open orders. The page reads that row; the app itself never connects to the broker
+  (in Docker it can't: only `radar-worker` is on the `broker` network).
+- **Bots:** linked bots, max order $ and daily loss $ (at most the server's
+  `BROKER_MAX_ORDER_USD` / `BROKER_DAILY_LOSS_LIMIT_USD`), and the copy switch. Copying
+  also needs the server kill switch `BROKER_TRADING_ENABLED=1`
+  (`RouterSettings.from_account`). **Order sending is not wired in yet**: it comes as a
+  separate `[ALGO]` PR; until then the page only saves the choice.
+
+Code: `stockanalyzer/ui/broker.py` (page), `stockanalyzer/brokeraccounts.py` (validation,
+per-user API), `db/repositories/broker_accounts.py`, `brokers/poller.py` (worker thread,
+started in `radar_worker.main` beside the radar loop).
 
 ## The interface
 
