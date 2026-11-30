@@ -1,0 +1,63 @@
+# Broker overlay: IB Gateway for the IBKR connector. Off unless you add this file:
+#
+#   docker compose -f compose.yaml -f compose.broker.yaml up -d
+#
+# The gateway holds the IBKR login (IBC types the password). About once a week
+# IBKR asks for a 2FA approval on IBKR Mobile; until it is approved the
+# connector reports "NOT connected". See docs/brokers.md.
+#
+# Pin the image to a digest after the first pull (docs/brokers.md, "Pinning").
+services:
+  ib-gateway:
+    image: ghcr.io/gnzsnz/ib-gateway:stable
+    restart: unless-stopped
+    environment:
+      TWS_USERID: ${IBKR_USERNAME:?set IBKR_USERNAME in .env}
+      TWS_PASSWORD_FILE: /run/secrets/ibkr_password
+      TRADING_MODE: ${BROKER_MODE:-paper}
+      READ_ONLY_API: "no"
+      TWOFA_TIMEOUT_ACTION: restart
+      RELOGIN_AFTER_TWOFA_TIMEOUT: "yes"
+      AUTO_RESTART_TIME: "11:59 PM"
+      TIME_ZONE: America/New_York
+    secrets:
+      - ibkr_password
+    # No published ports: only containers on the broker network can reach the API.
+    networks:
+      - broker
+      - egress
+    security_opt:
+      - no-new-privileges:true
+
+  app:
+    build:
+      args:
+        # Versions checked against the connectors on 2026-11-29.
+        BROKER_EXTRAS: "ib_async==2.1.0 alpaca-py==0.45.0"
+
+  radar-worker:
+    environment:
+      BROKER: ${BROKER:-sim}
+      BROKER_MODE: ${BROKER_MODE:-paper}
+      BROKER_ALLOW_LIVE: ${BROKER_ALLOW_LIVE:-0}
+      BROKER_TRADING_ENABLED: ${BROKER_TRADING_ENABLED:-0}
+      BROKER_MIRROR_TRADERS: ${BROKER_MIRROR_TRADERS:-}
+      BROKER_MAX_ORDER_USD: ${BROKER_MAX_ORDER_USD:-300}
+      BROKER_DAILY_LOSS_LIMIT_USD: ${BROKER_DAILY_LOSS_LIMIT_USD:-30}
+      IBKR_HOST: ib-gateway
+      # The image relays paper on 4004 and live on 4003 to other containers.
+      IBKR_PORT: ${IBKR_PORT:-4004}
+      IBKR_CLIENT_ID: ${IBKR_CLIENT_ID:-17}
+      IBKR_ACCOUNT: ${IBKR_ACCOUNT:-}
+      ALPACA_API_KEY: ${ALPACA_API_KEY:-}
+      ALPACA_SECRET_KEY: ${ALPACA_SECRET_KEY:-}
+    networks:
+      - broker
+
+networks:
+  broker:
+    internal: true
+
+secrets:
+  ibkr_password:
+    file: ./secrets/ibkr_password.txt

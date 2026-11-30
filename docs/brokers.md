@@ -1,0 +1,125 @@
+# Brokers
+
+Real (or paper) order execution, behind one interface. Why IBKR first:
+`docs/decisions/2026-11-29-broker-choice.md`.
+
+## What's there
+
+```
+stockanalyzer/brokers/
+  base.py      Broker protocol, OrderRequest / BracketRequest, OrderStatus, Fill, errors
+  config.py    BrokerSettings (which broker) and RouterSettings (limits), from env
+  sim.py       SimBroker: in-memory, for tests, replays and dry runs
+  ibkr.py      IBKRBroker: ib_async → IB Gateway
+  alpaca.py    AlpacaBroker: alpaca-py → Alpaca REST
+  router.py    copies virtual-book trades to the broker (not wired in yet)
+  __main__.py  python -m stockanalyzer.brokers check
+compose.broker.yaml   IB Gateway container + broker env for the worker
+```
+
+**Status:** the interface, both connectors and the router are built and tested
+against stand-ins for the two libraries. Nothing in the app calls them yet.
+Connecting the router to the radar worker is the next step, as an `[ALGO]` PR.
+
+## The interface
+
+```python
+from stockanalyzer.brokers import get_broker, BracketRequest
+
+broker = get_broker()                       # from BROKER / BROKER_MODE
+broker.health()                             # Health(connected=..., detail=...)
+broker.place_bracket(BracketRequest("sa-ab12", "SNXX", qty=10,
+                                    stop_price=29.0, target_price=32.0))
+broker.modify_stop("sa-ab12-stop", 29.6)
+broker.cancel("sa-ab12-target")
+broker.get_order("sa-ab12")                 # OrderStatus | None
+```
+
+Rules every connector follows:
+- Orders are addressed by **our** `client_order_id`. Placing the same id twice
+  returns the existing order instead of sending a second one. Bracket legs are
+  `<id>-stop` and `<id>-target`.
+- Prices are rounded to the tick inside the connector ($0.01, or $0.0001 below $1).
+- Whole shares only.
+- Connectors execute or raise. Sizing, gates and limits live in the router and bots.
+- Errors: `BrokerUnavailable` (retry later: gateway down, weekly login pending),
+  `OrderRejected` (don't retry), `BrokerConfigError` (fix settings), `OrderNotFound`.
+
+## Switching broker
+
+Change `BROKER` in `.env` and restart the worker:
+
+| `BROKER` | Needs | Paper / live |
+|---|---|---|
+| `sim` (default) | nothing | in-memory |
+| `ibkr` | IB Gateway running and logged in | the Gateway's `TRADING_MODE` + `BROKER_MODE` |
+| `alpaca` | `ALPACA_API_KEY`, `ALPACA_SECRET_KEY` | paper keys with `BROKER_MODE=paper` |
+
+Live needs both `BROKER_MODE=live` and `BROKER_ALLOW_LIVE=1`; otherwise settings
+refuse to load.
+
+## Router settings (all off by default)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BROKER_TRADING_ENABLED` | `0` | master switch for copying trades |
+| `BROKER_MIRROR_TRADERS` | empty | comma list of bots to copy, e.g. `bot-gap-go` |
+| `BROKER_MAX_ORDER_USD` | `300` | order size cap; size = whole shares of `min(stake, cap)` |
+| `BROKER_DAILY_LOSS_LIMIT_USD` | `30` | no new entries once today's closed round trips lost this much |
+| `BROKER_ALLOW_OUTSIDE_RTH` | `0` | allow entries outside 09:30–16:00 ET |
+
+The router also refuses an entry it can't pay for with settled cash, and never
+raises: every call returns a `RouteResult` (`placed`, `modified`, `closed`,
+`skipped` or `failed` with a reason).
+
+## Local setup (Windows desktop, paper)
+
+1. Install the libraries: `.venv/Scripts/python.exe -m pip install ".[brokers]"`.
+2. Install IB Gateway from IBKR, log in with the **paper** username, and in
+   Configure → Settings → API → Settings: enable "ActiveX and Socket Clients",
+   untick "Read-Only API", port 4002, allow 127.0.0.1.
+3. Check it:
+
+```
+BROKER=ibkr BROKER_MODE=paper .venv/Scripts/python.exe -m stockanalyzer.brokers check
+```
+
+## NUC setup (Docker, paper)
+
+1. Put the IBKR **paper** username in `.env` as `IBKR_USERNAME` and the password in
+   `secrets/ibkr_password.txt` (the folder is git-ignored; `chmod 600` the file).
+2. Set `BROKER=ibkr` and `BROKER_MODE=paper` in `.env`.
+3. Start with the overlay. It also builds the image with the broker libraries:
+
+```bash
+docker compose -f compose.yaml -f compose.broker.yaml up -d --build
+docker compose -f compose.yaml -f compose.broker.yaml exec radar-worker \
+  python -m stockanalyzer.brokers check
+```
+
+4. Approve the login on IBKR Mobile when it asks (first start, then about weekly).
+
+The gateway publishes no ports; only containers on the internal `broker` network
+reach its API (paper 4004, live 4003).
+
+**Pinning:** after the first pull, replace `ghcr.io/gnzsnz/ib-gateway:stable` in
+`compose.broker.yaml` with the digest from
+`docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/gnzsnz/ib-gateway:stable`.
+
+## Adding another broker
+
+1. New file `stockanalyzer/brokers/<name>.py` with a class implementing every
+   method of `Broker`. Import the broker's library lazily, inside the class, and
+   raise `BrokerConfigError` with an install hint when it's missing.
+2. Map their order states to `OrderState`, and their errors to the four error types.
+3. Make `place` / `place_bracket` idempotent on `client_order_id`.
+4. Add the name to `BROKERS` in `config.py` and a branch in `get_broker`.
+5. Tests with a stand-in client, like `tests/test_broker_adapters.py`.
+
+## Known limits
+
+- IBKR: finding an order after a reconnect relies on `reqCompletedOrders`; check on
+  paper that a restart in the middle of a trade still finds the bracket legs.
+- Alpaca: confirm on paper that `get_order_by_client_id` returns a bracket's legs,
+  and that a replaced stop leg shows up in the parent's legs.
+- SimBroker fills stops at the stop price (no gaps) and ignores settlement.
