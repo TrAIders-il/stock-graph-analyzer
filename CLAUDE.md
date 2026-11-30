@@ -10,6 +10,14 @@ call is scoped by a keyword-only `user_id`. Indicators are hand-rolled in
 Intraday setups live one per file in `stockanalyzer/setups/`; to add one from an
 idea, use the `setup-lab` skill (`.claude/skills/setup-lab/SKILL.md`).
 
+## Brokers
+
+Real execution goes only through `stockanalyzer/brokers/` (`Broker` protocol;
+`sim`, `ibkr`, `alpaca` connectors; `router.py` copies virtual-book trades).
+Switch with `BROKER=...`; never import `ib_async` / `alpaca` elsewhere. Why IBKR:
+`docs/decisions/2026-11-29-broker-choice.md`; how-to: `docs/brokers.md`. Calling the
+router from bot paths changes how bots execute, so that is an `[ALGO]` change.
+
 ## Before changing the trading algorithm — READ `algolab/LEARNINGS.md`
 
 `algolab/` is the algorithm-development learning loop. Its job is to stop us
