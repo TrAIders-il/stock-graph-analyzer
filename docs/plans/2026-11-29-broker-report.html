@@ -1,0 +1,360 @@
+<title>Broker Choice for Israel</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+/* Layout: one reading column (~72ch) with wide tables that scroll inside their own box; verdict first, detail after. */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --fg: #17202b;
+  --muted: #5b6878;
+  --line: #dde2e9;
+  --accent: #0f6e7a;
+  --accent-soft: #e3f1f2;
+  --good: #1f7a45;
+  --warn: #9a6200;
+  --bad: #b2362b;
+  --good-soft: #e5f3ea;
+  --warn-soft: #fbf0dc;
+  --bad-soft: #f8e4e1;
+  --code-bg: #eef1f5;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11161d; --surface: #182029; --fg: #e4e9ef; --muted: #9aa7b6; --line: #2a3542;
+    --accent: #4fb8c4; --accent-soft: #163339; --good: #5cc38a; --warn: #e0a84a; --bad: #ef7d70;
+    --good-soft: #17301f; --warn-soft: #33280f; --bad-soft: #3a1d1a; --code-bg: #0d1218;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11161d; --surface: #182029; --fg: #e4e9ef; --muted: #9aa7b6; --line: #2a3542;
+  --accent: #4fb8c4; --accent-soft: #163339; --good: #5cc38a; --warn: #e0a84a; --bad: #ef7d70;
+  --good-soft: #17301f; --warn-soft: #33280f; --bad-soft: #3a1d1a; --code-bg: #0d1218;
+  color-scheme: dark;
+}
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 2rem 4rem;
+}
+main { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 2.75rem; }
+h1, h2, h3 { font-family: var(--font-display); line-height: 1.2; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(1.9rem, 4vw, 2.6rem); font-weight: 700; letter-spacing: -0.01em; }
+h2 { font-size: 1.45rem; font-weight: 600; }
+h3 { font-size: 1.08rem; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+section { display: flex; flex-direction: column; gap: 1rem; }
+.eyebrow { font-family: var(--font-mono); font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.lede { font-size: 1.12rem; color: var(--fg); }
+.meta { color: var(--muted); font-size: .9rem; }
+header { display: flex; flex-direction: column; gap: .75rem; border-bottom: 1px solid var(--line); padding-bottom: 1.5rem; }
+a { color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, .mono { font-family: var(--font-mono); font-size: .88em; }
+code { background: var(--code-bg); padding: .1em .35em; border-radius: 4px; }
+pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; overflow-x: auto; margin: 0; font-size: .82rem; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+
+.verdict { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 1.25rem 1.4rem; display: flex; flex-direction: column; gap: .9rem; }
+.picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: .75rem; }
+.pick { display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
+.pick .k { font-family: var(--font-mono); font-size: .72rem; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.pick .v { font-family: var(--font-display); font-weight: 600; font-size: 1.1rem; }
+
+.tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: .92rem; }
+th, td { text-align: left; vertical-align: top; padding: .65rem .8rem; border-bottom: 1px solid var(--line); }
+th { font-family: var(--font-mono); font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 500; background: var(--bg); }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.hl td { background: var(--accent-soft); }
+
+.pill { display: inline-block; font-family: var(--font-mono); font-size: .72rem; font-weight: 500; padding: .1rem .5rem; border-radius: 999px; white-space: nowrap; }
+.pill.good { background: var(--good-soft); color: var(--good); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+
+.bars { display: flex; flex-direction: column; gap: .7rem; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 1.1rem 1.2rem; }
+.bar { display: grid; grid-template-columns: minmax(130px, 220px) 1fr 4.5rem; gap: .75rem; align-items: center; }
+.bar .label { font-size: .88rem; min-width: 0; }
+.bar .track { height: 14px; background: var(--bg); border-radius: 3px; position: relative; overflow: hidden; }
+.bar .fill { position: absolute; inset: 0 auto 0 0; background: var(--muted); border-radius: 3px; }
+.bar.best .fill { background: var(--accent); }
+.bar .val { font-family: var(--font-mono); font-size: .85rem; text-align: right; font-variant-numeric: tabular-nums; }
+.bars .axis { font-size: .78rem; color: var(--muted); }
+
+ul.clean { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: .45rem; max-width: 70ch; }
+ol.steps { margin: 0; padding-left: 1.4rem; display: flex; flex-direction: column; gap: .5rem; max-width: 70ch; }
+.note { font-size: .88rem; color: var(--muted); }
+
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; overflow-x: auto; }
+.diagram svg { display: block; min-width: 620px; width: 100%; height: auto; }
+.diagram text { font-family: var(--font-mono); font-size: 12px; fill: var(--fg); }
+.diagram .sub { fill: var(--muted); font-size: 11px; }
+.diagram .box { fill: var(--bg); stroke: var(--line); stroke-width: 1.5; }
+.diagram .box.core { fill: var(--accent-soft); stroke: var(--accent); }
+.diagram .edge { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+.diagram .arrow { fill: var(--muted); }
+
+.qa { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .75rem; }
+.q { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: .9rem 1rem; display: flex; flex-direction: column; gap: .35rem; min-width: 0; }
+.sources { font-size: .85rem; columns: 2 300px; column-gap: 2rem; padding-left: 1.1rem; margin: 0; }
+.sources li { break-inside: avoid; margin-bottom: .35rem; }
+footer { border-top: 1px solid var(--line); padding-top: 1rem; color: var(--muted); font-size: .85rem; }
+@media (max-width: 520px) {
+  .bar { grid-template-columns: 1fr 4rem; }
+  .bar .label { grid-column: 1 / -1; }
+}
+</style>
+
+<main>
+  <header>
+    <span class="eyebrow">Stock Analyzer · broker research · 29 Nov 2026</span>
+    <h1>Which broker should the app trade through from Israel?</h1>
+    <p class="lede">Interactive Brokers (IBKR Pro) on the Tiered plan, in a cash account. Build the app against a broker-neutral interface so Alpaca or another broker can be swapped in later without touching the bots.</p>
+    <p class="meta">This is a plan only. No code is built yet. Fees come from published price lists and review sites, not from real fills.</p>
+  </header>
+
+  <div class="verdict">
+    <span class="eyebrow">Verdict</span>
+    <div class="picks">
+      <div class="pick"><span class="k">Broker</span><span class="v">IBKR Pro, direct</span></div>
+      <div class="pick"><span class="k">Pricing plan</span><span class="v">Tiered</span></div>
+      <div class="pick"><span class="k">Account type</span><span class="v">Cash</span></div>
+      <div class="pick"><span class="k">Second adapter</span><span class="v">Alpaca (paper)</span></div>
+      <div class="pick"><span class="k">Round trip, $300 trade</span><span class="v mono">≈ $0.80</span></div>
+    </div>
+  </div>
+
+  <section>
+    <span class="eyebrow">Why IBKR</span>
+    <h2>It fits every requirement, with one manual step a week</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Need</th><th>IBKR</th><th>Detail</th></tr></thead>
+        <tbody>
+          <tr><td>Accepts Israeli residents</td><td><span class="pill good">Yes</span></td><td>Deposit shekels to IBKR's Israeli bank account and convert in the account. IBKR Lite is not offered to Israeli residents, so it is IBKR Pro.</td></tr>
+          <tr><td>Trades our US leveraged ETFs (SNXX, NBIZ, SOXL)</td><td><span class="pill warn">Likely</span></td><td>The EU rule that blocks US-listed ETFs for EU residents does not apply to Israel. Not confirmed officially: place one SNXX test order after opening.</td></tr>
+          <tr><td>Free paper account, same API</td><td><span class="pill good">Yes</span></td><td>Paper and live run the same code; only the login differs.</td></tr>
+          <tr><td>Python API</td><td><span class="pill good">Mature</span></td><td><code>ib_async</code> to IB Gateway: bracket orders, stop changes, fills, positions, streaming.</td></tr>
+          <tr><td>Runs on the NUC in Docker</td><td><span class="pill warn">Weekly login</span></td><td>Ready-made <code>gnzsnz/ib-gateway</code> image. The daily restart needs no 2FA; about once a week someone approves a login on the IBKR phone app.</td></tr>
+          <tr><td>Simpler web login (OAuth)</td><td><span class="pill bad">No</span></td><td>OAuth is for institutions only, not individual accounts.</td></tr>
+          <tr><td>Day-trading rule</td><td><span class="pill good">Gone</span></td><td>The $25k pattern-day-trader rule was replaced in April 2026 (phased in through October 2027). Cash accounts were never subject to it.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Alternatives</span>
+    <h2>Others considered</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Broker</th><th>Israel</th><th>Verdict</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Alpaca</strong></td><td><span class="pill warn">Unconfirmed</span></td><td>Easiest API (plain keys, no weekly login), $0 commission. Funding from abroad is a US-dollar wire only. Use its free paper account to prove the interface works with two brokers.</td></tr>
+          <tr><td><strong>eToro</strong></td><td><span class="pill good">Yes</span></td><td>Public API is new and still changed in 2026; weak fit for stop and target orders. Look again in 2027.</td></tr>
+          <tr><td><strong>Israeli brokers</strong> (IBI, Meitav, Excellence)</td><td><span class="pill good">Yes</span></td><td>No public trading API, so no automation. They do withhold Israeli tax at source.</td></tr>
+          <tr><td><strong>Israeli IBKR resellers</strong></td><td><span class="pill good">Yes</span></td><td>Same IBKR API with an extra layer, possibly the Irish entity. A direct account is simpler.</td></tr>
+          <tr><td><strong>Saxo</strong></td><td><span class="pill warn">Probably</span></td><td>Clean REST API with OAuth, but higher US stock costs. Possible third adapter.</td></tr>
+          <tr><td><strong>TradeStation, Tradier</strong></td><td><span class="pill warn">Conflicting</span></td><td>Good APIs; eligibility unclear. Not worth the time now.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Starting with $1,000</span>
+    <h2>IBKR Tiered stays cheapest once you count moving money</h2>
+    <p>Commission per round trip as a share of the trade. Alpaca's $0 commission is real, but on a $1,000 account one wire in and out (about $20–50 from an Israeli bank plus $50 out) costs 5–10% of the account.</p>
+    <div class="bars" role="img" aria-label="Round-trip fee as percent of a $300 trade: today's assumption 1.00%, IBKR Fixed 0.67%, IBKR Tiered 0.27%, Alpaca 0%">
+      <div class="bar"><span class="label">Today's assumption ($1.50 + $1.50)</span><span class="track"><span class="fill" style="width:100%"></span></span><span class="val">1.00%</span></div>
+      <div class="bar"><span class="label">IBKR Fixed ($1 + $1)</span><span class="track"><span class="fill" style="width:67%"></span></span><span class="val">0.67%</span></div>
+      <div class="bar best"><span class="label">IBKR Tiered (≈ $0.40 + $0.40)</span><span class="track"><span class="fill" style="width:27%"></span></span><span class="val">0.27%</span></div>
+      <div class="bar"><span class="label">Alpaca ($0, wires extra)</span><span class="track"><span class="fill" style="width:0%"></span></span><span class="val">0.00%</span></div>
+      <span class="axis">Fee as % of a $300 trade, buy plus sell. Bars share one scale, 0–1%.</span>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Plan</th><th class="num">$300 trade</th><th class="num">$500</th><th class="num">$1,000</th><th class="num">40 trades / month</th></tr></thead>
+        <tbody>
+          <tr><td>Today's assumption ($1.50 + $1.50)</td><td class="num">1.00%</td><td class="num">0.60%</td><td class="num">0.30%</td><td class="num">$120 · 12.0%</td></tr>
+          <tr><td>IBKR Fixed ($1 min per side)</td><td class="num">0.67%</td><td class="num">0.40%</td><td class="num">0.20%</td><td class="num">$80 · 8.0%</td></tr>
+          <tr class="hl"><td><strong>IBKR Tiered</strong> ($0.35 min + venue fees)</td><td class="num">0.27%</td><td class="num">0.16%</td><td class="num">0.08%</td><td class="num">$32 · 3.2%</td></tr>
+          <tr><td>Alpaca ($0)</td><td class="num">0%</td><td class="num">0%</td><td class="num">0%</td><td class="num">$0 + wires</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Monthly column is a share of a $1,000 account. Tiered venue fees vary, so the real number comes from the first fills.</p>
+
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Moving money</th><th>IBKR</th><th>Alpaca</th><th>eToro</th></tr></thead>
+        <tbody>
+          <tr><td>Minimum deposit</td><td>$0</td><td>$0</td><td>Unclear for Israel ($50 to $10,000 in different sources)</td></tr>
+          <tr><td>Deposit from Israel</td><td>Shekel transfer to IBKR's Israeli bank account</td><td>US-dollar SWIFT wire, your bank's fee</td><td>Shekel conversion about 1.5% each way (unconfirmed)</td></tr>
+          <tr><td>Shekel → dollar</td><td>≈ 0.002%, $2 minimum</td><td>Done by your bank</td><td>≈ 1.5%</td></tr>
+          <tr><td>Withdrawal</td><td>First each month free</td><td>$50 international wire</td><td>$5</td></tr>
+          <tr><td>Account or inactivity fee</td><td>None</td><td>None</td><td>Sources disagree</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Rules that matter at $1,000</h3>
+    <ul class="clean">
+      <li><strong>Cash account.</strong> US margin accounts need at least $2,000, so below that it is a cash account anyway.</li>
+      <li><strong>Sale proceeds are usable the next business day.</strong> In practice $1,000 supports about $1,000 of new buys per day, for example three $300 trades. Repeated breaks get the account restricted, so the order router must track settled cash and refuse orders it cannot pay for.</li>
+      <li><strong>Whole shares only.</strong> On a $30 ETF a $300 trade is 10 shares.</li>
+      <li><strong>First live month limits:</strong> $300 per order and a $30 daily loss limit.</li>
+    </ul>
+  </section>
+
+  <section>
+    <span class="eyebrow">Tax</span>
+    <h2>A foreign broker means you file the report yourself</h2>
+    <p>IBKR and Alpaca do not withhold Israel's 25% capital-gains tax; Israeli brokers do. US dividends are withheld at the US–Israel treaty rate after the W-8BEN form. The plan adds a yearly realized profit-and-loss export per user. Confirm the details with an accountant.</p>
+  </section>
+
+  <section>
+    <span class="eyebrow">Your setup, once</span>
+    <h2>Opening the account</h2>
+    <ol class="steps">
+      <li>Open IBKR Pro at interactivebrokers.com with Israel as residence. Note which IBKR entity the application assigns.</li>
+      <li>Ask for US stocks and ETFs, and the leveraged-ETF permission if offered. Choose a cash account.</li>
+      <li>Switch the commission plan from Fixed to Tiered in the account settings.</li>
+      <li>Sign the W-8BEN, send shekels to IBKR's Israeli bank account, convert to dollars.</li>
+      <li>Turn on the paper trading account; it gets its own username.</li>
+      <li>Install IBKR Mobile for the two-factor login.</li>
+      <li>Place one small SNXX limit order by hand, in paper and in live.</li>
+    </ol>
+  </section>
+
+  <section>
+    <span class="eyebrow">Design</span>
+    <h2>A broker interface the bots never see past</h2>
+    <p>A new package <code>stockanalyzer/brokers/</code> follows the same pattern as the data providers. The virtual book stays the record the algorithm is judged on; a router copies the trades of chosen bots to the broker.</p>
+    <div class="diagram">
+      <svg viewBox="0 0 760 300" xmlns="http://www.w3.org/2000/svg" aria-label="Radar worker writes to the virtual book; a router copies chosen trades through the Broker interface to the simulated, IBKR or Alpaca broker; fills come back into the broker_orders table">
+        <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+        <rect class="box" x="10" y="30" width="150" height="56" rx="6"/>
+        <text x="85" y="55" text-anchor="middle">radar_worker</text>
+        <text class="sub" x="85" y="73" text-anchor="middle">bots decide</text>
+
+        <rect class="box" x="210" y="30" width="160" height="56" rx="6"/>
+        <text x="290" y="55" text-anchor="middle">virtualbook</text>
+        <text class="sub" x="290" y="73" text-anchor="middle">source of truth</text>
+
+        <rect class="box" x="420" y="30" width="150" height="56" rx="6"/>
+        <text x="495" y="55" text-anchor="middle">router</text>
+        <text class="sub" x="495" y="73" text-anchor="middle">opt-in bots, limits</text>
+
+        <rect class="box core" x="400" y="130" width="190" height="56" rx="6"/>
+        <text x="495" y="155" text-anchor="middle">Broker interface</text>
+        <text class="sub" x="495" y="173" text-anchor="middle">place · modify_stop · fills</text>
+
+        <rect class="box" x="300" y="234" width="120" height="50" rx="6"/>
+        <text x="360" y="264" text-anchor="middle">SimBroker</text>
+        <rect class="box" x="435" y="234" width="120" height="50" rx="6"/>
+        <text x="495" y="256" text-anchor="middle">IBKRBroker</text>
+        <text class="sub" x="495" y="273" text-anchor="middle">IB Gateway</text>
+        <rect class="box" x="570" y="234" width="120" height="50" rx="6"/>
+        <text x="630" y="256" text-anchor="middle">AlpacaBroker</text>
+        <text class="sub" x="630" y="273" text-anchor="middle">later</text>
+
+        <rect class="box" x="620" y="30" width="130" height="56" rx="6"/>
+        <text x="685" y="55" text-anchor="middle">broker_orders</text>
+        <text class="sub" x="685" y="73" text-anchor="middle">real fills, slippage</text>
+
+        <path class="edge" d="M160 58 H206" marker-end="url(#ah)"/>
+        <path class="edge" d="M370 58 H416" marker-end="url(#ah)"/>
+        <path class="edge" d="M495 86 V126" marker-end="url(#ah)"/>
+        <path class="edge" d="M460 186 L372 230" marker-end="url(#ah)"/>
+        <path class="edge" d="M495 186 V230" marker-end="url(#ah)"/>
+        <path class="edge" d="M530 186 L618 230" marker-end="url(#ah)"/>
+        <path class="edge" d="M570 58 H616" marker-end="url(#ah)"/>
+      </svg>
+    </div>
+<pre><code>class Broker(Protocol):
+    name: str
+    mode: Literal["paper", "live"]
+
+    def health(self) -&gt; Health: ...            # connected, needs weekly login?
+    def account(self) -&gt; Account: ...          # cash, settled cash, equity
+    def positions(self) -&gt; list[Position]: ...
+    def open_orders(self) -&gt; list[OrderStatus]: ...
+    def place(self, req: OrderRequest) -&gt; OrderStatus: ...
+    def place_bracket(self, req: BracketRequest) -&gt; list[OrderStatus]: ...
+    def modify_stop(self, broker_order_id: str, new_stop: float) -&gt; OrderStatus: ...
+    def cancel(self, broker_order_id: str) -&gt; None: ...
+    def fills(self, since_ts: float) -&gt; list[Fill]: ...
+    def close_position(self, symbol: str, client_order_id: str) -&gt; OrderStatus: ...</code></pre>
+    <ul class="clean">
+      <li>Every order carries its virtual-book trade ID, so a retry after a timeout never sends a second order.</li>
+      <li>Adapters only execute or raise. Sizing and gates stay in the bots.</li>
+      <li>Two new tables: <code>broker_accounts</code> holds settings only (passwords and keys stay in Docker secrets), <code>broker_orders</code> records real fills.</li>
+      <li>Trading is off by default. Paper first, bots opted in by name, $300 per-order cap, daily loss limit, no new entries outside market hours.</li>
+      <li>Switching broker means changing one settings row. Nothing outside the package imports IBKR or Alpaca code.</li>
+    </ul>
+  </section>
+
+  <section>
+    <span class="eyebrow">Phases</span>
+    <h2>Build order</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Phase</th><th>Work</th><th>PR type</th><th>Done when</th></tr></thead>
+        <tbody>
+          <tr><td class="num">0</td><td>Open the IBKR account and paper account</td><td>Manual</td><td>Paper SNXX order filled by hand</td></tr>
+          <tr><td class="num">1</td><td>Interface, simulated broker, contract tests</td><td>Normal</td><td>Tests pass</td></tr>
+          <tr><td class="num">2</td><td>IBKR adapter, Gateway container on the NUC, status in the sidebar</td><td>Normal</td><td>Paper balance shows; survives the daily restart</td></tr>
+          <tr><td class="num">3</td><td>Router copies one bot's trades to paper</td><td><span class="pill warn">[ALGO]</span></td><td>Two weeks of paper fills, slippage report per bot</td></tr>
+          <tr><td class="num">4</td><td>Buy/Sell button for your own trades, with confirm</td><td>Normal</td><td>Order round-trips in paper</td></tr>
+          <tr><td class="num">5</td><td>Live with one bot, $300 cap, daily loss limit</td><td><span class="pill warn">[ALGO]</span></td><td>You approve; first week reviewed trade by trade</td></tr>
+          <tr><td class="num">6</td><td>Alpaca adapter (paper)</td><td>Normal</td><td>Contract tests pass on both brokers</td></tr>
+          <tr><td class="num">7</td><td>Yearly profit-and-loss export for Israeli tax</td><td>Normal</td><td>One CSV per tax year</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Open questions</span>
+    <h2>Your decisions</h2>
+    <div class="qa">
+      <div class="q"><h3>Other users</h3><p>Will other app users trade their own IBKR accounts? Each needs their own Gateway container.</p></div>
+      <div class="q"><h3>First bot</h3><p>Pick the bot with the best deduplicated idea-level record, not the biggest raw trade count.</p></div>
+      <div class="q"><h3>Account type</h3><p>Settled: cash, while the account is under $2,000.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <span class="eyebrow">Sources</span>
+    <ol class="sources">
+      <li><a href="https://www.interactivebrokers.com/support/faq/content/much-charge-us-stocks-28238472">IBKR US stock commissions</a></li>
+      <li><a href="https://www.interactivebrokers.com/en/trading/products-etfs.php">IBKR ETF page (Lite excludes Israel)</a></li>
+      <li><a href="https://www.interactivebrokers.com/docs/web-api/authentication/oauth-2/register">IBKR OAuth registration</a></li>
+      <li><a href="https://ibkrguides.com/kb/article-3242.htm">IBKR forex rule for Israeli retail clients</a></li>
+      <li><a href="https://hub.docker.com/r/gnzsnz/ib-gateway">IB Gateway Docker image</a></li>
+      <li><a href="https://brokerchooser.com/broker-reviews/interactive-brokers-review/interactive-brokers-fees">IBKR fee breakdown (BrokerChooser)</a></li>
+      <li><a href="https://www.inter-il.com/?p=3">Interactive Israel (IBKR reseller)</a></li>
+      <li><a href="https://alpaca.markets/support/countries-alpaca-is-available">Alpaca country availability</a></li>
+      <li><a href="https://alpaca.markets/support/international-use-fund-account">Alpaca international funding</a></li>
+      <li><a href="https://alpaca.markets/learn/trading-fees/">Alpaca commissions</a></li>
+      <li><a href="https://forum.alpaca.markets/t/pricing-and-fees/2309">Alpaca wire fees (forum)</a></li>
+      <li><a href="https://api-portal.etoro.com/changelog">eToro API changelog</a></li>
+      <li><a href="https://etoro.com/trading/fees">eToro fees</a></li>
+      <li><a href="https://www.finra.org/rules-guidance/notices/26-10">FINRA Notice 26-10 (day-trading rule replaced)</a></li>
+      <li><a href="https://www.olimaid.com/en/ibkr-tax-guide-israel">IBKR tax guide for Israel (OlimAid)</a></li>
+      <li><a href="https://brokerchooser.com/best-brokers/best-brokers-for-algo-trading-in-israel">Algo-trading brokers in Israel (BrokerChooser)</a></li>
+    </ol>
+  </section>
+
+  <footer>Not financial or tax advice. Eligibility and fees change; confirm each with the broker before opening an account.</footer>
+</main>

@@ -10,6 +10,8 @@ dynamic = ["dependencies"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<9", "ruff>=0.9,<1", "pip-audit>=2.7,<3", "PyYAML>=6,<7"]
+# Broker connectors (stockanalyzer/brokers); the app runs without them.
+brokers = ["ib_async>=2.0,<3", "alpaca-py>=0.40,<1"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
