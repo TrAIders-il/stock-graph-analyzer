@@ -63,6 +63,28 @@ class BrokerSettings:
             alpaca_secret_key=str(env.get("ALPACA_SECRET_KEY", "")).strip(),
         )
 
+    @classmethod
+    def from_account(cls, account: dict, env=None) -> "BrokerSettings":
+        """Settings for a user's saved broker account (``brokeraccounts``).
+
+        Empty host / port / client id fall back to the server's ``IBKR_*`` variables,
+        so the same saved account works on the desktop and in Docker. Live still
+        needs ``BROKER_ALLOW_LIVE=1`` on the server."""
+        env = os.environ if env is None else env
+        broker = str(account.get("broker") or "ibkr").lower()
+        mode = str(account.get("mode") or "paper").lower()
+        base = cls.from_env({**dict(env), "BROKER": broker, "BROKER_MODE": mode})
+        return cls(
+            broker=base.broker, mode=base.mode,
+            ibkr_host=account.get("ibkr_host") or base.ibkr_host,
+            ibkr_port=int(account.get("ibkr_port") or base.ibkr_port),
+            ibkr_client_id=int(account["ibkr_client_id"]
+                               if account.get("ibkr_client_id") is not None
+                               else base.ibkr_client_id),
+            ibkr_account=account.get("ibkr_account") or base.ibkr_account,
+            alpaca_api_key=base.alpaca_api_key, alpaca_secret_key=base.alpaca_secret_key,
+        )
+
 
 @dataclass(frozen=True)
 class RouterSettings:
@@ -88,3 +110,20 @@ class RouterSettings:
         return cls(enabled=_flag("BROKER_TRADING_ENABLED", env), traders=traders,
                    max_order_usd=max_usd, daily_loss_limit_usd=loss,
                    allow_outside_rth=_flag("BROKER_ALLOW_OUTSIDE_RTH", env))
+
+    @classmethod
+    def from_account(cls, account: dict, env=None) -> "RouterSettings":
+        """Limits for a user's saved account. Copying needs the account's own switch
+        **and** the server kill switch ``BROKER_TRADING_ENABLED=1``; the account's
+        limits can only be lower than the server's."""
+        server = cls.from_env(env)
+        return cls(
+            enabled=server.enabled and bool(account.get("copy_enabled")),
+            traders=frozenset(account.get("linked_traders") or ()),
+            max_order_usd=min(float(account.get("max_order_usd") or server.max_order_usd),
+                              server.max_order_usd),
+            daily_loss_limit_usd=min(float(account.get("daily_loss_limit_usd")
+                                           or server.daily_loss_limit_usd),
+                                     server.daily_loss_limit_usd),
+            allow_outside_rth=server.allow_outside_rth,
+        )

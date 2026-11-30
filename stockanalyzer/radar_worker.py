@@ -626,7 +626,13 @@ def main(argv: list[str] | None = None) -> int:
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    return run_forever()
+    # Read-only broker status for the Broker page, on its own thread beside the radar
+    # loop: it never touches the book, and a slow or unreachable gateway never delays
+    # a radar cycle. It stops when run_forever returns.
+    from stockanalyzer.brokers.poller import poller_thread
+
+    with poller_thread(threading.Event()):
+        return run_forever()
 
 
 if __name__ == "__main__":
