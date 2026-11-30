@@ -23,9 +23,12 @@ from __future__ import annotations
 import pandas as pd
 
 from stockanalyzer.analysis.engine import analyze_timeframe
+from stockanalyzer.data.market_session import regular_bars
 from stockanalyzer.data.schema import Timeframe
 
 ET = "America/New_York"
+# REG_END is the normal close; an early-close day ends at 13:00, so filter a
+# session with ``regular_bars`` (calendar-aware), not ``between_time(.., REG_END)``.
 REG_START, OR_END, REG_END = "09:30", "09:45", "16:00"
 
 # A timeframe needs this many bars before its indicators mean anything.
@@ -40,7 +43,7 @@ def naive_dates(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
 
 def trading_days(intraday5: pd.DataFrame) -> list[pd.Timestamp]:
     """Distinct ET dates that actually opened a regular session (have a 09:30 bar)."""
-    reg = intraday5.between_time(REG_START, REG_END, inclusive="left")
+    reg = regular_bars(intraday5)
     return sorted(set(naive_dates(reg.index)))
 
 
@@ -59,7 +62,7 @@ def day_bars(intraday: pd.DataFrame, day: pd.Timestamp) -> pd.DataFrame:
 def session_upto(intraday5: pd.DataFrame, day: pd.Timestamp,
                  t: pd.Timestamp) -> pd.DataFrame:
     """Regular-session bars of `day` from the open through t."""
-    d = day_bars(intraday5, day).between_time(REG_START, REG_END, inclusive="left")
+    d = regular_bars(day_bars(intraday5, day))
     return d[d.index <= t]
 
 

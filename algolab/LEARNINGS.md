@@ -664,6 +664,46 @@ idea-level view per setup; apply each hypothesis row's keep/kill rule on session
 after 2026-10-30 only. Kill `rev-strong-vol` / `rev-trend-vol` if ≤ 0 net of cost at
 30 dates; their originals are the control.
 
+### 2026-11-29 — NYSE early-close days end the session at 13:00 (ALGORITHM CHANGE, input fix)
+
+**What changed (code):** `data/market_session.py` gains an early-close calendar
+(`is_early_close`: the day after Thanksgiving; Dec 24 and Jul 3 when Mon–Thu) and a
+calendar-aware filter (`regular_end`, `regular_mask`, `regular_bars`, `regular_slots`,
+`last_bar_clock`). Every 09:30–16:00 wall-clock filter now goes through it:
+`classify` (after-hours 13:00–17:00 on a half day), `asof.trading_days` /
+`session_upto`, the replay's session and previous session, the setups harness,
+the live setup bots' session, `reversal.median_bar_range`, `daytrade_backtest.py`.
+The live clock follows: `session.market_phase` is `closed` from 13:00,
+`is_friday_flat` runs 12:45–13:00, and the live day-trade flatten
+(`trades._day_trade_due`) is 2 minutes before the day's close (12:58 / 15:58).
+The harness and the replay judge a half day on its own 42 slots
+(`harness.enough_bars`: ≥ 60/78 of the scheduled bars), the way the live setup bots
+already judged coverage, instead of skipping it as "< 60 bars".
+
+**Why:** on 2026-11-27 (Black Friday, 13:00 close) the 5-minute feed kept printing
+extended-hours bars until 16:00, and every 16:00 filter read them as regular bars:
+the replay walked 75 bars, the harness's half-day skip was fooled, setups traded at
+14:05 into after-hours prints (`xfade-dbl-bottom` SNXX, SNDK) and stops were judged
+on after-hours prints (SNDQ at 13:00). Live, the radar worker kept marking day trades
+on after-hours prices until 15:58, and the Friday flatten at 15:45 came after the
+close. The study is in the 2026-11-29 session (why no bot took the 11-27 semis rally).
+
+**Evidence:** algo-gate detection on `private/mbris/half-day-session` vs
+`feat/main-safe-merge`: BLOCKED (input change, as intended); frozen probes identical
+(200 swing points, 24 bot rules, 68 replay bars, 200 walk-forward points). Fast A/B,
+236 ticker-days 2026-09-04 → 2026-11-27: only 11-27 differs; `xfade-dbl-bottom`
+−2.46 → −1.81 net R (SNDQ −1.01 → −0.27 at the real close; the 14:05 SNXX trade
+gone); whole book +6.32 → +6.97 net R. Replay of 19 tech tickers on 11-27: 5 → 3
+trades, the two removed were after-hours entries.
+
+**Not covered:** full-day holidays (the clock still says `regular` on Thanksgiving;
+no bars arrive, so no bot acts); the rule-based calendar must be checked against the
+NYSE published list each year (pinned 2024–2027 in `tests/test_early_close.py`).
+
+**How we'll know:** next early close is 2026-12-24. The replay of that day should
+stop at 12:55, and the live book should show no fill, stop or flatten stamped
+after 13:00 ET.
+
 ### 2026-11-29 — Murphy gap-fill reclaim added backtest-only; bull flag ruled out (ALGORITHM CHANGE: setup added)
 
 **What changed (code):** `stockanalyzer/setups/gap_fill.py` (`gap_fill_reclaim`,
@@ -699,8 +739,9 @@ Over all 60 sessions `gfr-2r` is +10.5 R on 36 trades / 20 days, of which 11-27 
 spec on 46 tech tickers × 60 sessions agreed: −0.03 R per trade on the 26 gap days
 other than 11-27. It is a sector-trend-day pattern (09-21, 10-21, 11-27 were the
 winning days, each with several names firing), not a per-ticker edge.
-Caveat: this branch predates the early-close fix (PR #33), so the harness still
-judges 11-27 exits on after-hours bars until 15:55.
+Caveat: these numbers were taken before the early-close fix (PR #33) landed, so
+the harness judged 11-27 exits on after-hours bars until 15:55; with it, 11-27
+ends at 12:55.
 algo-gate (detection, `--history fast`) on `private/mbris/murphy-setups` vs
 `feat/main-safe-merge`, gap-fill only: BLOCKED (setup added); frozen probes identical;
 real-history A/B flags a whole-book **REGRESSION**, +6.32 -> +5.43 net R, all of it the

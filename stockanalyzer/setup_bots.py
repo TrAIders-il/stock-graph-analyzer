@@ -32,6 +32,7 @@ from datetime import timedelta
 import pandas as pd
 
 from .analysis import asof as _asof
+from .data.market_session import regular_bars
 from .setups import SETUPS
 from .setups.base import SetupContext, SetupDecision
 
@@ -82,7 +83,7 @@ def _completed(df: pd.DataFrame, now: pd.Timestamp) -> pd.DataFrame:
 
 
 def _regular(df: pd.DataFrame) -> pd.DataFrame:
-    return df.between_time(_asof.REG_START, _asof.REG_END, inclusive="left")
+    return regular_bars(df)
 
 
 def live_context(frame: pd.DataFrame | None, daily: pd.DataFrame | None,
