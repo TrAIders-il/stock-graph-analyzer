@@ -16,20 +16,24 @@ _CONFIRM_MARGIN = 0.002
 
 
 _HUMAN_TRADERS = frozenset({"me"})       # mirrors virtualbook.HUMAN_TRADERS
-DAY_FLAT_ET = (15, 58)                   # a bot's day trade is flat by the close
+DAY_FLAT_BEFORE_CLOSE_MIN = 2           # a bot's day trade is flat by the close
 
 
 def _day_trade_due(row, reference: float, now: float) -> bool:
-    """A bot's one-day position still open at 15:58 ET on (or after) the day it was
-    filled. The replay and every backtest close day trades at the 15:55 bar; the
-    live book used to keep them until the 1.5-day expiry, i.e. overnight
-    (2026-11-10). ``hold_weekend`` keeps its meaning: an explicit hold."""
+    """A bot's one-day position still open 2 minutes before the close (15:58 ET, or
+    12:58 on an early-close day) on (or after) the day it was filled. The replay and
+    every backtest close day trades at the last regular bar; the live book used to
+    keep them until the 1.5-day expiry, i.e. overnight (2026-11-10).
+    ``hold_weekend`` keeps its meaning: an explicit hold."""
     if (row.trader in _HUMAN_TRADERS or (row.horizon_days or 0) > 1
             or row.hold_weekend or reference is None):
         return False
     import pandas as pd
+
+    from stockanalyzer import session as market_session
     filled = pd.Timestamp(reference, unit="s", tz="UTC").tz_convert("America/New_York")
-    cutoff = filled.normalize() + pd.Timedelta(hours=DAY_FLAT_ET[0], minutes=DAY_FLAT_ET[1])
+    cutoff = (market_session.close_time(filled)
+              - pd.Timedelta(minutes=DAY_FLAT_BEFORE_CLOSE_MIN))
     return pd.Timestamp(now, unit="s", tz="UTC") >= cutoff
 
 

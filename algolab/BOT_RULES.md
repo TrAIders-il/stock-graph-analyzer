@@ -120,7 +120,7 @@ under the opening-range low), `target = entry + 2R` (`_ORB_TARGET_R`). Both gap 
 
 | Rule | Trigger | Action | Canonical basis |
 |------|---------|--------|-----------------|
-| **weekend_flat** | Friday ≥15:45 ET and `hold_weekend` not set | flatten 100% | Don't carry day-trades over the weekend gap |
+| **weekend_flat** | Friday ≥15:45 ET (≥12:45 on an early-close Friday) and `hold_weekend` not set | flatten 100% | Don't carry day-trades over the weekend gap |
 | **trend_test_tighten** | trend flip BEAR conf ≥0.6 **or** 5-min close < EMA8 | tighten stop to `price×(1−0.6×ATR)`, **never dump** | "Test, don't dump" — let a real break, not noise, exit |
 | **trail_stop** | open R ≥ 1.5 | stop = max(3×ATR chandelier, EMA8×0.999); **ratchet-only** | Let winners run behind a trailing stop |
 | **move_stop_breakeven** | open R ≥ 1.0 | stop = `entry + $0.02` (spread-adjusted breakeven) | Remove risk once paying; lock in no-loss |
