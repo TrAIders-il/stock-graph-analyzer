@@ -1,0 +1,24 @@
+# Public entry point on cloud hosts (compose.cloud.yaml).
+# SITE_ADDRESS, CADDY_AUTH and BASIC_AUTH_* come from the host's .env.
+{
+	# No runtime admin API: configuration changes ship as a redeploy.
+	admin off
+}
+
+{$SITE_ADDRESS} {
+	# auth/none.caddy (default) or auth/basic.caddy, chosen by CADDY_AUTH.
+	import auth/{$CADDY_AUTH:none}.caddy
+
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# Streamlit, including its WebSocket (upgraded automatically).
+	reverse_proxy app:8501
+}

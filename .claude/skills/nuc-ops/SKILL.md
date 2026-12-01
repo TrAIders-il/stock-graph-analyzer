@@ -1,6 +1,6 @@
 ---
 name: nuc-ops
-description: How the app is deployed and operated on the NUC (Docker Compose services, read-only containers, update/rollback/backup/healthcheck scripts, Tailscale), plus the infra roadmap status (GHCR image by SHA, staging on port 8502/8443, off-NUC restic backups, healthchecks.io alerting). Use for any deployment, Docker, CI/CD, staging, backup, monitoring or "run it on the NUC" task.
+description: How the app is deployed and operated — on the NUC (Docker Compose services, read-only containers, update/rollback/backup/healthcheck scripts, Tailscale) and on the public cloud hosts (prod + staging behind Caddy, multi-arch GHCR image by SHA, OpenTofu on Oracle Always Free, deploy workflow) — plus the infra roadmap status. Use for any deployment, Docker, CI/CD, staging, cloud, OpenTofu, backup, monitoring or "run it on the NUC" task.
 ---
 
 # nuc-ops — deployment facts and roadmap
@@ -43,16 +43,34 @@ description: How the app is deployed and operated on the NUC (Docker Compose ser
   production. The app container mounts `/tmp`, `~/.streamlit` and `/app/.replay`
   (replay practice books and the scan cache; in memory, so they are lost on a
   restart). A new writable path needs its own `tmpfs` entry in `compose.yaml`.
-- The app port is hard-coded `8501` in `compose.yaml`, `Dockerfile` (EXPOSE,
-  HEALTHCHECK, env), `docker/entrypoint.sh` and `healthcheck.sh` — step 3 must
-  parametrize all of them together.
+- The container port is always `8501` (`Dockerfile`, `docker/entrypoint.sh`); only
+  the host side is configurable: `APP_PORT` in `compose.yaml` and `healthcheck.sh`.
 - Claude cloud sessions cannot reach the NUC; NUC work happens through Remote
   Control on the NUC (separate clone, never the production directory) or by
   giving the user exact commands.
 
+## Cloud hosts (prod + staging) — see `docs/cloud-deployment.md`
+
+- `compose.cloud.yaml` overlay (selected by `COMPOSE_FILE` in the host `.env`): Caddy
+  is the only service publishing ports (80/443), `deploy/caddy/Caddyfile` proxies
+  `app:8501`; `CADDY_AUTH=basic` adds a password prompt (staging).
+- `.github/workflows/image.yml`: native amd64 + arm64 builds → one tag per commit,
+  `ghcr.io/michael-ga/stock-graph-analyzer:<full sha>` (never `latest`).
+- `.github/workflows/deploy.yml`: GitHub environments `staging` (auto after an Image
+  run on `feat/main-safe-merge`) and `production` (manual, approval). SSH as `deploy`
+  with a pinned host key, `.env` rendered by `scripts/render_cloud_env.py` (single-
+  quoted values, hex `POSTGRES_PASSWORD`), then `scripts/deploy_remote.sh` (backup →
+  pull → `up --no-build --wait` → `healthcheck.sh` with `EXPECTED_VERSION`).
+- `infra/` (OpenTofu 1.13, provider `oracle/oci` ~> 9.14): only `modules/oci-*` are
+  Oracle-specific; `infra/cloud-init/app-host.yaml.tftpl` is provider-neutral (data
+  volume at `/srv/stock` = Docker data root). `.github/workflows/infra.yml`: fmt/validate
+  on PRs, plan/apply on dispatch in the `infra` environment. A variable validation
+  refuses plans above the Always Free allowance (2026: 2 OCPU / 12 GB / 200 GB).
+- Hosts are public (no Tailscale/Cloudflare yet); SSH is open but key-only.
+
 ## Roadmap (agreed plan) — status
 
 1. ✅ Migration SQLite → repositories + GitHub Actions CI (PRs #22/#23, merged into `feat/main-safe-merge`).
-2. ⬜ Build/push the image to **GHCR tagged by full SHA** in CI (`ghcr.io/michael-ga/stock-graph-analyzer:<sha>`), NUC `update.sh` does `docker compose pull` instead of `build`; keep `APP_VERSION`/healthcheck SHA equality; rollback = pull an older tag.
-3. ⬜ **Staging on the same NUC**: `APP_PORT` variable; compose project `stock-staging` on **8502**, Tailscale Serve on **8443**; branch **`dev` = staging, `main` = prod**; separate DB volume and `.env`.
-4. ⬜ **Off-NUC backups with restic** (encrypted, retention policy, restore drill) + **healthchecks.io** ping from the radar worker heartbeat (alert on missed pings).
+2. 🟡 Image on GHCR by full SHA (`image.yml`) and cloud deploys by pull — done for the cloud hosts; the NUC's `update.sh` still builds locally.
+3. 🟡 Staging: moved to its own cloud host (Oracle) instead of the NUC; code in place, hosts not created yet.
+4. ⬜ **Off-host backups with restic** (encrypted, retention policy, restore drill) + **healthchecks.io** ping from the radar worker heartbeat (alert on missed pings).

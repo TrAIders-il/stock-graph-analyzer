@@ -1,0 +1,125 @@
+name: Infra
+
+# OpenTofu for the cloud hosts (infra/tofu). See docs/cloud-deployment.md.
+#
+# - Every pull request or push that touches infra/: format check and validate
+#   (no cloud credentials needed).
+# - Actions > Infra > Run workflow: `plan`, or `apply` (plan, then apply that
+#   exact plan). Both run in the `infra` GitHub environment; give it required
+#   reviewers so an apply waits for an approval.
+#
+# `infra` environment:
+#   variables: OCI_TENANCY_OCID, OCI_USER_OCID, OCI_FINGERPRINT, OCI_REGION,
+#              OCI_COMPARTMENT_OCID, OCI_OBJECT_STORAGE_NAMESPACE,
+#              TOFU_STATE_BUCKET (tofu-state), TOFU_STATE_ACCESS_KEY_ID,
+#              ADMIN_SSH_PUBLIC_KEYS and DEPLOY_SSH_PUBLIC_KEYS
+#              (JSON lists, e.g. ["ssh-ed25519 AAAA... name"])
+#   secrets:   OCI_PRIVATE_KEY (PEM of the tofu-ci API key),
+#              TOFU_STATE_SECRET_KEY (its customer secret key)
+on:
+  pull_request:
+    paths:
+      - infra/**
+      - .github/workflows/infra.yml
+  push:
+    branches: [main, feat/main-safe-merge]
+    paths:
+      - infra/**
+      - .github/workflows/infra.yml
+  workflow_dispatch:
+    inputs:
+      action:
+        description: plan, or apply (plans first, then applies that plan)
+        type: choice
+        options: [plan, apply]
+        default: plan
+
+permissions:
+  contents: read
+
+env:
+  TOFU_VERSION: 1.13.9
+  TOFU_DIR: infra/tofu/envs/oci
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+
+      - name: Format
+        run: tofu fmt -check -recursive -diff infra/tofu
+
+      - name: Validate
+        run: |
+          tofu -chdir="$TOFU_DIR" init -backend=false -input=false -lockfile=readonly
+          tofu -chdir="$TOFU_DIR" validate
+
+  plan-apply:
+    if: github.event_name == 'workflow_dispatch'
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: infra
+    concurrency:
+      group: infra-oci
+      cancel-in-progress: false
+    env:
+      TF_IN_AUTOMATION: "1"
+      TF_INPUT: "0"
+      TF_VAR_tenancy_ocid: ${{ vars.OCI_TENANCY_OCID }}
+      TF_VAR_user_ocid: ${{ vars.OCI_USER_OCID }}
+      TF_VAR_fingerprint: ${{ vars.OCI_FINGERPRINT }}
+      TF_VAR_private_key: ${{ secrets.OCI_PRIVATE_KEY }}
+      TF_VAR_region: ${{ vars.OCI_REGION }}
+      TF_VAR_compartment_ocid: ${{ vars.OCI_COMPARTMENT_OCID }}
+      TF_VAR_admin_ssh_public_keys: ${{ vars.ADMIN_SSH_PUBLIC_KEYS }}
+      TF_VAR_deploy_ssh_public_keys: ${{ vars.DEPLOY_SSH_PUBLIC_KEYS }}
+      AWS_ACCESS_KEY_ID: ${{ vars.TOFU_STATE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.TOFU_STATE_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+
+      - name: Backend configuration
+        env:
+          REGION: ${{ vars.OCI_REGION }}
+          NAMESPACE: ${{ vars.OCI_OBJECT_STORAGE_NAMESPACE }}
+          BUCKET: ${{ vars.TOFU_STATE_BUCKET || 'tofu-state' }}
+        run: |
+          for name in REGION NAMESPACE; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Set the infra environment variables first (missing $name)"
+              exit 1
+            fi
+          done
+          cat > "$TOFU_DIR/backend.hcl" <<EOF
+          bucket    = "$BUCKET"
+          key       = "stock-analyzer/oci.tfstate"
+          region    = "$REGION"
+          endpoints = { s3 = "https://$NAMESPACE.compat.objectstorage.$REGION.oraclecloud.com" }
+          EOF
+
+      - name: Init
+        run: tofu -chdir="$TOFU_DIR" init -backend-config=backend.hcl -lockfile=readonly
+
+      - name: Plan
+        run: tofu -chdir="$TOFU_DIR" plan -out=tfplan
+
+      - name: Apply
+        if: inputs.action == 'apply'
+        run: tofu -chdir="$TOFU_DIR" apply tfplan
+
+      - name: Outputs
+        if: inputs.action == 'apply'
+        run: tofu -chdir="$TOFU_DIR" output -json hosts
