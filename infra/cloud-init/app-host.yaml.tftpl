@@ -1,0 +1,97 @@
+#cloud-config
+# Provider-neutral bootstrap of an app host (Ubuntu 24.04, amd64 or arm64).
+# Rendered by OpenTofu templatefile() with:
+#   hostname         - host name
+#   deploy_ssh_keys  - public keys of the CI deploy user (list)
+#   data_device      - block device of the data volume (provider-specific path)
+# Any provider module that can attach a data volume and pass user data can reuse
+# this file unchanged. Ports: 22 (keys only), 80 and 443; nothing else listens.
+hostname: ${hostname}
+
+package_update: true
+package_upgrade: true
+packages:
+  - ca-certificates
+  - curl
+  - fail2ban
+  - unattended-upgrades
+  - iptables-persistent
+
+users:
+  - default
+  - name: deploy
+    gecos: CI deploy user
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+%{ for key in deploy_ssh_keys ~}
+      - ${key}
+%{ endfor ~}
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/60-hardening.conf
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      X11Forwarding no
+  - path: /etc/fail2ban/jail.d/sshd.local
+    content: |
+      [sshd]
+      enabled = true
+      maxretry = 5
+      bantime = 1h
+  # Docker keeps images, containers and volumes (PostgreSQL) on the data volume.
+  - path: /etc/docker/daemon.json
+    content: |
+      {
+        "data-root": "/srv/stock/docker",
+        "log-driver": "local",
+        "log-opts": {"max-size": "20m", "max-file": "5"}
+      }
+  - path: /etc/systemd/system/docker.service.d/10-data-volume.conf
+    content: |
+      [Unit]
+      RequiresMountsFor=/srv/stock
+  - path: /usr/local/sbin/stock-mount-data
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      # Mount the data volume at /srv/stock, formatting it only if it has no
+      # filesystem yet (first boot). Never formats a volume that holds data.
+      set -eu
+      dev=$1
+      tries=0
+      while [ ! -e "$dev" ] && [ "$tries" -lt 60 ]; do
+        sleep 5
+        tries=$((tries + 1))
+      done
+      if [ ! -e "$dev" ]; then
+        echo "stock-mount-data: $dev not found" >&2
+        exit 1
+      fi
+      if ! blkid "$dev" >/dev/null 2>&1; then
+        mkfs.ext4 -q -L stockdata "$dev"
+      fi
+      mkdir -p /srv/stock
+      grep -q '^LABEL=stockdata ' /etc/fstab ||
+        echo 'LABEL=stockdata /srv/stock ext4 defaults,nofail 0 2' >> /etc/fstab
+      mountpoint -q /srv/stock || mount /srv/stock
+
+runcmd:
+  - [/usr/local/sbin/stock-mount-data, "${data_device}"]
+  - [sh, -c, "test -f /swapfile || { fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab; }; swapon -a"]
+  # Some images (Oracle's Ubuntu among them) ship iptables rules that only admit
+  # SSH. Admit HTTP and HTTPS too, and keep the rules across reboots.
+  # Saved before Docker starts, so Docker's own rules are not persisted.
+  - [sh, -c, "iptables -C INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p tcp -m multiport --dports 80,443 -j ACCEPT"]
+  - [sh, -c, "iptables -C INPUT -p udp --dport 443 -j ACCEPT 2>/dev/null || iptables -I INPUT 1 -p udp --dport 443 -j ACCEPT"]
+  - [netfilter-persistent, save]
+  # Docker after the mount, so its data root lands on the data volume.
+  - [sh, -c, "DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io docker-compose-v2"]
+  - [usermod, -aG, docker, deploy]
+  - [install, -d, -o, deploy, -g, deploy, -m, "0750", /srv/stock/app]
+  - [systemctl, enable, --now, fail2ban]
+  - [systemctl, restart, ssh]
+
+final_message: "stock app host ${hostname} ready after $UPTIME seconds"

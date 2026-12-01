@@ -1,0 +1,1 @@
+# CADDY_AUTH=none: no extra prompt; the app's own login is the only gate.

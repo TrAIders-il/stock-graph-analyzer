@@ -1,0 +1,151 @@
+name: Deploy
+
+# Deploys one image built by the Image workflow (tagged with its full commit SHA)
+# to a cloud host over SSH. See docs/cloud-deployment.md.
+#
+# - staging: automatically after every successful Image run on a push to
+#   feat/main-safe-merge.
+# - production (or a redeploy/rollback of staging): Actions > Deploy > Run
+#   workflow, pick the environment and paste the SHA. Give the `production`
+#   environment required reviewers in the repository settings so that every
+#   production deploy waits for an approval.
+#
+# Each GitHub environment holds its own target and secrets:
+#   variables: DEPLOY_HOST, DEPLOY_SSH_KNOWN_HOSTS, SITE_ADDRESS,
+#              optional DEPLOY_USER (deploy), APP_DIR (/srv/stock/app),
+#              CADDY_AUTH (none|basic), BASIC_AUTH_USER,
+#              AUTH_SESSION_MINUTES, AUTH_MAX_FAILURES, AUTH_LOCKOUT_MINUTES
+#   secrets:   DEPLOY_SSH_KEY, POSTGRES_PASSWORD, optional FINNHUB_KEY,
+#              TWELVEDATA_KEY, BASIC_AUTH_HASH
+# Until DEPLOY_HOST is set for an environment, runs end with a notice instead
+# of failing.
+on:
+  workflow_run:
+    workflows: [Image]
+    types: [completed]
+    branches: [feat/main-safe-merge]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: environment
+        required: true
+        default: staging
+      sha:
+        description: Full commit SHA whose image to deploy (built by the Image workflow)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: ${{ inputs.environment || 'staging' }}
+      url: ${{ vars.SITE_ADDRESS && format('https://{0}', vars.SITE_ADDRESS) || '' }}
+    concurrency:
+      group: deploy-${{ inputs.environment || 'staging' }}
+      cancel-in-progress: false
+    env:
+      DEPLOY_SHA: ${{ inputs.sha || github.event.workflow_run.head_sha }}
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'deploy' }}
+      APP_DIR: ${{ vars.APP_DIR || '/srv/stock/app' }}
+    steps:
+      - name: Check the environment is configured
+        id: ready
+        run: |
+          if [ -z "$DEPLOY_HOST" ]; then
+            echo "::notice::DEPLOY_HOST is not set for this environment yet; nothing deployed."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::sha must be a full 40-character lowercase commit SHA"
+            exit 1
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      # Compose files and scripts come from the same commit as the image.
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.ready == 'true'
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+
+      - name: Render .env
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          FINNHUB_KEY: ${{ secrets.FINNHUB_KEY }}
+          TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
+          BASIC_AUTH_HASH: ${{ secrets.BASIC_AUTH_HASH }}
+          SITE_ADDRESS: ${{ vars.SITE_ADDRESS }}
+          CADDY_AUTH: ${{ vars.CADDY_AUTH }}
+          BASIC_AUTH_USER: ${{ vars.BASIC_AUTH_USER }}
+          AUTH_SESSION_MINUTES: ${{ vars.AUTH_SESSION_MINUTES }}
+          AUTH_MAX_FAILURES: ${{ vars.AUTH_MAX_FAILURES }}
+          AUTH_LOCKOUT_MINUTES: ${{ vars.AUTH_LOCKOUT_MINUTES }}
+        run: |
+          export IMAGE_REPOSITORY="ghcr.io/${GITHUB_REPOSITORY,,}"
+          python3 scripts/render_cloud_env.py "$RUNNER_TEMP/host.env"
+
+      - name: Configure SSH
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ vars.DEPLOY_SSH_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$DEPLOY_SSH_KNOWN_HOSTS" ]; then
+            echo "::error::Set DEPLOY_SSH_KNOWN_HOSTS (ssh-keyscan output for the host) so the host key is pinned"
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host target
+            HostName $DEPLOY_HOST
+            User $DEPLOY_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ServerAliveInterval 30
+          EOF
+
+      - name: Upload compose files, scripts and .env
+        if: steps.ready.outputs.ready == 'true'
+        run: |
+          # shellcheck disable=SC2029  # APP_DIR is meant to expand on the runner
+          tar -czf - compose.yaml compose.cloud.yaml deploy/caddy \
+              scripts/deploy_remote.sh scripts/healthcheck.sh scripts/backup_db.sh \
+              scripts/restore_db.sh scripts/logs.sh \
+            | ssh target "mkdir -p '$APP_DIR' && tar -xzf - -C '$APP_DIR'"
+          # shellcheck disable=SC2029
+          ssh target "umask 077 && cat > '$APP_DIR/.env'" < "$RUNNER_TEMP/host.env"
+
+      - name: Deploy ${{ env.DEPLOY_SHA }}
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          # Short-lived (expires with this job): lets the host pull the image.
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # shellcheck disable=SC2029  # values are meant to expand on the runner
+          printf '%s' "$GHCR_TOKEN" \
+            | ssh target "docker login ghcr.io --username '${GITHUB_ACTOR}' --password-stdin >/dev/null"
+          # shellcheck disable=SC2029
+          if ssh target "cd '$APP_DIR' && EXPECTED_VERSION='$DEPLOY_SHA' ./scripts/deploy_remote.sh"; then
+            status=0
+          else
+            status=$?
+          fi
+          ssh target "docker logout ghcr.io >/dev/null" || true
+          exit "$status"
