@@ -28,9 +28,32 @@ forward:
 - Cost: the replay is ~12 s per ticker-day per tree (measured on INTC 2026-10-22);
   the setups harness adds well under a second. (tree, ticker) jobs run in parallel.
 
-**Regression rule** (owner's choice, 2026-11-01: net R and win %): FAIL when the
-whole-book net R falls, or when a bot/setup that exists on both sides and whose
-trades changed loses net R or drops more than ``WIN_PCT_DROP`` points of win %.
+**Regression rule** (owner's choice, 2026-11-01: net R and win %; scoped and
+noise-checked 2026-12-06): FAIL when the net R of the **existing** book (bots and
+setups the base already has) falls, or when an existing bot/setup whose trades
+changed loses net R or drops more than ``WIN_PCT_DROP`` points of win %, **and the
+drop survives the noise check**: it must still be there once shock trades are left
+out and the single worst date of the change is dropped. A drop that does not
+survive is listed as noise-driven (review), not as a regression.
+
+- **Added** bots and setups are judged on their own, not against the book: summing a
+  new variant against zero made every new variant that lost in the sample a
+  "regression" of a book that did not change. The report gives their own numbers,
+  with and without shock trades and their best and worst dates.
+- **Paired**: an added variant that takes the same entries as an existing one (same
+  ticker, day, setup, clock, entry and stop: an exit variant) is compared with it
+  on those entries, clustered by date (t, sign-flip p, both halves, without the
+  best / worst date, without shock trades). The pairs use every entry, before the
+  linked-ticker step, so both sides are judged on the same trades.
+- **Shock trade**: one that held through a 10-minute swing of at least
+  ``SHOCK_PCT`` % of price and ``SHOCK_X`` × the usual swing at that clock (median of
+  the previous 20 sessions, so the open's normal churn is not a shock): an immediate
+  jump or flush, either direction. The noise check leaves the whole ticker-day out on
+  both sides.
+- **Exceptional date**: the single worst date of the change, dropped by the noise
+  check only when the change moved at least ``NOISE_MIN_DATES`` dates (one date
+  among one or two is not an exception, it is the change). One such bar can stop a trade or make
+  its whole result; it says little about the rule.
 
 Exit: 0 = identical trades, 1 = trades differ without a regression, 3 = regression,
 2 = could not run.
@@ -62,6 +85,12 @@ MAX_DAYS = {"fast": 20, "full": 12}     # replayed ticker-days per ticker (bots)
 MARKET = "QQQ"              # market proxy loaded beside the bars (setups' ctx.market)
 GAP_PICK = 0.01             # a gap this size either way may become a Gap-and-Go day
 WIN_PCT_DROP = 5.0          # points of win % an existing bot/setup may not lose
+SHOCK_PCT = 4.0             # a 10-minute swing this size (% of price) ...
+SHOCK_X = 3.0               # ... and this many times the session's median 5-min range
+SHOCK_BARS = 2              # 2 five-minute bars = 10 minutes
+FLIPS = 4000                # sign-flip draws for the paired test (seeded)
+T_SIGNIFICANT = 2.0         # |t| by date that counts as a measured difference
+NOISE_MIN_DATES = 3         # a worst date is "exceptional" only among this many changed
 _EPS = 1e-9
 
 
@@ -383,8 +412,10 @@ def per_bot(rows: dict) -> dict:
     return out
 
 
-def compare(base: dict, change: dict) -> dict:
-    """``base``/``change``: {(ticker, day): row}."""
+def compare(base: dict, change: dict, raw_change: dict | None = None) -> dict:
+    """``base``/``change``: {(ticker, day): row}, after the linked-ticker step.
+    ``raw_change``: the change side before it (every entry), for the paired test;
+    defaults to ``change``. Trades may carry ``shock`` (see ``mark_shocks``)."""
     diff_days, signal_only, errors = [], [], []
     changed_bots: set[str] = set()
     for k in sorted(set(base) | set(change)):
@@ -404,35 +435,309 @@ def compare(base: dict, change: dict) -> dict:
               != [(s["t"], s["bot"]) for s in b.get("signals") or []]):
             signal_only.append({"key": k})
     pa, pb = per_bot(base), per_bot(change)
-    book = tuple({"n": sum(x["n"] for x in p.values()),
-                  "wins": sum(x["wins"] for x in p.values()),
-                  "r": round(sum(x["r"] for x in p.values()), 2)} for p in (pa, pb))
+    existing = set(pa)
+    added = sorted(set(pb) - existing)
+    # the book is what the base already trades; an added variant is judged on its own
+    book = tuple({"n": sum(p[b]["n"] for b in existing if b in p),
+                  "wins": sum(p[b]["wins"] for b in existing if b in p),
+                  "r": round(sum(p[b]["r"] for b in existing if b in p), 2)}
+                 for p in (pa, pb))
+    regs, noise = regressions(pa, pb, changed_bots, book, base, change)
     return {"days": len(set(base) | set(change)), "keys": sorted(set(base) | set(change)),
             "diff_days": diff_days,
             "signal_only": signal_only, "errors": errors, "changed_bots": sorted(changed_bots),
-            "bots": (pa, pb), "book": book,
-            "regressions": regressions(pa, pb, changed_bots, book)}
+            "bots": (pa, pb), "book": book, "regressions": regs, "noise": noise,
+            "added": {b: own_view(change, b) for b in added},
+            "paired": paired_exits(raw_change if raw_change is not None else change,
+                                   added, existing & set(pb)),
+            "exceptional": exceptional_days(base, change, existing),
+            "shocks": shock_list(base, raw_change if raw_change is not None else change)}
 
 
 def _win(x: dict) -> float | None:
     return x["wins"] / x["n"] * 100 if x and x.get("n") else None
 
 
-def regressions(base: dict, change: dict, changed_bots: set[str], book: tuple) -> list[str]:
-    """The owner's rule: net R and win %. Plain-English line per failure."""
+# --------------------------------------------------------------------------- #
+# Noise: shock trades and exceptional days.
+# --------------------------------------------------------------------------- #
+def _swings(sess):
+    """(regular-hours bars, swing % of each ``SHOCK_BARS``-bar window ending there)."""
+    reg = sess.between_time("09:30", "15:55") if len(sess) else sess
+    swing = ((reg["high"].rolling(SHOCK_BARS).max() - reg["low"].rolling(SHOCK_BARS).min())
+             / reg["open"].shift(SHOCK_BARS - 1) * 100)
+    return reg, swing
+
+
+def shock_windows(sess, typical: dict | None = None) -> list[tuple[str, str, float]]:
+    """(first bar, last bar, swing %) of every ``SHOCK_BARS``-bar window of one
+    session's regular hours whose high-to-low swing is at least ``SHOCK_PCT`` % of
+    the window's open and ``SHOCK_X`` × what is normal for it. ``typical``:
+    {end-bar clock: median swing % at that clock over earlier sessions}, so the open's
+    usual churn is not a shock; a clock without history falls back to the session's
+    median bar range."""
+    reg, swing = _swings(sess)
+    if len(reg) < SHOCK_BARS:
+        return []
+    med = float(((reg["high"] - reg["low"]) / reg["open"] * 100).median())
     out = []
+    for k in range(SHOCK_BARS - 1, len(reg)):
+        s = float(swing.iloc[k])
+        clock = f"{reg.index[k]:%H:%M}"
+        norm = (typical or {}).get(clock)
+        norm = med if norm is None or norm != norm else norm
+        if s >= SHOCK_PCT and s >= SHOCK_X * norm:
+            out.append((f"{reg.index[k - SHOCK_BARS + 1]:%H:%M}", clock, round(s, 2)))
+    return out
+
+
+def mark_shocks(rows: dict, frames: dict, lookback: int = 20) -> int:
+    """Set ``shock`` (the swing %) on every trade that held through a shock window:
+    the window's last bar at or after the entry bar and its first bar at or before
+    the exit bar. ``frames``: {ticker: 5-min ET frame}; what is normal at each clock
+    is the median of the previous ``lookback`` sessions. Returns the count marked."""
+    import pandas as pd
+    sessions: dict = {}
+    n = 0
+    for (tk, day), r in rows.items():
+        if not r.get("trades") or frames.get(tk) is None:
+            continue
+        if tk not in sessions:
+            f = frames[tk]
+            days = {d: g for d, g in f.groupby(f.index.strftime("%Y-%m-%d"))}
+            table = pd.DataFrame({d: {f"{t:%H:%M}": v for t, v in _swings(g)[1].items()}
+                                  for d, g in days.items()}).T.sort_index()
+            sessions[tk] = (days, table)
+        days, table = sessions[tk]
+        prev = table[table.index < day].tail(lookback)
+        typical = prev.median().to_dict() if len(prev) else None
+        wins = shock_windows(days.get(day, frames[tk].iloc[:0]), typical)
+        for t in r["trades"]:
+            t_out = t.get("out") or t.get("held_until") or "16:00"
+            hit = [w[2] for w in wins if w[1] >= t["in"] and w[0] <= t_out]
+            if hit:
+                t["shock"] = max(hit)
+                n += 1
+    return n
+
+
+def load_frames(hist_dir: Path, tickers) -> dict:
+    """{ticker: 5-min frame} from the fetch both trees replayed. The pickles hold
+    ``stockanalyzer`` types (timeframe keys), so this repository's package must import."""
+    _costs()                                       # puts this repository on sys.path
+    out = {}
+    for tk in tickers:
+        p = hist_dir / f"{tk}.pkl"
+        if p.exists():
+            out[tk] = pickle.loads(p.read_bytes())["i5"]
+    return out
+
+
+def _shock_keys(bots, *sides) -> set:
+    """(ticker, day) where any of ``bots`` held through a shock, on either side: the
+    comparison leaves that ticker-day out on both sides, so a flush that stopped the
+    change's trade does not count against it while the base keeps its trade."""
+    return {k for rows in sides for k, r in rows.items()
+            if any(t["trader"] in bots and t.get("shock") for t in r.get("trades") or [])}
+
+
+def _r_by_date(rows: dict, bots, skip_shock=False, skip_keys=frozenset()) -> dict:
+    out: dict = defaultdict(float)
+    for k, r in rows.items():
+        if k in skip_keys:
+            continue
+        for t in r.get("trades") or []:
+            if t["trader"] in bots and not (skip_shock and t.get("shock")):
+                out[k[1]] += t["r"] or 0.0
+    return out
+
+
+def _stats(rows: dict, bots, skip_shock=False, skip_day=None, skip_keys=frozenset()) -> dict:
+    n = wins = 0
+    r_sum = 0.0
+    for k, r in rows.items():
+        if k[1] == skip_day or k in skip_keys:
+            continue
+        for t in r.get("trades") or []:
+            if t["trader"] in bots and not (skip_shock and t.get("shock")):
+                n += 1
+                wins += (t["r"] or 0) > 0
+                r_sum += t["r"] or 0.0
+    return {"n": n, "wins": wins, "r": round(r_sum, 2)}
+
+
+def noise_check(base_rows: dict, change_rows: dict, bots) -> dict:
+    """The change's Δ net R for ``bots`` once shock trades are left out on both
+    sides (the whole ticker-day, see ``_shock_keys``), and then once its single
+    worst date is dropped too (``robust``). A date
+    is only exceptional among others: with fewer than ``NOISE_MIN_DATES`` changed
+    dates nothing is dropped."""
+    sk = _shock_keys(bots, base_rows, change_rows)
+    a = _r_by_date(base_rows, bots, skip_keys=sk)
+    b = _r_by_date(change_rows, bots, skip_keys=sk)
+    d = {k: b.get(k, 0.0) - a.get(k, 0.0) for k in set(a) | set(b)}
+    d = {k: v for k, v in d.items() if abs(v) > _EPS}
+    worst = min(d, key=d.get) if len(d) >= NOISE_MIN_DATES else None
+    no_shock = sum(d.values())
+    robust = no_shock - (d[worst] if worst is not None and d[worst] < 0 else 0.0)
+    wa = _stats(base_rows, bots, skip_day=worst, skip_keys=sk)
+    wb = _stats(change_rows, bots, skip_day=worst, skip_keys=sk)
+    return {"no_shock": round(no_shock, 2), "robust": round(robust, 2),
+            "shock_days": len(sk),
+            "worst_day": worst, "worst": round(d.get(worst, 0.0), 2),
+            "changed_dates": len(d), "win_robust": (_win(wa), _win(wb))}
+
+
+def _noise_note(nc: dict) -> str:
+    if nc["worst_day"] is None:
+        return (f"without shock trades Δ {nc['no_shock']:+.2f}; {nc['changed_dates']} "
+                f"changed dates, too few to call one exceptional")
+    return (f"without shock trades Δ {nc['no_shock']:+.2f}, and without the worst date "
+            f"({nc['worst_day']}, {nc['worst']:+.2f}) Δ {nc['robust']:+.2f}; "
+            f"{nc['changed_dates']} changed dates")
+
+
+def regressions(base: dict, change: dict, changed_bots: set[str], book: tuple,
+                base_rows: dict | None = None, change_rows: dict | None = None
+                ) -> tuple[list[str], list[str]]:
+    """The owner's rule (net R and win %) on the existing book, each drop put through
+    the noise check. Returns (regressions, noise-driven drops to review): one
+    plain-English line each. Without rows every drop is a regression."""
+    regs, noise = [], []
+
+    def judge(line: str, bots, kind: str) -> None:
+        if base_rows is None or change_rows is None:
+            regs.append(line)
+            return
+        nc = noise_check(base_rows, change_rows, bots)
+        if kind == "r":
+            survives = nc["robust"] < -_EPS
+        else:
+            wa, wb = nc["win_robust"]
+            survives = wa is not None and wb is not None and wb < wa - WIN_PCT_DROP
+        (regs if survives else noise).append(
+            f"{line} ({_noise_note(nc)}" + ("" if survives else
+                                           ": noise-driven, review the days below") + ")")
+
     if book[1]["r"] < book[0]["r"] - _EPS:
-        out.append(f"whole-book net R fell {book[0]['r']:+.2f} → {book[1]['r']:+.2f}")
+        judge(f"existing-book net R fell {book[0]['r']:+.2f} → {book[1]['r']:+.2f}",
+              set(base), "r")
     for bot in sorted(set(base) & set(change) & set(changed_bots)):
         a, b = base[bot], change[bot]
         if b["r"] < a["r"] - _EPS:
-            out.append(f"`{bot}` net R fell {a['r']:+.2f} → {b['r']:+.2f}")
+            judge(f"`{bot}` net R fell {a['r']:+.2f} → {b['r']:+.2f}", {bot}, "r")
         wa, wb = _win(a), _win(b)
         if wa is not None and wb is not None and wb < wa - WIN_PCT_DROP:
-            out.append(f"`{bot}` win % fell {wa:.0f}% → {wb:.0f}% (more than "
-                       f"{WIN_PCT_DROP:g} points)")
-    # A bot or setup that no longer trades is judged by the whole-book line above:
+            judge(f"`{bot}` win % fell {wa:.0f}% → {wb:.0f}% (more than "
+                  f"{WIN_PCT_DROP:g} points)", {bot}, "win")
+    # A bot or setup that no longer trades is judged by the existing-book line above:
     # dropping a winner lowers the book (FAIL), dropping a loser raises it (progress).
+    return regs, noise
+
+
+def own_view(rows: dict, bot: str) -> dict:
+    """An added bot/setup on its own: net R, then without shock trades, without its
+    best date and without its worst date."""
+    by = _r_by_date(rows, {bot})
+    s = _stats(rows, {bot})
+    best = max(by, key=by.get) if by else None
+    worst = min(by, key=by.get) if by else None
+    return {**s, "win_pct": _win(s), "no_shock": _stats(rows, {bot}, skip_shock=True)["r"],
+            "shocks": s["n"] - _stats(rows, {bot}, skip_shock=True)["n"],
+            "best_day": best, "best": round(by.get(best, 0.0), 2),
+            "no_best": round(s["r"] - by.get(best, 0.0), 2),
+            "worst_day": worst, "worst": round(by.get(worst, 0.0), 2),
+            "no_worst": round(s["r"] - by.get(worst, 0.0), 2)}
+
+
+def paired_stats(pairs: list[tuple[str, float, bool]]) -> dict:
+    """``pairs``: (date, Δ R, shock). Clustered by date: the date is the unit of
+    noise (tickers on one underlying, and the market, move together)."""
+    import random
+    import statistics
+    by: dict = defaultdict(float)
+    for d, x, _ in pairs:
+        by[d] += x
+    dates = sorted(by)
+    v = [by[d] for d in dates]
+    total = sum(v)
+    t = None
+    if len(v) >= 2 and statistics.stdev(v) > _EPS:
+        t = statistics.mean(v) / (statistics.stdev(v) / len(v) ** 0.5)
+    rng = random.Random(0)
+    p = None
+    if v:
+        hits = sum(abs(sum(x if rng.random() < .5 else -x for x in v)) >= abs(total) - _EPS
+                   for _ in range(FLIPS))
+        p = hits / FLIPS
+    half = len(dates) // 2
+    best = max(by, key=by.get) if by else None
+    worst = min(by, key=by.get) if by else None
+    no_shock = sum(x for _, x, s in pairs if not s)
+    views = {"half1": round(sum(v[:half]), 2), "half2": round(sum(v[half:]), 2),
+             "no_best": round(total - by.get(best, 0.0), 2),
+             "no_worst": round(total - by.get(worst, 0.0), 2),
+             "no_shock": round(no_shock, 2)}
+    robust = list(views.values())
+    if t is not None and t >= T_SIGNIFICANT and all(x > 0 for x in robust):
+        reading = "better"
+    elif t is not None and t <= -T_SIGNIFICANT and all(x < 0 for x in robust):
+        reading = "worse"
+    else:
+        reading = "no measured difference"
+    return {"pairs": len(pairs), "dates": len(v), "delta": round(total, 2),
+            "mean": round(total / len(pairs), 3) if pairs else None,
+            "t": None if t is None else round(t, 2), "p": p,
+            "best_day": best, "best": round(by.get(best, 0.0), 2),
+            "worst_day": worst, "worst": round(by.get(worst, 0.0), 2),
+            "shock_pairs": sum(s for *_, s in pairs), **views, "reading": reading}
+
+
+def paired_exits(rows: dict, added, existing) -> list[dict]:
+    """Each added variant against the existing one it shares the most entries with
+    (same ticker, day, setup, entry clock, entry and stop): Δ = added R − control R."""
+    keyed: dict = defaultdict(dict)
+    for (tk, day), r in rows.items():
+        for t in r.get("trades") or []:
+            k = (tk, day, t.get("setup"), t["in"], round(float(t["entry"] or 0), 4),
+                 t.get("stop"))
+            keyed[k][t["trader"]] = t
+    out = []
+    for v in sorted(added):
+        shared = Counter(c for tr in keyed.values() if v in tr for c in tr
+                         if c != v and c in existing)
+        if not shared:
+            continue
+        ctrl = max(shared, key=lambda c: (shared[c], c))
+        pairs = [(k[1], (tr[v]["r"] or 0.0) - (tr[ctrl]["r"] or 0.0),
+                  bool(tr[v].get("shock") or tr[ctrl].get("shock")))
+                 for k, tr in keyed.items() if v in tr and ctrl in tr]
+        own = sum(1 for tr in keyed.values() if v in tr)
+        out.append({"variant": v, "control": ctrl, "own_trades": own,
+                    **paired_stats(pairs)})
+    return out
+
+
+def exceptional_days(base: dict, change: dict, existing, top: int = 5) -> list[dict]:
+    """The dates that move the existing book most (Δ net R), largest first."""
+    a, b = _r_by_date(base, existing), _r_by_date(change, existing)
+    d = {k: round(b.get(k, 0.0) - a.get(k, 0.0), 2) for k in set(a) | set(b)}
+    d = {k: v for k, v in d.items() if abs(v) > _EPS}
+    return [{"day": k, "delta": d[k]} for k in sorted(d, key=lambda k: -abs(d[k]))[:top]]
+
+
+def shock_list(base: dict, change: dict) -> list[dict]:
+    """Every shock trade, change side first (every entry, refused ones too), then
+    base-only, for the report."""
+    out, seen = [], set()
+    for side, rows in (("change", change), ("base", base)):
+        for (tk, day), r in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+            for t in r.get("trades") or []:
+                key = (tk, day, t["trader"], t["in"])
+                if t.get("shock") and key not in seen:
+                    seen.add(key)
+                    out.append({"side": side, "ticker": tk, "day": day, "trader": t["trader"],
+                                "in": t["in"], "swing": t["shock"], "r": t["r"]})
     return out
 
 
@@ -475,10 +780,74 @@ def render_costs(pa: dict, pb: dict) -> list[str]:
     return out + [""]
 
 
+def _f(x, fmt="+.2f") -> str:
+    return "–" if x is None else format(x, fmt)
+
+
+def render_added(cmp: dict) -> list[str]:
+    """Added bots and setups on their own, and paired against their control."""
+    added, paired = cmp.get("added") or {}, cmp.get("paired") or []
+    if not added:
+        return []
+    out = ["## Added bots and setups (judged on their own, not against the book)", "",
+           "| Added | Trades | Win % | Net R | Shock trades | Without them | Best date "
+           "| Without it | Worst date | Without it |",
+           "|---|---|---|---|---|---|---|---|---|---|"]
+    for b, v in added.items():
+        out.append(f"| `{b}` | {v['n']} | {_pct(v['win_pct'])} | {v['r']:+.2f} | {v['shocks']} "
+                   f"| {v['no_shock']:+.2f} | {v['best_day']} ({v['best']:+.2f}) | "
+                   f"{v['no_best']:+.2f} | {v['worst_day']} ({v['worst']:+.2f}) | "
+                   f"{v['no_worst']:+.2f} |")
+    if paired:
+        out += ["", "### Paired: added minus its control on the same entries", "",
+                f"Same ticker, day, setup, entry clock, entry and stop; every entry, before "
+                f"the linked-ticker step. Clustered by date: `t` and a sign-flip `p` "
+                f"({FLIPS} draws). Reading \"better\"/\"worse\" needs |t| ≥ "
+                f"{T_SIGNIFICANT:g} and the same sign in both halves, without the best "
+                f"date, without the worst date and without shock pairs.", "",
+                "| Added | Control | Pairs / dates | Δ R | Δ / pair | t | p | Halves "
+                "| Without best date | Without worst date | Without shock pairs | Reading |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        for x in paired:
+            out.append(f"| `{x['variant']}` | `{x['control']}` | {x['pairs']} / {x['dates']} | "
+                       f"{x['delta']:+.2f} | {_f(x['mean'], '+.3f')} | {_f(x['t'])} | "
+                       f"{_f(x['p'], '.2f')} | {x['half1']:+.2f} / {x['half2']:+.2f} | "
+                       f"{x['no_best']:+.2f} ({x['best_day']}) | {x['no_worst']:+.2f} "
+                       f"({x['worst_day']}) | {x['no_shock']:+.2f} ({x['shock_pairs']}) | "
+                       f"**{x['reading']}** |")
+    return out + [""]
+
+
+def render_noise(cmp: dict) -> list[str]:
+    """The dates that move the existing book most, and every shock trade."""
+    ex, shocks = cmp.get("exceptional") or [], cmp.get("shocks") or []
+    out = ["## Noise: exceptional days and shock trades", "",
+           f"Shock trade: held through a 10-minute swing of ≥ {SHOCK_PCT:g} % of price "
+           f"and ≥ {SHOCK_X:g}× the usual swing at that clock (median of the previous 20 "
+           "sessions), either direction: a sudden flush through the stop or a spike that "
+           "makes the whole result.", ""]
+    out.append("Dates that move the existing book most (Δ net R): "
+               + (", ".join(f"{d['day']} {d['delta']:+.2f}" for d in ex) if ex else "none")
+               + ".")
+    if shocks:
+        out += ["", "| Side | Day | Ticker | Bot / setup | In | Swing % | R |",
+                "|---|---|---|---|---|---|---|"]
+        for s in shocks[:30]:
+            out.append(f"| {s['side']} | {s['day']} | {s['ticker']} | `{s['trader']}` | "
+                       f"{s['in']} | {s['swing']:.1f} | {_f(s['r'])} |")
+        if len(shocks) > 30:
+            out.append(f"| … | {len(shocks) - 30} more | | | | | |")
+    else:
+        out.append("No shock trades.")
+    return out + [""]
+
+
 def render(cmp: dict, ctx: dict) -> str:
-    regs = cmp["regressions"]
+    regs, noise = cmp["regressions"], cmp.get("noise") or []
     if regs:
         verdict = "REGRESSION: the change makes the intraday book worse on real days"
+    elif noise:
+        verdict = "TRADES DIFFER, no regression (a noise-driven drop to review)"
     elif cmp["diff_days"]:
         verdict = "TRADES DIFFER, no regression"
     else:
@@ -496,7 +865,14 @@ def render(cmp: dict, ctx: dict) -> str:
            *([f"Linked tickers ({side}): {p}." for side, p in ctx["portfolio"].items()]
              if ctx.get("portfolio") else []), ""]
     if regs:
-        out += ["## Regressions (net R + win % rule)", ""] + [f"- {r}" for r in regs] + [""]
+        out += ["## Regressions (net R + win % rule, after the noise check)", ""]
+        out += [f"- {r}" for r in regs] + [""]
+    if noise:
+        out += ["## Noise-driven drops (review, not a regression)", "",
+                "These fall on the raw numbers but not once shock trades and the single "
+                "worst date are left out. Check the exceptional days below before "
+                "acting on them.", ""] + [f"- {r}" for r in noise] + [""]
+    out += render_added(cmp)
     out += ["## Per bot and setup (base → change)", "",
             "| Bot / setup | Family | Trades | Days | Win % | Avg R | Net R | Δ net R |",
             "|---|---|---|---|---|---|---|---|"]
@@ -510,11 +886,13 @@ def render(cmp: dict, ctx: dict) -> str:
         out.append(f"| `{bot}`{tag} | {fam} | {x['n']} → {y['n']} | {x['days']} → {y['days']} | "
                    f"{_pct(x['win_pct'])} → {_pct(y['win_pct'])} | {avg(x['avg_r'])} → "
                    f"{avg(y['avg_r'])} | {x['r']:+.2f} → {y['r']:+.2f} | {y['r'] - x['r']:+.2f} |")
-    out.append(f"| **Whole book** | | {ba['n']} → {bb['n']} | | {_pct(_win(ba))} → "
+    out.append(f"| **Existing book** | | {ba['n']} → {bb['n']} | | {_pct(_win(ba))} → "
                f"{_pct(_win(bb))} | | **{ba['r']:+.2f} → {bb['r']:+.2f}** | "
                f"**{bb['r'] - ba['r']:+.2f}** |")
     out += ["", "R: bots use the replay book's realized R (managed exits include the "
-            "spread); setups use the harness's net R after $0.02/share.", ""]
+            "spread); setups use the harness's net R after $0.02/share. The existing "
+            "book leaves out added bots and setups (judged on their own above).", ""]
+    out += render_noise(cmp)
     out += render_costs(pa, pb)
     out += ["## Days where trades differ", ""]
     for d in cmp["diff_days"][:40]:
@@ -673,7 +1051,13 @@ def main(argv=None) -> int:
                                    f"{len(ref)} trades refused"
                                    + (": " + "; ".join(f"{t['day']} {t['ticker']} `{t['trader']}` "
                                                        f"in {t['in']} R {t['r']}"
-                                                       for t in ref[:15]) if ref else ""))
+                                                       for t in ref[:30])
+                                     + (f"; … {len(ref) - 30} more" if len(ref) > 30 else "")
+                                     if ref else ""))
+            # shock trades, marked on both the linked rows and every entry (paired test)
+            mark_shocks({(r["ticker"], r["day"]): r for r in raw}, frames)
+            mark_shocks({(r["ticker"], r["day"]): r for r in linked["rows"]}, frames)
+            raw_rows[side] = {(r["ticker"], r["day"]): r for r in raw}
             rows = {}
             for r in linked["rows"]:
                 rows[(r["ticker"], r["day"])] = r
@@ -683,7 +1067,10 @@ def main(argv=None) -> int:
                     parity_bad += [f"{r['ticker']} {r['day']}: {x}" for x in r["parity"]]
             return rows
 
-        cmp_ = compare(collect("base", base_tree), collect("change", change_tree))
+        frames = load_frames(hist, tickers)
+        raw_rows: dict = {}
+        cmp_ = compare(collect("base", base_tree), collect("change", change_tree),
+                       raw_change=raw_rows.get("change"))
         days = sorted({d for _, d in cmp_["keys"]})
         ctx = {"base": a.base,
                "change": a.change or (_git("branch", "--show-current", cwd=root) or "working tree"),
@@ -707,7 +1094,9 @@ def main(argv=None) -> int:
                 {"ctx": ctx, "verdict": exit_code(cmp_), "regressions": cmp_["regressions"],
                  "changed_bots": cmp_["changed_bots"], "book": cmp_["book"],
                  "bots": cmp_["bots"], "diff_days": len(cmp_["diff_days"]),
-                 "errors": len(cmp_["errors"]), "report": report}, default=str),
+                 "errors": len(cmp_["errors"]), "noise": cmp_["noise"],
+                 "added": cmp_["added"], "paired": cmp_["paired"],
+                 "report": report}, default=str),
                 encoding="utf-8")
         return exit_code(cmp_)
     except Exception as exc:                       # surface, don't hide
