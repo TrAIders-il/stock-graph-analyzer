@@ -64,10 +64,27 @@ It does three things:
      `--from/--to`, `--max-days`, `--all-days` or explicit tickers.
    - `fast` = SNXX SNDQ NBIZ NBIS (NBIC is too illiquid; NBIS stands in). `full` adds
      INTC AMD NVDA TSLA PLTR SMCI MU SNDK. **Ask the user which; default `fast`.**
-   - **Regression (owner's rule: net R + win %):** FAIL when the whole-book net R falls, or
-     a bot/setup on both sides whose trades changed loses net R or more than 5 points of
-     win %. In detection mode, any changed real-history trade of an existing bot/setup is
-     BLOCKED.
+   - **Regression (owner's rule: net R + win %, noise-checked since 2026-12-06):** FAIL
+     when the **existing** book's net R falls (bots and setups the base already has), or
+     an existing bot/setup whose trades changed loses net R or more than 5 points of win %,
+     **and the drop survives the noise check**: shock ticker-days left out on both sides,
+     then the change's single worst date dropped (only when it moved ≥ 3 dates). A drop
+     that does not survive is listed under "Noise-driven drops (review)": not a FAIL, but
+     read those days before trusting the change. In detection mode, any changed
+     real-history trade of an existing bot/setup is still BLOCKED.
+   - **Shock trade:** held through a 10-minute swing ≥ 4 % of price and ≥ 3× the usual
+     swing at that clock (median of the previous 20 sessions), either way: an immediate
+     flush through the stop or a spike that makes the result. The report lists them all.
+   - **Added bots/setups** are judged on their own (net R, without shock trades, without
+     their best and worst date), never against the book: a new variant that lost in
+     ~60 sessions is not a regression of bots that did not change. Judge it by its own
+     pass rule (setup-lab, or its `LEARNINGS.md` hypothesis row).
+   - **Paired exits:** an added variant that takes the same entries as an existing one
+     (same ticker, day, setup, clock, entry, stop: an exit variant such as `xfade-run-*`)
+     is compared with it on every shared entry, before the linked-ticker step, clustered
+     by date: Δ R, t, sign-flip p, halves, without best/worst date, without shock pairs.
+     "better"/"worse" needs |t| ≥ 2 and the same sign in every view; anything else reads
+     "no measured difference".
    - Cost: ~12 s per replayed ticker-day per tree, jobs in parallel; results are cached in
      `.local/replay-ab/cache` by a hash of each tree's code, so an unchanged base replays
      once. Run it in the background.
