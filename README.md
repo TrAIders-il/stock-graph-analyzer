@@ -118,6 +118,12 @@ Then open the URL it prints (default http://localhost:8501).
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
+## Cloud deployment (production + staging)
+
+Public HTTPS hosts (Oracle Cloud Always Free today, provider-swappable) run the
+CI-built multi-arch image behind Caddy; OpenTofu creates them and GitHub Actions
+deploys them. See [`docs/cloud-deployment.md`](docs/cloud-deployment.md).
+
 ## Private NUC deployment
 
 The production path uses Docker Compose, PostgreSQL, database-backed Argon2 login,

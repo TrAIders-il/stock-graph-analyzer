@@ -34,3 +34,11 @@ legacy/
 
 # trade exports pulled from the server (scripts/fetch_trades.sh)
 exports/
+# OpenTofu
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+infra/tofu/envs/*/terraform.tfvars
+infra/tofu/envs/*/backend.hcl

@@ -21,3 +21,5 @@ venv
 secrets
 backups
 tests
+infra
+deploy

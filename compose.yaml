@@ -23,7 +23,9 @@ services:
       context: .
       args:
         APP_VERSION: ${APP_VERSION:-development}
-    image: stock-graph-analyzer:local
+    # The NUC builds this tag locally (scripts/update.sh). Cloud hosts set APP_IMAGE
+    # to the CI-built ghcr.io/...:<sha> image and never build (compose.cloud.yaml).
+    image: ${APP_IMAGE:-stock-graph-analyzer:local}
     restart: unless-stopped
     depends_on:
       db:
@@ -37,7 +39,7 @@ services:
       FINNHUB_KEY: ${FINNHUB_KEY:-}
       TWELVEDATA_KEY: ${TWELVEDATA_KEY:-}
     ports:
-      - "127.0.0.1:8501:8501"
+      - "127.0.0.1:${APP_PORT:-8501}:8501"
     volumes:
       - ./legacy:/legacy:ro
     read_only: true
@@ -58,7 +60,7 @@ services:
       - egress
 
   radar-worker:
-    image: stock-graph-analyzer:local
+    image: ${APP_IMAGE:-stock-graph-analyzer:local}
     restart: unless-stopped
     command: ["python", "-m", "stockanalyzer.radar_worker"]
     depends_on:
