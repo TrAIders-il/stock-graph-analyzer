@@ -57,7 +57,7 @@ description: How the app is deployed and operated — on the NUC (Docker Compose
 - `.github/workflows/image.yml`: native amd64 + arm64 builds → one tag per commit,
   `ghcr.io/michael-ga/stock-graph-analyzer:<full sha>` (never `latest`).
 - `.github/workflows/deploy.yml`: GitHub environments `staging` (auto after an Image
-  run on `feat/main-safe-merge`) and `production` (manual, approval). SSH as `deploy`
+  run on `main`) and `production` (same SHA proposed after staging, approval). SSH as `deploy`
   with a pinned host key, `.env` rendered by `scripts/render_cloud_env.py` (single-
   quoted values, hex `POSTGRES_PASSWORD`), then `scripts/deploy_remote.sh` (backup →
   pull → `up --no-build --wait` → `healthcheck.sh` with `EXPECTED_VERSION`).
