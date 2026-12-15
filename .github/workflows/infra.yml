@@ -22,7 +22,7 @@ on:
       - infra/**
       - .github/workflows/infra.yml
   push:
-    branches: [main, feat/main-safe-merge]
+    branches: [main]
     paths:
       - infra/**
       - .github/workflows/infra.yml
