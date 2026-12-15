@@ -1,0 +1,90 @@
+"""Broker settings, read from the environment.
+
+Switching broker is one variable: ``BROKER=ibkr`` / ``alpaca`` / ``sim``.
+Live trading needs two switches: ``BROKER_MODE=live`` **and**
+``BROKER_ALLOW_LIVE=1``; anything else stays on paper.
+
+Secrets (Alpaca keys) come from the environment only, never from the database
+or the repository. IBKR needs no secret here: the login lives in the IB Gateway
+container.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+from .base import BrokerConfigError, Mode
+
+BROKERS = ("sim", "ibkr", "alpaca")
+
+# IB Gateway API ports. The gnzsnz/ib-gateway image relays 4004 (paper) and
+# 4003 (live) to other containers; a desktop Gateway listens on 4002 / 4001.
+IBKR_DEFAULT_PORT = {"paper": 4002, "live": 4001}
+
+
+def _flag(name: str, env) -> bool:
+    return str(env.get(name, "")).strip().lower() in ("1", "true", "yes", "on")
+
+
+@dataclass(frozen=True)
+class BrokerSettings:
+    broker: str = "sim"
+    mode: Mode = "paper"
+    ibkr_host: str = "127.0.0.1"
+    ibkr_port: int = IBKR_DEFAULT_PORT["paper"]
+    ibkr_client_id: int = 17
+    ibkr_account: str = ""
+    alpaca_api_key: str = ""
+    alpaca_secret_key: str = ""
+
+    @classmethod
+    def from_env(cls, env=None) -> "BrokerSettings":
+        env = os.environ if env is None else env
+        broker = str(env.get("BROKER", "sim")).strip().lower() or "sim"
+        if broker not in BROKERS:
+            raise BrokerConfigError(f"BROKER must be one of {', '.join(BROKERS)}, got {broker!r}")
+        mode = str(env.get("BROKER_MODE", "paper")).strip().lower() or "paper"
+        if mode not in ("paper", "live"):
+            raise BrokerConfigError(f"BROKER_MODE must be paper or live, got {mode!r}")
+        if mode == "live" and not _flag("BROKER_ALLOW_LIVE", env):
+            raise BrokerConfigError("BROKER_MODE=live also needs BROKER_ALLOW_LIVE=1")
+        port_raw = str(env.get("IBKR_PORT", "")).strip()
+        try:
+            port = int(port_raw) if port_raw else IBKR_DEFAULT_PORT[mode]
+            client_id = int(str(env.get("IBKR_CLIENT_ID", "17")).strip() or 17)
+        except ValueError as exc:
+            raise BrokerConfigError(f"IBKR_PORT / IBKR_CLIENT_ID must be integers: {exc}") from exc
+        return cls(
+            broker=broker, mode=mode,  # type: ignore[arg-type]
+            ibkr_host=str(env.get("IBKR_HOST", "127.0.0.1")).strip() or "127.0.0.1",
+            ibkr_port=port, ibkr_client_id=client_id,
+            ibkr_account=str(env.get("IBKR_ACCOUNT", "")).strip(),
+            alpaca_api_key=str(env.get("ALPACA_API_KEY", "")).strip(),
+            alpaca_secret_key=str(env.get("ALPACA_SECRET_KEY", "")).strip(),
+        )
+
+
+@dataclass(frozen=True)
+class RouterSettings:
+    """Which virtual-book trades get copied to the broker, and the hard limits."""
+    enabled: bool = False
+    traders: frozenset[str] = frozenset()
+    max_order_usd: float = 300.0
+    daily_loss_limit_usd: float = 30.0
+    allow_outside_rth: bool = False
+
+    @classmethod
+    def from_env(cls, env=None) -> "RouterSettings":
+        env = os.environ if env is None else env
+        traders = frozenset(t.strip() for t in str(env.get("BROKER_MIRROR_TRADERS", "")).split(",")
+                            if t.strip())
+        try:
+            max_usd = float(str(env.get("BROKER_MAX_ORDER_USD", "300")).strip() or 300)
+            loss = float(str(env.get("BROKER_DAILY_LOSS_LIMIT_USD", "30")).strip() or 30)
+        except ValueError as exc:
+            raise BrokerConfigError(f"broker limits must be numbers: {exc}") from exc
+        if max_usd <= 0 or loss <= 0:
+            raise BrokerConfigError("BROKER_MAX_ORDER_USD and BROKER_DAILY_LOSS_LIMIT_USD must be > 0")
+        return cls(enabled=_flag("BROKER_TRADING_ENABLED", env), traders=traders,
+                   max_order_usd=max_usd, daily_loss_limit_usd=loss,
+                   allow_outside_rth=_flag("BROKER_ALLOW_OUTSIDE_RTH", env))

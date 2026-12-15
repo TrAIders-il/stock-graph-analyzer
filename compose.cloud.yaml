@@ -1,0 +1,56 @@
+# Cloud overlay: serve the app publicly over HTTPS through Caddy.
+#
+# Used only on cloud hosts (see docs/cloud-deployment.md). The deploy workflow
+# writes COMPOSE_FILE=compose.yaml:compose.cloud.yaml into the host's .env, so
+# every `docker compose` command there (deploy, backup, healthcheck, logs) uses
+# both files. The NUC does not use this file.
+#
+# Caddy is the only service that publishes ports. The database stays on the
+# internal network; Streamlit stays on 127.0.0.1 and is reached by Caddy over the
+# private `web` network. Caddy obtains and renews the Let's Encrypt certificate
+# for SITE_ADDRESS by itself.
+services:
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      # Host name only, e.g. "203-0-113-7.sslip.io" or "stock.example.com".
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+      # "none" or "basic" (an extra password prompt in front of the app, e.g. staging).
+      CADDY_AUTH: ${CADDY_AUTH:-none}
+      BASIC_AUTH_USER: ${BASIC_AUTH_USER:-}
+      # bcrypt hash from `caddy hash-password`; keep it single-quoted in .env.
+      BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/caddy:/etc/caddy:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - web
+
+  app:
+    networks:
+      - web
+
+networks:
+  web: {}
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}

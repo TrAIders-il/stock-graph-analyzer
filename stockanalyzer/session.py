@@ -3,7 +3,9 @@
 Distinct from ``data.market_session`` (which classifies *bar* timestamps): these
 answer "what is the market doing right NOW" for the live engine — the Gap-and-Go
 opening-range freeze (first 15 min), the morning entry window (9:45–11:30), and
-the Friday flatten cutoff.
+the Friday flatten cutoff. On an NYSE early-close day
+(``data.market_session.is_early_close``) the regular session ends at 13:00, and the
+Friday flatten moves with it.
 
 Timezone conversion goes through pandas so it works on Windows without the IANA
 ``tzdata`` package (pandas carries its own zone data). A tz-naive input is
@@ -15,6 +17,8 @@ from datetime import time
 
 import pandas as pd
 
+from .data.market_session import regular_end
+
 _ET = "America/New_York"
 
 _OPEN      = time(9, 30)     # regular session open
@@ -22,8 +26,7 @@ _OR_END    = time(9, 45)     # opening range = first 15 minutes (9:30–9:45)
 _ORB_START = time(9, 45)     # Gap-and-Go entry window opens
 _ORB_END   = time(11, 30)    # ...and closes (no Gap-and-Go entries after this)
 _PRE_START = time(4, 0)
-_REG_END   = time(16, 0)
-_FRI_FLAT  = time(15, 45)    # flatten day-trades into the Friday close
+_FRI_FLAT_MIN = 15           # flatten day-trades in the last 15 min of a Friday
 
 
 def now_et() -> pd.Timestamp:
@@ -62,7 +65,7 @@ def market_phase(now=None) -> str:
         return "premarket"
     if _OPEN <= t < _OR_END:
         return "opening_range"
-    if _OR_END <= t < _REG_END:
+    if _OR_END <= t < regular_end(ts):
         return "regular"
     return "closed"
 
@@ -80,7 +83,18 @@ def is_orb_window(now=None) -> bool:
     return _is_weekday(ts) and _ORB_START <= ts.time() <= _ORB_END
 
 
-def is_friday_flat(now=None) -> bool:
-    """True in the last 15 min of a Friday regular session (flatten cutoff)."""
+def close_time(now=None) -> pd.Timestamp:
+    """Today's regular-session close (16:00, or 13:00 on an early-close day), in the
+    same timezone form as ``_et(now)``."""
     ts = _et(now)
-    return ts.weekday() == 4 and _FRI_FLAT <= ts.time() < _REG_END
+    end = regular_end(ts)
+    return ts.normalize() + pd.Timedelta(hours=end.hour, minutes=end.minute)
+
+
+def is_friday_flat(now=None) -> bool:
+    """True in the last 15 min of a Friday regular session (flatten cutoff):
+    15:45–16:00, or 12:45–13:00 when the Friday closes early (after Thanksgiving)."""
+    ts = _et(now)
+    close = close_time(ts)
+    return (ts.weekday() == 4
+            and close - pd.Timedelta(minutes=_FRI_FLAT_MIN) <= ts < close)

@@ -10,6 +10,8 @@ dynamic = ["dependencies"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<9", "ruff>=0.9,<1", "pip-audit>=2.7,<3", "PyYAML>=6,<7"]
+# Broker connectors (stockanalyzer/brokers); the app runs without them.
+brokers = ["ib_async>=2.0,<3", "alpaca-py>=0.40,<1"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
@@ -27,3 +29,7 @@ exclude = [".venv", "alembic/versions"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# The live-trade-watch scripts share helpers through `from common import *` on purpose.
+".claude/skills/live-trade-watch/scripts/*.py" = ["F403", "F405"]

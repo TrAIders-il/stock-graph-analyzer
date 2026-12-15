@@ -118,6 +118,12 @@ Then open the URL it prints (default http://localhost:8501).
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
+## Cloud deployment (production + staging)
+
+Public HTTPS hosts (Oracle Cloud Always Free today, provider-swappable) run the
+CI-built multi-arch image behind Caddy; OpenTofu creates them and GitHub Actions
+deploys them. See [`docs/cloud-deployment.md`](docs/cloud-deployment.md).
+
 ## Private NUC deployment
 
 The production path uses Docker Compose, PostgreSQL, database-backed Argon2 login,
@@ -169,6 +175,8 @@ stockanalyzer/
   data/        providers (yfinance / Twelve Data), Finnhub, OHLCV schema, cache
   analysis/    the engine: trend, levels, trendlines, indicators, candles,
                patterns, volume, trend-change scoring
+  setups/      intraday setups, one file each (Gap-and-Go ORB, reversal, Silver
+               Bullet, double bottom) + the bar-by-bar backtest harness
   sentiment/   analyst + price-target + VADER news → sentiment score
   vision/      image fallback: classify, chart_reader (OpenCV), info_reader (OCR)
   charting/    plotly candlestick + annotations
