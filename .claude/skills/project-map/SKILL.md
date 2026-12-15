@@ -1,6 +1,6 @@
 ---
 name: project-map
-description: Fast orientation for this repository — where code lives, which files are too big to read whole, the verified test/lint/gate commands, and the git/PR workflow (base branch, private/mbris branches, [ALGO] PRs). Use at the start of any coding, review, debugging or PR task in stock-graph-analyzer, before exploring the tree.
+description: Fast orientation for this repository — where code lives, which files are too big to read whole, the verified test/lint/gate commands, and the git/PR workflow (base branch, branch names, [ALGO] PRs). Use at the start of any coding, review, debugging or PR task in stock-graph-analyzer, before exploring the tree.
 ---
 
 # project-map — read this instead of exploring
@@ -54,13 +54,13 @@ DATABASE_URL=$(pgtest) alembic upgrade head && DATABASE_URL=$(pgtest) alembic ch
 
 Run a subset first (`-k`, single file) and the full suite once before pushing.
 
-## Git / PR workflow (this user)
+## Git / PR workflow
 
 - **Base branch: `devel`** (merging to it deploys staging). `main` is production and only
   takes pull requests from `devel`. Start work with
-  `git fetch origin devel && git checkout -b private/mbris/<topic> origin/devel`.
-- Branch prefix **`private/mbris/`**; push with `git push -u origin <branch>`.
-  The repo owner is `michael-ga`; the user (`mbrisx`) opens PRs, the owner merges.
+  `git fetch origin devel && git checkout -b <type>/<topic> origin/devel`.
+- Branch names: `<type>/<topic>` with `feat`, `fix`, `docs`, `ci` or `algo` as type;
+  push with `git push -u origin <branch>`.
 - Open each PR **directly against `devel`**. Do **not** stack PRs:
   the owner merges a stacked PR into its base branch, which then drags the stacked
   change into the parent PR (happened with #22/#23).
