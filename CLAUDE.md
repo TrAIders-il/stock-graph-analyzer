@@ -17,6 +17,9 @@ Real execution goes only through `stockanalyzer/brokers/` (`Broker` protocol;
 Switch with `BROKER=...`; never import `ib_async` / `alpaca` elsewhere. Why IBKR:
 `docs/decisions/2026-11-29-broker-choice.md`; how-to: `docs/brokers.md`. Calling the
 router from bot paths changes how bots execute, so that is an `[ALGO]` change.
+Users connect their account on the **🏦 Broker** page (`stockanalyzer/ui/broker.py`,
+`brokeraccounts.py`, tables `broker_accounts` / `broker_status`); the radar worker's
+`brokers/poller.py` thread checks it read-only, because only the worker reaches the gateway.
 
 ## Before changing the trading algorithm — READ `algolab/LEARNINGS.md`
 

@@ -104,6 +104,43 @@ class WorkerStatus(Base):
     phase: Mapped[str | None] = mapped_column(String(16))
 
 
+class BrokerAccount(Base):
+    """A user's broker connection settings and which bots may trade on it.
+
+    No secrets: IB Gateway holds the IBKR login. Empty host/port/client id mean
+    "use the server's IBKR_HOST / IBKR_PORT / IBKR_CLIENT_ID"."""
+    __tablename__ = "broker_accounts"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    broker: Mapped[str] = mapped_column(String(16), default="ibkr", nullable=False)
+    mode: Mapped[str] = mapped_column(String(8), default="paper", nullable=False)
+    ibkr_account: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    ibkr_host: Mapped[str | None] = mapped_column(String(255))
+    ibkr_port: Mapped[int | None] = mapped_column(Integer)
+    ibkr_client_id: Mapped[int | None] = mapped_column(Integer)
+    copy_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    linked_traders: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    max_order_usd: Mapped[float] = mapped_column(Float, default=300.0, nullable=False)
+    daily_loss_limit_usd: Mapped[float] = mapped_column(Float, default=30.0, nullable=False)
+    check_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class BrokerStatus(Base):
+    """What the radar worker last saw on a user's broker account, for the app to show.
+
+    The app container can't reach the broker gateway; the worker can, so it writes
+    here and the Broker page only reads."""
+    __tablename__ = "broker_status"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    connected: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    detail: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    account: Mapped[dict | None] = mapped_column(JSON)
+    positions: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    open_orders: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+
+
 class ProviderRateLimit(Base):
     __tablename__ = "provider_rate_limits"
     provider: Mapped[str] = mapped_column(String(64), primary_key=True)

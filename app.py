@@ -56,6 +56,7 @@ from stockanalyzer.live_events import LiveState, diff_states
 from stockanalyzer.pipeline import analyze_ticker
 from stockanalyzer.strategy import Strategy, SwingPace
 from stockanalyzer.ui.history import render_history
+from stockanalyzer.ui.broker import render_broker
 from stockanalyzer.ui.info import render_background, render_info
 from stockanalyzer.version import release as _release
 from stockanalyzer.verdict.aggregate import build_verdict
@@ -346,11 +347,20 @@ def main() -> None:
                               "(day trade / long term)"):
                 ss.page = "info"
                 st.rerun()
+        if ss.page != "broker":
+            if st.button("🏦 Broker", use_container_width=True,
+                         help="Connect a broker account (IBKR) and link bots to it"):
+                ss.page = "broker"
+                st.rerun()
 
     mode, prefer, usecase, strategy, pace, uploaded, live_on, buy_price = _sidebar()
 
     if ss.page == "info":
         render_info(st.session_state.auth_user_id)
+        return
+    if ss.page == "broker":
+        render_broker(st.session_state.auth_user_id,
+                      is_admin=bool(st.session_state.get("auth_is_admin")))
         return
     if ss.page == "movers":
         _movers_page()
