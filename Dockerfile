@@ -5,6 +5,9 @@ RUN python -m venv /opt/venv
 ENV PATH=/opt/venv/bin:$PATH
 COPY requirements.txt requirements.lock ./
 RUN pip install --upgrade pip && pip install -r requirements.lock
+# Optional broker connectors (compose.broker.yaml sets this); empty = not installed.
+ARG BROKER_EXTRAS=""
+RUN if [ -n "$BROKER_EXTRAS" ]; then pip install $BROKER_EXTRAS; fi
 
 FROM python:3.12.11-slim-bookworm
 ARG APP_VERSION=unknown

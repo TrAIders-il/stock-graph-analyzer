@@ -1,0 +1,55 @@
+name: Image
+
+# Builds the application image for linux/arm64 (the Oracle Ampere hosts).
+# - Called by deploy.yml: publishes ghcr.io/<owner>/<repo>:<full git sha>, the tag
+#   that the same run then deploys. Nothing is ever tagged "latest".
+# - Pull requests that touch the image: builds it without publishing.
+# The NUC builds its own image (scripts/update.sh).
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - requirements.txt
+      - requirements.lock
+      - docker/**
+      - .github/workflows/image.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (and publish)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          build-args: APP_VERSION=${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          push: ${{ github.event_name != 'pull_request' }}
+          cache-from: type=gha,scope=image-arm64
+          cache-to: type=gha,mode=max,scope=image-arm64

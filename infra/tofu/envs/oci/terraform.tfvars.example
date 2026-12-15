@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars (git-ignored) for local runs; CI passes TF_VAR_* instead.
+# Never put private_key here: export TF_VAR_private_key="$(cat ~/oracle-keys/tofu-ci.pem)".
+tenancy_ocid     = "ocid1.tenancy.oc1..aaaa"
+user_ocid        = "ocid1.user.oc1..aaaa"
+fingerprint      = "aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99"
+region           = "eu-frankfurt-1"
+compartment_ocid = "ocid1.compartment.oc1..aaaa"
+
+admin_ssh_public_keys  = ["ssh-ed25519 AAAA... you@laptop"]
+deploy_ssh_public_keys = ["ssh-ed25519 AAAA... github-actions-deploy"]

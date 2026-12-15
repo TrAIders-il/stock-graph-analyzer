@@ -8,7 +8,8 @@ For every regular-session bar of every ticker-day it rebuilds the as-of context
 (today's bars up to that bar, yesterday's session, today's pre-market, daily bars
 before today) and asks each variant's ``signal``. The first fire per variant per
 day is the trade. It is judged stop-first over the rest of the session and
-flattened at the 15:55 bar close (``replay.judge_intraday``, the same judge as the
+flattened at the last regular bar's close, 15:55 or 12:55 on an early close
+(``replay.judge_intraday``, the same judge as the
 day-trade backtest and the replay), minus a flat per-share round-trip spread.
 
 Read the output with the guardrails in ``algolab/LEARNINGS.md``: distinct days,
@@ -24,13 +25,17 @@ import pandas as pd
 
 from stockanalyzer import replay
 from stockanalyzer.analysis import asof
+from stockanalyzer.data.market_session import regular_bars, regular_slots
 from stockanalyzer.data.schema import Timeframe
 
 from . import SETUPS
 from .base import SetupContext, SetupDecision
 
 SPREAD_PER_SHARE = 0.02     # round trip, the flat cost the book charges (store/manage)
-MIN_SESSION_BARS = 60       # of 78; fewer = half-day or an illiquid tape, skipped
+MIN_SESSION_BARS = 60       # of 78; fewer = an illiquid tape, skipped
+FULL_SESSION_SLOTS = 78     # 5-min bars in a 09:30-16:00 session
+HISTORY_SESSIONS = 14       # prior sessions handed to setups as ``ctx.history``
+MARKET = "QQQ"              # the market proxy handed to setups as ``ctx.market``
 _PRE_START = "04:00"
 
 
@@ -46,21 +51,76 @@ def load(ticker: str, provider=None) -> dict:
     return {"i5": i5, "daily": daily, "days": asof.trading_days(i5)}
 
 
+def fund_sign(ticker: str) -> int:
+    """-1 for an inverse ETF, from its yfinance fund name; 1 otherwise or offline."""
+    try:
+        import yfinance as yf
+        info = yf.Ticker(ticker).info or {}
+        return inverse_sign([info.get("longName"), info.get("shortName")])
+    except Exception:
+        return 1
+
+
 def _regular(bars: pd.DataFrame) -> pd.DataFrame:
-    return bars.between_time(asof.REG_START, asof.REG_END, inclusive="left")
+    return regular_bars(bars)
+
+
+def enough_bars(sess: pd.DataFrame, day) -> bool:
+    """The session traded at least 60/78 of its scheduled 5-min bars. An early-close
+    day (42 slots) is judged on its own slots, the way the live setup bots judge
+    coverage on the bars so far (``setup_bots.MIN_COVERAGE``)."""
+    return len(sess) >= MIN_SESSION_BARS * regular_slots(day) / FULL_SESSION_SLOTS
+
+
+def history_before(i5: pd.DataFrame, days: list, i: int,
+                   n: int = HISTORY_SESSIONS) -> pd.DataFrame | None:
+    """Regular bars of the ``n`` sessions before ``days[i]`` (``ctx.history``)."""
+    prior = days[max(0, i - n):i]
+    if not prior:
+        return None
+    reg = _regular(i5)
+    return reg[asof.naive_dates(reg.index).isin(prior)]
+
+
+def market_day(market_i5: pd.DataFrame | None, day) -> pd.DataFrame | None:
+    """The market proxy's regular bars on ``day`` (sliced as-of by the caller)."""
+    if market_i5 is None or not len(market_i5):
+        return None
+    m = _regular(asof.day_bars(market_i5, day))
+    return m if len(m) else None
+
+
+def inverse_sign(names) -> int:
+    """-1 when a fund name says the ETF is inverse ("Short", "Inverse", "Bear")."""
+    words = {"short", "inverse", "bear"}
+    return -1 if any(words & set(str(n or "").lower().replace("-", " ").split())
+                     for n in (names or [])) else 1
 
 
 def judge(dec: SetupDecision, sess: pd.DataFrame, j: int,
           spread: float = SPREAD_PER_SHARE) -> dict:
-    """Outcome of a decision that fired on bar ``j`` of ``sess``, in R."""
+    """Outcome of a decision that fired on bar ``j`` of ``sess``, in R, and the clock
+    of the bar it exits on (``exit_t``; None while still open)."""
     if dec.filled_intrabar and float(sess["low"].iloc[j]) <= dec.stop:
         status, r = "stop", -1.0                # resting order filled, same bar stopped
+        exit_t = sess.index[j].strftime("%H:%M")
     else:
-        status, r = replay.judge_intraday(sess.iloc[j + 1:], dec.entry, dec.stop,
-                                          dec.target, dec.rr)
+        rest = sess.iloc[j + 1:]
+        status, r = replay.judge_intraday(rest, dec.entry, dec.stop, dec.target, dec.rr)
+        exit_t = _exit_time(rest, dec.stop, dec.target)
     cost = spread / (dec.entry - dec.stop)
     return {"status": status, "gross_r": float(r), "net_r": float(r) - cost,
-            "risk_pct": (dec.entry - dec.stop) / dec.entry * 100}
+            "risk_pct": (dec.entry - dec.stop) / dec.entry * 100, "exit_t": exit_t}
+
+
+def _exit_time(rest: pd.DataFrame, stop: float, target: float) -> str | None:
+    """Clock of the bar ``replay.judge_intraday`` exits on: the first bar that touches
+    the stop or the target, else the last bar (flat at the close)."""
+    if not len(rest):
+        return None
+    hit = ((rest["low"] <= stop) | (rest["high"] >= target)).to_numpy()
+    k = int(hit.argmax()) if hit.any() else len(rest) - 1
+    return rest.index[k].strftime("%H:%M")
 
 
 def run_day(hist: dict, i: int, variants: list[tuple], spread: float = SPREAD_PER_SHARE,
@@ -70,19 +130,26 @@ def run_day(hist: dict, i: int, variants: list[tuple], spread: float = SPREAD_PE
     day = days[i]
     allbars = asof.day_bars(i5, day)
     sess = _regular(allbars)
-    if len(sess) < MIN_SESSION_BARS:
+    if not enough_bars(sess, day):
         return []
     pre = allbars.between_time(_PRE_START, asof.REG_START, inclusive="left")
     prev = _regular(asof.day_bars(i5, days[i - 1])) if i > 0 else None
     daily = hist["daily"][asof.naive_dates(hist["daily"].index) < day]
     prev_close = float(daily["close"].iloc[-1]) if len(daily) else None
+    history = history_before(i5, days, i)
+    mkt = market_day(hist.get("market_i5"), day)
+    sign = int(hist.get("market_sign", 1))
 
     pending = list(variants)
     trades = []
     for j in range(len(sess)):
         if not pending:
             break
-        ctx = SetupContext(sess.iloc[:j + 1], prev, pre, prev_close, daily)
+        now = sess.index[j]
+        ctx = SetupContext(sess.iloc[:j + 1], prev, pre, prev_close, daily,
+                           history=history,
+                           market=None if mkt is None else mkt[mkt.index <= now],
+                           market_sign=sign)
         for mod, cfg in list(pending):
             dec = mod.signal(ctx, cfg)
             if dec.fired:
@@ -186,10 +253,16 @@ def main(argv=None) -> None:
 
     mods = [SETUPS[s] for s in (a.setup or sorted(SETUPS))]
     variants = [(m, cfg) for m in mods for cfg in m.VARIANTS]
+    try:
+        market_i5 = replay.yf_intraday(MARKET, "5m", replay.INTRADAY_PERIOD)
+    except Exception as exc:
+        print(f"{MARKET}: load failed ({exc}); setups that need the market stand aside")
+        market_i5 = None
     histories = {}
     for tk in (t.upper() for t in a.tickers):
         try:
             hist = load(tk)
+            hist["market_i5"], hist["market_sign"] = market_i5, fund_sign(tk)
         except Exception as exc:
             print(f"{tk}: load failed ({exc})")
             continue

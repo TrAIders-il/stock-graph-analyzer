@@ -1,0 +1,7 @@
+# Copy to backend.hcl (git-ignored) and run: tofu init -backend-config=backend.hcl
+# State credentials: export AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+# (the tofu-ci user's customer secret key).
+bucket    = "tofu-state"
+key       = "stock-analyzer/oci.tfstate"
+region    = "eu-frankfurt-1"
+endpoints = { s3 = "https://<namespace>.compat.objectstorage.eu-frankfurt-1.oraclecloud.com" }

@@ -1,0 +1,4 @@
+# CADDY_AUTH=basic: an HTTP basic-auth prompt in front of the app (used on staging).
+basic_auth {
+	{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+}

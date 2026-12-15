@@ -33,6 +33,7 @@ from stockanalyzer.analysis import asof
 from stockanalyzer.setups import orb, reversal
 from stockanalyzer.analysis.daycard import build_day_card
 from stockanalyzer.analysis.indicators import relative_volume
+from stockanalyzer.data.market_session import regular_bars
 from stockanalyzer.data.providers import get_provider
 from stockanalyzer.data.schema import Timeframe
 from stockanalyzer.explain.swing import build_swing_plan
@@ -116,8 +117,7 @@ def run_day(ticker: str, intraday5, intraday30, daily, day, verbose: bool) -> li
     prior = m1[m1.index.normalize() < day] if m1 is not None else None
     prev_close = float(prior["close"].iloc[-1]) if prior is not None and len(prior) else None
 
-    sess_full = _day_bars(intraday5, day).between_time(
-        _REG_START, _REG_END, inclusive="left")
+    sess_full = regular_bars(_day_bars(intraday5, day))
     if sess_full.empty:
         print(f"  {ticker}: no regular-session bars for {day.date()}")
         return []
@@ -235,8 +235,7 @@ def _variant_trade(v: Variant, intraday5, prev_close, day) -> dict | None:
     """Independent relaxed day-trade bot: enter on the first ORB-high break that
     meets the (relaxed) entry conditions; target set at the HARD rr_floor; stop at
     OR-low. Judge over the rest of the day."""
-    sess = _day_bars(intraday5, day).between_time(
-        _REG_START, _REG_END, inclusive="left")
+    sess = regular_bars(_day_bars(intraday5, day))
     if sess.empty or prev_close is None:
         return None
     or_win = sess.between_time(_REG_START, _OR_END, inclusive="left")
@@ -304,7 +303,7 @@ def _reversal_contexts(i5, i30, daily, prev_close, day):
     candidate reversal zone (near the running session low). The heavy as-of
     reconstruction runs once per day; every variant then reuses these contexts."""
     daily = replay.daily_for_day(daily, day)
-    sess = _day_bars(i5, day).between_time(_REG_START, _REG_END, inclusive="left")
+    sess = regular_bars(_day_bars(i5, day))
     if sess.empty:
         return sess, []
     or_end = pd.Timestamp(_OR_END).time()
