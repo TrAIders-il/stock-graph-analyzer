@@ -1,16 +1,15 @@
 name: Deploy
-run-name: Deploy ${{ inputs.environment || 'staging' }} ${{ inputs.sha || github.event.workflow_run.head_sha }}
+run-name: Deploy ${{ inputs.environment || (github.ref_name == 'main' && 'production' || 'staging') }} ${{ inputs.sha || github.sha }}
 
-# Deploys one image built by the Image workflow (tagged with its full commit SHA)
-# to a cloud host over SSH. See docs/cloud-deployment.md.
+# One run per merge: tests + image, then the deploy over SSH to one cloud host.
+# See docs/cloud-deployment.md.
 #
-# - staging: automatically after every successful Image run on a push to main.
-# - production: when that staging deploy succeeds, a second run of this workflow
-#   is started for the same SHA. The `production` environment has required
-#   reviewers, so it waits for an approval. Only commits that are on main are
-#   accepted.
+# - push to devel: deploys staging.
+# - push to main: deploys production. The `production` environment has required
+#   reviewers, so the run waits for an approval.
 # - redeploy or rollback: Actions > Deploy > Run workflow, pick the environment
-#   and paste the SHA.
+#   and paste a SHA that was already built. Production only accepts commits that
+#   are on main.
 #
 # Each GitHub environment holds its own target and secrets:
 #   variables: DEPLOY_HOST, DEPLOY_SSH_KNOWN_HOSTS, SITE_ADDRESS,
@@ -24,10 +23,8 @@ run-name: Deploy ${{ inputs.environment || 'staging' }} ${{ inputs.sha || github
 # Until DEPLOY_HOST is set for an environment, runs end with a notice instead
 # of failing.
 on:
-  workflow_run:
-    workflows: [Image]
-    types: [completed]
-    branches: [main]
+  push:
+    branches: [devel, main]
   workflow_dispatch:
     inputs:
       environment:
@@ -36,7 +33,7 @@ on:
         required: true
         default: staging
       sha:
-        description: Full commit SHA whose image to deploy (built by the Image workflow)
+        description: Full commit SHA whose image to deploy (already built by a push to devel or main)
         type: string
         required: true
 
@@ -45,21 +42,33 @@ permissions:
   packages: read
 
 jobs:
+  tests:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/image.yml
+    permissions:
+      contents: read
+      packages: write
+
   deploy:
+    needs: [tests, image]   # both are skipped on a manual run
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push')
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+       (needs.tests.result == 'success' && needs.image.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment:
-      name: ${{ inputs.environment || 'staging' }}
+      name: ${{ inputs.environment || (github.ref_name == 'main' && 'production' || 'staging') }}
       url: ${{ vars.SITE_ADDRESS && format('https://{0}', vars.SITE_ADDRESS) || '' }}
     concurrency:
-      group: deploy-${{ inputs.environment || 'staging' }}
+      group: deploy-${{ inputs.environment || (github.ref_name == 'main' && 'production' || 'staging') }}
       cancel-in-progress: false
     env:
-      DEPLOY_SHA: ${{ inputs.sha || github.event.workflow_run.head_sha }}
+      DEPLOY_SHA: ${{ inputs.sha || github.sha }}
       DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
       DEPLOY_USER: ${{ vars.DEPLOY_USER || 'deploy' }}
       APP_DIR: ${{ vars.APP_DIR || '/srv/stock/app' }}
@@ -170,20 +179,3 @@ jobs:
           fi
           ssh target "docker logout ghcr.io >/dev/null" || true
           exit "$status"
-
-  # Proposes the version that staging now runs for production.
-  propose-production:
-    needs: deploy
-    if: github.event_name == 'workflow_run'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - name: Start the production deploy (waits for approval)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main \
-            -f environment=production -f sha="$DEPLOY_SHA"
