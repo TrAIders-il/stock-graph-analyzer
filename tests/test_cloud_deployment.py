@@ -277,7 +277,7 @@ def test_image_workflow_builds_both_architectures_and_tags_only_the_sha():
 
 def test_deploy_workflow_auto_deploys_only_staging_and_pins_host_keys():
     workflow = _workflow("deploy.yml")
-    assert workflow["on"]["workflow_run"]["branches"] == ["feat/main-safe-merge"]
+    assert workflow["on"]["workflow_run"]["branches"] == ["main"]
     job = workflow["jobs"]["deploy"]
     assert job["environment"]["name"] == "${{ inputs.environment || 'staging' }}"
     assert "github.event.workflow_run.event == 'push'" in job["if"]
@@ -285,3 +285,17 @@ def test_deploy_workflow_auto_deploys_only_staging_and_pins_host_keys():
     assert "StrictHostKeyChecking yes" in text
     assert "ref: ${{ env.DEPLOY_SHA }}" in text          # files from the image's commit
     assert "docker logout ghcr.io" in text
+
+
+def test_production_is_proposed_after_staging_and_only_from_main():
+    workflow = _workflow("deploy.yml")
+    propose = workflow["jobs"]["propose-production"]
+    assert propose["needs"] == "deploy"
+    assert propose["if"] == "github.event_name == 'workflow_run'"   # never after a manual run
+    assert propose["permissions"] == {"actions": "write"}
+    command = propose["steps"][0]["run"]
+    assert "environment=production" in command and "--ref main" in command
+    check = next(s for s in workflow["jobs"]["deploy"]["steps"]
+                 if s.get("name") == "Check the commit is on main")
+    assert "inputs.environment == 'production'" in check["if"]
+    assert "compare/main...$DEPLOY_SHA" in check["run"]

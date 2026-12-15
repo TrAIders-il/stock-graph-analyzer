@@ -1,14 +1,16 @@
 name: Deploy
+run-name: Deploy ${{ inputs.environment || 'staging' }} ${{ inputs.sha || github.event.workflow_run.head_sha }}
 
 # Deploys one image built by the Image workflow (tagged with its full commit SHA)
 # to a cloud host over SSH. See docs/cloud-deployment.md.
 #
-# - staging: automatically after every successful Image run on a push to
-#   feat/main-safe-merge.
-# - production (or a redeploy/rollback of staging): Actions > Deploy > Run
-#   workflow, pick the environment and paste the SHA. Give the `production`
-#   environment required reviewers in the repository settings so that every
-#   production deploy waits for an approval.
+# - staging: automatically after every successful Image run on a push to main.
+# - production: when that staging deploy succeeds, a second run of this workflow
+#   is started for the same SHA. The `production` environment has required
+#   reviewers, so it waits for an approval. Only commits that are on main are
+#   accepted.
+# - redeploy or rollback: Actions > Deploy > Run workflow, pick the environment
+#   and paste the SHA.
 #
 # Each GitHub environment holds its own target and secrets:
 #   variables: DEPLOY_HOST, DEPLOY_SSH_KNOWN_HOSTS, SITE_ADDRESS,
@@ -25,7 +27,7 @@ on:
   workflow_run:
     workflows: [Image]
     types: [completed]
-    branches: [feat/main-safe-merge]
+    branches: [main]
   workflow_dispatch:
     inputs:
       environment:
@@ -75,6 +77,17 @@ jobs:
             exit 1
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check the commit is on main
+        if: steps.ready.outputs.ready == 'true' && inputs.environment == 'production'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$DEPLOY_SHA" --jq .status)
+          case "$status" in
+            identical|behind) ;;
+            *) echo "::error::$DEPLOY_SHA is not on main (compare status: $status)"; exit 1 ;;
+          esac
 
       # Compose files and scripts come from the same commit as the image.
       - uses: actions/checkout@v4
@@ -157,3 +170,20 @@ jobs:
           fi
           ssh target "docker logout ghcr.io >/dev/null" || true
           exit "$status"
+
+  # Proposes the version that staging now runs for production.
+  propose-production:
+    needs: deploy
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start the production deploy (waits for approval)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f environment=production -f sha="$DEPLOY_SHA"

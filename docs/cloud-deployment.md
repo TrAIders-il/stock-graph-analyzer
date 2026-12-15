@@ -109,11 +109,22 @@ one deliberately with `tofu apply -replace='module.host["staging"].oci_core_inst
 
 1. Fill the `staging` environment, then *Actions → Deploy → Run workflow* with
    `staging` and a SHA the Image workflow has built (or push to
-   `feat/main-safe-merge`: staging deploys automatically after the image is built).
+   `main`: staging deploys automatically after the image is built).
 2. Create the administrator on the host:
    `ssh ubuntu@<ip>`, then
    `cd /srv/stock/app && sudo -u deploy docker compose exec app python -m scripts.create_admin --username admin`.
-3. Production: same, with *Run workflow → production*; the run waits for an approval.
+3. Production: after a successful automatic staging deploy, a production run for the
+   same SHA starts and waits for an approval (*Review deployments*). It can also be
+   started by hand with *Run workflow → production*.
+
+### 6. Branch and release rules
+
+- `main` is the default branch. A pull request needs one approval and green CI.
+- Merge to `main` → image → staging → the same SHA is proposed for production.
+- Production refuses a SHA that is not on `main`, and its environment only accepts
+  runs from `main` (*Deployment branches and tags*).
+- When several production runs wait, approve the newest and reject the others:
+  approving an older one afterwards rolls production back.
 
 ## Deploys, rollbacks, operations
 
