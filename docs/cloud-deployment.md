@@ -6,7 +6,7 @@ design keeps the provider swappable. The NUC deployment
 ([`nuc-deployment.md`](nuc-deployment.md)) is unchanged and independent.
 
 ```
-GitHub push ──► Image workflow ──► ghcr.io/<owner>/<repo>:<sha>  (amd64 + arm64)
+GitHub push ──► Image workflow ──► ghcr.io/<owner>/<repo>:<sha>  (arm64)
                                          │
                 Deploy workflow ── SSH ──┴──► host: compose pull/up, health check
                                                ├─ caddy  :80/:443 (only public ports)
@@ -108,19 +108,23 @@ one deliberately with `tofu apply -replace='module.host["staging"].oci_core_inst
 ### 5. First deploy and first user
 
 1. Fill the `staging` environment, then *Actions → Deploy → Run workflow* with
-   `staging` and a SHA the Image workflow has built (or push to
-   `main`: staging deploys automatically after the image is built).
+   `staging` and a SHA that was already built (or merge to
+   `devel`: staging deploys automatically).
 2. Create the administrator on the host:
    `ssh ubuntu@<ip>`, then
    `cd /srv/stock/app && sudo -u deploy docker compose exec app python -m scripts.create_admin --username admin`.
-3. Production: after a successful automatic staging deploy, a production run for the
-   same SHA starts and waits for an approval (*Review deployments*). It can also be
-   started by hand with *Run workflow → production*.
+3. Production: merge `devel` into `main`; the run waits for an approval (*Review
+   deployments*). It can also be started by hand with *Run workflow → production*.
 
 ### 6. Branch and release rules
 
-- `main` is the default branch. A pull request needs one approval and green CI.
-- Merge to `main` → image → staging → the same SHA is proposed for production.
+- Work branches start from `devel` and are merged into `devel` (green CI):
+  tests + image → **staging**, automatically.
+- `devel` is merged into `main` (green CI, one approval): tests + image →
+  **production**, after an approval in GitHub. Use a merge commit, not squash or
+  cherry-picks, so that the two branches keep the same history.
+- `main` only takes pull requests from `devel` (required check *main only from
+  devel*, `main-source.yml`).
 - Production refuses a SHA that is not on `main`, and its environment only accepts
   runs from `main` (*Deployment branches and tags*).
 - When several production runs wait, approve the newest and reject the others:

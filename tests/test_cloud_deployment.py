@@ -264,38 +264,45 @@ def _workflow(name: str) -> dict:
     return data
 
 
-def test_image_workflow_builds_both_architectures_and_tags_only_the_sha():
-    workflow = _workflow("image.yml")
-    matrix = workflow["jobs"]["build"]["strategy"]["matrix"]["include"]
-    assert {(m["arch"], m["runner"]) for m in matrix} == {
-        ("amd64", "ubuntu-24.04"), ("arm64", "ubuntu-24.04-arm")}
-    text = (ROOT / ".github/workflows/image.yml").read_text()
-    assert '--tag "$image:$GITHUB_SHA"' in text
-    assert ":latest" not in text
-    assert "APP_VERSION=${{ github.sha }}" in text
+def test_image_workflow_builds_arm64_and_tags_only_the_sha():
+    build = _workflow("image.yml")["jobs"]["build"]
+    assert build["runs-on"] == "ubuntu-24.04-arm"
+    step = next(s for s in build["steps"] if "build-push-action" in s.get("uses", ""))["with"]
+    assert step["platforms"] == "linux/arm64"
+    assert step["tags"] == "${{ env.IMAGE }}:${{ github.sha }}"
+    assert step["push"] == "${{ github.event_name != 'pull_request' }}"
+    assert step["build-args"] == "APP_VERSION=${{ github.sha }}"
 
 
-def test_deploy_workflow_auto_deploys_only_staging_and_pins_host_keys():
+def test_deploy_workflow_maps_devel_to_staging_and_main_to_production():
     workflow = _workflow("deploy.yml")
-    assert workflow["on"]["workflow_run"]["branches"] == ["main"]
+    assert workflow["on"]["push"]["branches"] == ["devel", "main"]
     job = workflow["jobs"]["deploy"]
-    assert job["environment"]["name"] == "${{ inputs.environment || 'staging' }}"
-    assert "github.event.workflow_run.event == 'push'" in job["if"]
+    target = "inputs.environment || (github.ref_name == 'main' && 'production' || 'staging')"
+    assert job["environment"]["name"] == "${{ " + target + " }}"
+    assert job["concurrency"]["group"] == "deploy-${{ " + target + " }}"
+    assert job["needs"] == ["tests", "image"]
+    assert "needs.tests.result == 'success' && needs.image.result == 'success'" in job["if"]
+    assert "workflow_call" in _workflow("ci.yml")["on"]
     text = (ROOT / ".github/workflows/deploy.yml").read_text()
     assert "StrictHostKeyChecking yes" in text
     assert "ref: ${{ env.DEPLOY_SHA }}" in text          # files from the image's commit
     assert "docker logout ghcr.io" in text
-
-
-def test_production_is_proposed_after_staging_and_only_from_main():
-    workflow = _workflow("deploy.yml")
-    propose = workflow["jobs"]["propose-production"]
-    assert propose["needs"] == "deploy"
-    assert propose["if"] == "github.event_name == 'workflow_run'"   # never after a manual run
-    assert propose["permissions"] == {"actions": "write"}
-    command = propose["steps"][0]["run"]
-    assert "environment=production" in command and "--ref main" in command
-    check = next(s for s in workflow["jobs"]["deploy"]["steps"]
-                 if s.get("name") == "Check the commit is on main")
+    check = next(s for s in job["steps"] if s.get("name") == "Check the commit is on main")
     assert "inputs.environment == 'production'" in check["if"]
     assert "compare/main...$DEPLOY_SHA" in check["run"]
+
+
+@pytest.mark.parametrize("base, head, allowed", [
+    ("main", "o/r:devel", True),
+    ("main", "o/r:feature", False),
+    ("main", "fork/r:devel", False),
+    ("devel", "o/r:feature", True),
+])
+def test_main_only_takes_pull_requests_from_devel(base, head, allowed):
+    workflow = _workflow("main-source.yml")
+    assert "edited" in workflow["on"]["pull_request"]["types"]   # base branch changed
+    script = workflow["jobs"]["check"]["steps"][0]["run"]
+    result = subprocess.run(["bash", "-c", script], capture_output=True,
+                            env={"BASE": base, "HEAD": head, "GITHUB_REPOSITORY": "o/r"})
+    assert (result.returncode == 0) is allowed

@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: [dev]
   pull_request:
+  workflow_call:   # deploy.yml, on every push to devel and main
   workflow_dispatch:
 
 permissions:
