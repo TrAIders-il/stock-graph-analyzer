@@ -1,6 +1,6 @@
 ---
 name: nuc-ops
-description: How the app is deployed and operated — on the NUC (Docker Compose services, read-only containers, update/rollback/backup/healthcheck scripts, Tailscale) and on the public cloud hosts (prod + staging behind Caddy, multi-arch GHCR image by SHA, OpenTofu on Oracle Always Free, deploy workflow) — plus the infra roadmap status. Use for any deployment, Docker, CI/CD, staging, cloud, OpenTofu, backup, monitoring or "run it on the NUC" task.
+description: How the app is deployed and operated — on the NUC (Docker Compose services, read-only containers, update/rollback/backup/healthcheck scripts, Tailscale) and on the public cloud hosts (prod + staging behind Caddy, arm64 GHCR image by SHA, OpenTofu on Oracle Always Free, deploy workflow) — plus the infra roadmap status. Use for any deployment, Docker, CI/CD, staging, cloud, OpenTofu, backup, monitoring or "run it on the NUC" task.
 ---
 
 # nuc-ops — deployment facts and roadmap
@@ -54,10 +54,10 @@ description: How the app is deployed and operated — on the NUC (Docker Compose
 - `compose.cloud.yaml` overlay (selected by `COMPOSE_FILE` in the host `.env`): Caddy
   is the only service publishing ports (80/443), `deploy/caddy/Caddyfile` proxies
   `app:8501`; `CADDY_AUTH=basic` adds a password prompt (staging).
-- `.github/workflows/image.yml`: native amd64 + arm64 builds → one tag per commit,
+- `.github/workflows/image.yml` (called by `deploy.yml`): arm64 build → one tag per commit,
   `ghcr.io/michael-ga/stock-graph-analyzer:<full sha>` (never `latest`).
-- `.github/workflows/deploy.yml`: GitHub environments `staging` (auto after an Image
-  run on `main`) and `production` (same SHA proposed after staging, approval). SSH as `deploy`
+- `.github/workflows/deploy.yml`: GitHub environments `staging` (push to
+  `devel`) and `production` (push to `main`, approval). SSH as `deploy`
   with a pinned host key, `.env` rendered by `scripts/render_cloud_env.py` (single-
   quoted values, hex `POSTGRES_PASSWORD`), then `scripts/deploy_remote.sh` (backup →
   pull → `up --no-build --wait` → `healthcheck.sh` with `EXPECTED_VERSION`).
