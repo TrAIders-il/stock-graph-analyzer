@@ -60,7 +60,8 @@ sudo tail /srv/stock/app/backups/offsite.log
 ```
 
 To restore, download the object from the R2 dashboard, decrypt it away from the
-hosts, then use `restore_db.sh` as above:
+hosts with OpenSSL 3 or later (1.1.1 cannot read AES-GCM messages), then use
+`restore_db.sh` as above:
 
 ```bash
 openssl cms -decrypt -binary -inform DER -inkey backup-key.pem \
