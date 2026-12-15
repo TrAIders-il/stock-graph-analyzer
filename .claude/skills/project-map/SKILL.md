@@ -48,7 +48,7 @@ python -m pytest -q                       # full suite, ~90 s, 7 Postgres tests 
 export POSTGRES_TEST_URL=$(pgtest)        # local PG16 on :5433 (2 s cold, instant warm)
 python -m pytest -q tests/test_postgres_integration.py tests/test_book_concurrency.py
 ruff check --select E9,F .                # what CI enforces (full ruleset has legacy debt)
-python scripts/algo_gate.py --base origin/feat/main-safe-merge   # a few minutes, see skill algo-gate
+python scripts/algo_gate.py --base origin/main   # a few minutes, see skill algo-gate
 DATABASE_URL=$(pgtest) alembic upgrade head && DATABASE_URL=$(pgtest) alembic check
 ```
 
@@ -56,11 +56,11 @@ Run a subset first (`-k`, single file) and the full suite once before pushing.
 
 ## Git / PR workflow (this user)
 
-- **Base branch: `feat/main-safe-merge`** (`main` lags behind it). Start work with
-  `git fetch origin feat/main-safe-merge && git checkout -b private/mbris/<topic> origin/feat/main-safe-merge`.
+- **Base branch: `main`** (default branch; merging to it deploys staging). Start work with
+  `git fetch origin main && git checkout -b private/mbris/<topic> origin/main`.
 - Branch prefix **`private/mbris/`**; push with `git push -u origin <branch>`.
   The repo owner is `michael-ga`; the user (`mbrisx`) opens PRs, the owner merges.
-- Open each PR **directly against `feat/main-safe-merge`**. Do **not** stack PRs:
+- Open each PR **directly against `main`**. Do **not** stack PRs:
   the owner merges a stacked PR into its base branch, which then drags the stacked
   change into the parent PR (happened with #22/#23).
 - CI (`.github/workflows/ci.yml`): `pytest (SQLite)` + `PostgreSQL integration`
