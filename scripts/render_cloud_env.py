@@ -10,6 +10,8 @@ survive unchanged. Values that cannot be represented that way are refused.
 Required: IMAGE_REPOSITORY, DEPLOY_SHA, POSTGRES_PASSWORD (hex), SITE_ADDRESS.
 Optional: FINNHUB_KEY, TWELVEDATA_KEY, CADDY_AUTH (none|basic), BASIC_AUTH_USER,
 BASIC_AUTH_HASH, AUTH_SESSION_MINUTES, AUTH_MAX_FAILURES, AUTH_LOCKOUT_MINUTES.
+Off-host backups (all or none): R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID,
+R2_SECRET_ACCESS_KEY, BACKUP_CERT_B64.
 """
 from __future__ import annotations
 
@@ -28,6 +30,14 @@ _IMAGE_REPOSITORY = re.compile(r"[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+")
 _HOST = re.compile(r"[A-Za-z0-9.-]+")
 _OPTIONAL = ("FINNHUB_KEY", "TWELVEDATA_KEY", "AUTH_SESSION_MINUTES",
              "AUTH_MAX_FAILURES", "AUTH_LOCKOUT_MINUTES")
+_BACKUP = {
+    "R2_ENDPOINT": (re.compile(r"https://[a-z0-9.-]+"), "an https:// URL without a path"),
+    "R2_BUCKET": (re.compile(r"[a-z0-9-]+"), "a bucket name"),
+    "R2_ACCESS_KEY_ID": (re.compile(r"[A-Za-z0-9]+"), "an R2 access key ID"),
+    "R2_SECRET_ACCESS_KEY": (re.compile(r"[A-Za-z0-9]+"), "an R2 secret access key"),
+    "BACKUP_CERT_B64": (re.compile(r"[A-Za-z0-9+/]+=*"),
+                        "the backup certificate, base64 on one line"),
+}
 
 
 class EnvError(ValueError):
@@ -82,6 +92,9 @@ def render(env: dict[str, str]) -> str:
         value = env.get(name, "").strip()
         if value:
             values[name] = value
+    if any(env.get(name, "").strip() for name in _BACKUP):
+        for name, (pattern, hint) in _BACKUP.items():
+            values[name] = _require(env, name, pattern, hint)
     lines = ["# Written by .github/workflows/deploy.yml; edits are overwritten."]
     lines += [_quote(name, value) for name, value in values.items()]
     return "\n".join(lines) + "\n"

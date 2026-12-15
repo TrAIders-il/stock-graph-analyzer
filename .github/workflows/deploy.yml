@@ -14,9 +14,11 @@ name: Deploy
 #   variables: DEPLOY_HOST, DEPLOY_SSH_KNOWN_HOSTS, SITE_ADDRESS,
 #              optional DEPLOY_USER (deploy), APP_DIR (/srv/stock/app),
 #              CADDY_AUTH (none|basic), BASIC_AUTH_USER,
-#              AUTH_SESSION_MINUTES, AUTH_MAX_FAILURES, AUTH_LOCKOUT_MINUTES
+#              AUTH_SESSION_MINUTES, AUTH_MAX_FAILURES, AUTH_LOCKOUT_MINUTES,
+#              R2_ENDPOINT, R2_BUCKET, BACKUP_CERT_B64 (off-host backups)
 #   secrets:   DEPLOY_SSH_KEY, POSTGRES_PASSWORD, optional FINNHUB_KEY,
-#              TWELVEDATA_KEY, BASIC_AUTH_HASH
+#              TWELVEDATA_KEY, BASIC_AUTH_HASH, R2_ACCESS_KEY_ID,
+#              R2_SECRET_ACCESS_KEY
 # Until DEPLOY_HOST is set for an environment, runs end with a notice instead
 # of failing.
 on:
@@ -93,6 +95,11 @@ jobs:
           AUTH_SESSION_MINUTES: ${{ vars.AUTH_SESSION_MINUTES }}
           AUTH_MAX_FAILURES: ${{ vars.AUTH_MAX_FAILURES }}
           AUTH_LOCKOUT_MINUTES: ${{ vars.AUTH_LOCKOUT_MINUTES }}
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          BACKUP_CERT_B64: ${{ vars.BACKUP_CERT_B64 }}
         run: |
           export IMAGE_REPOSITORY="ghcr.io/${GITHUB_REPOSITORY,,}"
           python3 scripts/render_cloud_env.py "$RUNNER_TEMP/host.env"
@@ -127,7 +134,7 @@ jobs:
           # shellcheck disable=SC2029  # APP_DIR is meant to expand on the runner
           tar -czf - compose.yaml compose.cloud.yaml deploy/caddy \
               scripts/deploy_remote.sh scripts/healthcheck.sh scripts/backup_db.sh \
-              scripts/restore_db.sh scripts/logs.sh \
+              scripts/backup_offsite.sh scripts/restore_db.sh scripts/logs.sh \
             | ssh target "mkdir -p '$APP_DIR' && tar -xzf - -C '$APP_DIR'"
           # shellcheck disable=SC2029
           ssh target "umask 077 && cat > '$APP_DIR/.env'" < "$RUNNER_TEMP/host.env"
