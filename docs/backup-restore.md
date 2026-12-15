@@ -55,8 +55,23 @@ Setup, once:
 Run one now and read the log:
 
 ```bash
-cd /srv/stock/app && sudo -u deploy sh scripts/backup_offsite.sh
+sudo -u deploy sh /srv/stock/app/scripts/backup_offsite.sh
 sudo tail /srv/stock/app/backups/offsite.log
+```
+
+### Alert when a backup fails or does not run
+
+Create one check per environment on [Healthchecks.io](https://healthchecks.io) with
+the cron schedule `30 2 * * *`, time zone UTC and a grace time of 1 hour. Save its
+ping URL (`https://hc-ping.com/<uuid>`) as the secret `BACKUP_PING_URL` of the GitHub
+environment, then deploy. Every run reports its exit status: the service sends an
+e-mail at once after a failure, and after the grace time when nothing reported (host
+down, crontab entry gone). Only the status is sent, never data.
+
+Prove that the alert arrives by making one run fail, then run a normal one to clear it:
+
+```bash
+sudo -u deploy env POSTGRES_DB=missing sh /srv/stock/app/scripts/backup_offsite.sh
 ```
 
 To restore, download the object from the R2 dashboard, decrypt it away from the

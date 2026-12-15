@@ -18,7 +18,7 @@ name: Deploy
 #              R2_ENDPOINT, R2_BUCKET, BACKUP_CERT_B64 (off-host backups)
 #   secrets:   DEPLOY_SSH_KEY, POSTGRES_PASSWORD, optional FINNHUB_KEY,
 #              TWELVEDATA_KEY, BASIC_AUTH_HASH, R2_ACCESS_KEY_ID,
-#              R2_SECRET_ACCESS_KEY
+#              R2_SECRET_ACCESS_KEY, BACKUP_PING_URL (backup alerts)
 # Until DEPLOY_HOST is set for an environment, runs end with a notice instead
 # of failing.
 on:
@@ -100,6 +100,7 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           BACKUP_CERT_B64: ${{ vars.BACKUP_CERT_B64 }}
+          BACKUP_PING_URL: ${{ secrets.BACKUP_PING_URL }}
         run: |
           export IMAGE_REPOSITORY="ghcr.io/${GITHUB_REPOSITORY,,}"
           python3 scripts/render_cloud_env.py "$RUNNER_TEMP/host.env"

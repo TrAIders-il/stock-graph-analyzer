@@ -10,11 +10,30 @@
 #
 # Objects: daily/<stamp>.dump.cms, and monthly/<stamp>.dump.cms on the 1st (UTC).
 # The bucket's lifecycle rules delete old ones; this script never deletes.
+#
+# With BACKUP_PING_URL set (a Healthchecks.io check), every run reports its exit
+# status there. The service alerts on a failure, and also when no run reports at all.
 set -eu
 umask 077
 cd "$(dirname "$0")/.."
 
 setting() { sed -n "s/^$1=//p" .env | tr -d "'\""; }
+
+work=
+ping_url=$(setting BACKUP_PING_URL)
+finish() {
+  status=$?
+  [ -z "$work" ] || rm -rf "$work"
+  # The URL goes through stdin: whoever knows it can send false reports. A failed
+  # report never changes the outcome of the backup itself.
+  [ -z "$ping_url" ] || printf 'url = "%s/%s"\n' "$ping_url" "$status" | curl --config - \
+    --fail --silent --show-error --retry 3 --max-time 30 --output /dev/null ||
+    echo "Could not report to the backup monitor" >&2
+  exit "$status"
+}
+trap finish EXIT
+trap 'exit 1' INT TERM
+
 endpoint=$(setting R2_ENDPOINT)
 bucket=$(setting R2_BUCKET)
 key_id=$(setting R2_ACCESS_KEY_ID)
@@ -27,8 +46,6 @@ if [ -z "$endpoint" ] || [ -z "$bucket" ] || [ -z "$key_id" ] || \
 fi
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-trap 'exit 1' INT TERM
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
 
 docker compose exec -T db pg_dump \

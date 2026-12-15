@@ -28,6 +28,7 @@ BACKUP_ENV = {
     "R2_SECRET_ACCESS_KEY": "topsecret",
     "BACKUP_CERT_B64": "Y2VydA==",
 }
+PING = "https://hc-ping.com/0b5c7f0e-1111-2222-3333-444455556666"
 
 
 def _render(**extra) -> str:
@@ -48,6 +49,14 @@ def test_backup_settings_are_optional_but_all_or_nothing():
         _render(**{**BACKUP_ENV, "R2_ENDPOINT": "http://insecure.example"})
 
 
+def test_ping_url_is_optional_and_checked():
+    assert "BACKUP_PING_URL" not in _render(**BACKUP_ENV)
+    assert f"BACKUP_PING_URL='{PING}'" in _render(**BACKUP_ENV, BACKUP_PING_URL=PING)
+    for bad in ("http://hc-ping.com/x", PING + "/", PING + '"\nurl = "x'):
+        with pytest.raises(render_cloud_env.EnvError, match="BACKUP_PING_URL"):
+            _render(**BACKUP_ENV, BACKUP_PING_URL=bad)
+
+
 def _host(tmp_path: Path, env: dict[str, str], day: str = "20261215",
           dump_status: int = 0) -> tuple[Path, dict[str, str]]:
     host, fake = tmp_path / "app", tmp_path / "bin"
@@ -65,7 +74,7 @@ def _host(tmp_path: Path, env: dict[str, str], day: str = "20261215",
                    f"  *printenv*) echo {SHA} ;;\nesac\n"),
         # Keeps the arguments, stdin (the credentials) and the uploaded file.
         "curl": (f"echo \"$*\" >> '{tmp_path}/curl.args'\n"
-                 f"case \"$*\" in *--config*) cat > '{tmp_path}/curl.stdin' ;; esac\n"
+                 f"case \"$*\" in *--config*) cat >> '{tmp_path}/curl.stdin' ;; esac\n"
                  "while [ $# -gt 0 ]; do\n"
                  f"  [ \"$1\" = --upload-file ] && cp \"$2\" '{tmp_path}/uploaded'\n"
                  "  shift\ndone\nexit 0\n"),
@@ -130,6 +139,25 @@ def test_unconfigured_host_refuses_to_back_up(tmp_path):
     assert result.returncode == 2 and "not configured" in result.stderr
 
 
+@pytest.mark.parametrize("dump_status", [0, 1])
+def test_every_run_reports_its_status_to_the_monitor(tmp_path, keypair, dump_status):
+    host, env = _host(tmp_path, {**BACKUP_ENV, "BACKUP_CERT_B64": keypair[1],
+                                 "BACKUP_PING_URL": PING}, dump_status=dump_status)
+    result = _sh(host, "backup_offsite.sh", env)
+    assert result.returncode == dump_status, result.stderr
+    assert (tmp_path / "curl.stdin").read_text().splitlines()[-1] == f'url = "{PING}/{dump_status}"'
+    assert PING not in (tmp_path / "curl.args").read_text()   # never in the process list
+
+
+def test_an_unreachable_monitor_does_not_fail_the_backup(tmp_path, keypair):
+    host, env = _host(tmp_path, {**BACKUP_ENV, "BACKUP_CERT_B64": keypair[1],
+                                 "BACKUP_PING_URL": PING})
+    (tmp_path / "bin" / "curl").write_text(
+        "#!/bin/sh\ncat > /dev/null\ncase \"$*\" in *--upload-file*) ;; *) exit 22 ;; esac\n")
+    result = _sh(host, "backup_offsite.sh", env)
+    assert result.returncode == 0 and "Could not report" in result.stderr
+
+
 def test_deploy_installs_one_crontab_entry_and_keeps_the_others(tmp_path):
     host, env = _host(tmp_path, BACKUP_ENV)
     crontab = tmp_path / "crontab"
@@ -152,7 +180,7 @@ def test_deploy_without_backup_settings_leaves_the_crontab_alone(tmp_path):
 def test_deploy_workflow_ships_the_script_and_settings():
     text = (ROOT / ".github/workflows/deploy.yml").read_text()
     assert "scripts/backup_offsite.sh" in text
-    for name in ("R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID"):
+    for name in ("R2_SECRET_ACCESS_KEY", "R2_ACCESS_KEY_ID", "BACKUP_PING_URL"):
         assert f"{name}: ${{{{ secrets.{name} }}}}" in text
     for name in ("R2_ENDPOINT", "R2_BUCKET", "BACKUP_CERT_B64"):
         assert f"{name}: ${{{{ vars.{name} }}}}" in text
