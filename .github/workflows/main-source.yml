@@ -1,0 +1,26 @@
+name: Main source
+
+# main is what production runs: it only takes pull requests from devel, so that
+# everything goes through staging first. Required check on main. `edited` re-runs
+# it when the base branch of an open pull request changes.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  check:
+    name: main only from devel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check the source branch
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.event.pull_request.head.repo.full_name }}:${{ github.head_ref }}
+        run: |
+          if [ "$BASE" = main ] && [ "$HEAD" != "$GITHUB_REPOSITORY:devel" ]; then
+            echo "::error::main only takes pull requests from devel. Change the base of this pull request to devel."
+            exit 1
+          fi
