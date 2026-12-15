@@ -136,4 +136,5 @@ one deliberately with `tofu apply -replace='module.host["staging"].oci_core_inst
   basic-auth prompt in Caddy.
 - The deploy user is in the `docker` group, which is root-equivalent on the host;
   its key exists only in the GitHub environments.
-- Not done yet: off-host encrypted backups and uptime alerting (planned next).
+- Encrypted off-host backups: see [`backup-restore.md`](backup-restore.md).
+- Not done yet: alerting, for uptime and for a nightly backup that fails.
