@@ -38,6 +38,8 @@ services:
       AUTH_LOCKOUT_MINUTES: ${AUTH_LOCKOUT_MINUTES:-15}
       FINNHUB_KEY: ${FINNHUB_KEY:-}
       TWELVEDATA_KEY: ${TWELVEDATA_KEY:-}
+      # The root filesystem is read-only: yfinance keeps its cache here.
+      XDG_CACHE_HOME: /tmp/.cache
     ports:
       - "127.0.0.1:${APP_PORT:-8501}:8501"
     volumes:
@@ -73,6 +75,8 @@ services:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       FINNHUB_KEY: ${FINNHUB_KEY:-}
       TWELVEDATA_KEY: ${TWELVEDATA_KEY:-}
+      # The root filesystem is read-only: yfinance keeps its cache here.
+      XDG_CACHE_HOME: /tmp/.cache
       RADAR_WORKER_INTERVAL_SECONDS: ${RADAR_WORKER_INTERVAL_SECONDS:-30}
       RADAR_WORKER_HEARTBEAT: /tmp/radar-worker-heartbeat
     volumes:
