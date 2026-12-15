@@ -36,4 +36,14 @@ fi
 docker compose pull --quiet
 docker compose up -d --no-build --remove-orphans --wait --wait-timeout 300
 EXPECTED_VERSION=$EXPECTED_VERSION ./scripts/healthcheck.sh
+# Nightly off-host backup (02:30 host time, UTC), once its settings are in .env.
+if grep -q '^R2_BUCKET=' .env; then
+  entry="30 2 * * * cd '$PWD' && sh scripts/backup_offsite.sh >> backups/offsite.log 2>&1"
+  if command -v crontab >/dev/null 2>&1; then
+    { crontab -l 2>/dev/null | grep -v 'scripts/backup_offsite\.sh' || true
+      printf '%s\n' "$entry"; } | crontab -
+  else
+    echo "::warning::crontab is missing on the host: nightly off-host backups are NOT scheduled"
+  fi
+fi
 printf 'Deployed %s\n' "$EXPECTED_VERSION"
