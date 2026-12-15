@@ -39,6 +39,14 @@ def test_nuc_compose_still_builds_the_local_image_by_default():
     assert "build" in app
 
 
+def test_library_caches_go_to_a_writable_mount():
+    for name in ("app", "radar-worker"):
+        service = _yaml("compose.yaml")["services"][name]
+        assert service["read_only"] is True
+        assert service["environment"]["XDG_CACHE_HOME"].startswith("/tmp/")
+        assert any(mount.startswith("/tmp:rw") for mount in service["tmpfs"])
+
+
 def test_cloud_overlay_publishes_only_caddy():
     overlay = _yaml("compose.cloud.yaml")
     services = overlay["services"]
