@@ -11,7 +11,7 @@ Required: IMAGE_REPOSITORY, DEPLOY_SHA, POSTGRES_PASSWORD (hex), SITE_ADDRESS.
 Optional: FINNHUB_KEY, TWELVEDATA_KEY, CADDY_AUTH (none|basic), BASIC_AUTH_USER,
 BASIC_AUTH_HASH, AUTH_SESSION_MINUTES, AUTH_MAX_FAILURES, AUTH_LOCKOUT_MINUTES.
 Off-host backups (all or none): R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID,
-R2_SECRET_ACCESS_KEY, BACKUP_CERT_B64.
+R2_SECRET_ACCESS_KEY, BACKUP_CERT_B64. Optional with them: BACKUP_PING_URL.
 """
 from __future__ import annotations
 
@@ -38,6 +38,7 @@ _BACKUP = {
     "BACKUP_CERT_B64": (re.compile(r"[A-Za-z0-9+/]+=*"),
                         "the backup certificate, base64 on one line"),
 }
+_PING_URL = re.compile(r"https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9_-]+)+")
 
 
 class EnvError(ValueError):
@@ -95,6 +96,9 @@ def render(env: dict[str, str]) -> str:
     if any(env.get(name, "").strip() for name in _BACKUP):
         for name, (pattern, hint) in _BACKUP.items():
             values[name] = _require(env, name, pattern, hint)
+    if env.get("BACKUP_PING_URL", "").strip():
+        values["BACKUP_PING_URL"] = _require(
+            env, "BACKUP_PING_URL", _PING_URL, "an https:// ping URL without a trailing slash")
     lines = ["# Written by .github/workflows/deploy.yml; edits are overwritten."]
     lines += [_quote(name, value) for name, value in values.items()]
     return "\n".join(lines) + "\n"
