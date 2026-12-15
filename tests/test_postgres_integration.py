@@ -3,11 +3,14 @@ from __future__ import annotations
 import os
 from concurrent.futures import ThreadPoolExecutor
 
+import pandas as pd
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from stockanalyzer.auth import AuthError, AuthService
 from stockanalyzer.db.models import Base
+from stockanalyzer.db.repositories.ohlcv import OhlcvRepository
 from stockanalyzer.db.repositories.rate_limits import RateLimitRepository
 from stockanalyzer.db.repositories.trades import TradeRepository
 from stockanalyzer.db.repositories.watchlist import WatchlistRepository
@@ -86,6 +89,40 @@ def test_postgres_daily_counter_is_atomic(postgres_database):
     consumed = sorted(value for value in values if value is not None)
     assert consumed == list(range(1, 21))
     assert repository.remaining("finnhub", limit=20) == 0
+
+
+def _ohlcv_frame(start: int, count: int) -> pd.DataFrame:
+    values = [float(minute) for minute in range(start, start + count)]
+    return pd.DataFrame(
+        {"open": values, "high": values, "low": values, "close": values, "volume": values},
+        index=pd.Timestamp("2026-07-20T10:00:00Z") + pd.to_timedelta(values, unit="min"),
+    )
+
+
+def test_postgres_ohlcv_store_does_not_rewrite_unchanged_bars(postgres_database):
+    repository = OhlcvRepository()
+
+    def row_versions():
+        with postgres_database.connect() as connection:
+            return dict(connection.execute(
+                text("SELECT bar_time, ctid::text FROM ohlcv_bars")).all())
+
+    repository.store("yfinance:MSFT:1D", _ohlcv_frame(0, 50))
+    before = row_versions()
+    repository.store("yfinance:MSFT:1D", _ohlcv_frame(0, 50))
+    after = row_versions()
+
+    assert before.keys() == after.keys()
+    assert [bar for bar in before if before[bar] != after[bar]] == [max(before)]
+
+
+def test_postgres_concurrent_ohlcv_stores_leave_one_snapshot(postgres_database):
+    repository = OhlcvRepository()
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(lambda start: repository.store("yfinance:MSFT:1D", _ohlcv_frame(start, 50)),
+                      list(range(6)) * 5))
+    closes = repository.load_stale("yfinance:MSFT:1D")["close"].tolist()
+    assert closes == [closes[0] + offset for offset in range(50)]
 
 
 def test_postgres_concurrent_admin_disables_cannot_remove_all_admins(postgres_database):
