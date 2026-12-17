@@ -13,40 +13,17 @@ from stockanalyzer.db.repositories.trades import TradeRepository
 _PAGE_SIZE = 25
 _TIMEFRAMES = ("", "1D", "5D", "1M", "6M", "YTD", "1Y", "5Y")
 
+# The history page draws from the app's tokens (stockanalyzer/ui/theme.py).
 _HISTORY_CSS = """
 <style>
-.history-hero {
-  padding: 1.1rem 1.25rem;
-  margin: .35rem 0 1rem;
-  border: 1px solid rgba(255,255,255,.08);
-  border-radius: 12px;
-  background: linear-gradient(135deg, rgba(113,112,255,.13), rgba(255,255,255,.025));
-}
-.history-hero h2 { margin: 0; letter-spacing: -.5px; font-weight: 590; }
-.history-hero p { margin: .35rem 0 0; color: #8a8f98; }
-.history-eyebrow {
-  color: #828fff; font-size: .72rem; font-weight: 600;
-  text-transform: uppercase; letter-spacing: .09em; margin-bottom: .35rem;
-}
-div[data-testid="stMetric"] {
-  background: rgba(255,255,255,.025);
-  border: 1px solid rgba(255,255,255,.07);
-  padding: .75rem .9rem;
-  border-radius: 8px;
-}
-div[data-testid="stExpander"] {
-  border-color: rgba(255,255,255,.08);
-  border-radius: 8px;
-  background: rgba(255,255,255,.018);
-}
 .history-section {
-  color: #d0d6e0; font-size: .76rem; font-weight: 600;
-  text-transform: uppercase; letter-spacing: .07em;
-  margin: 1rem 0 .35rem;
+  color: var(--sa-muted); font-size: .867rem; font-weight: 600;
+  margin: 1.2rem 0 .35rem; padding-bottom: .3rem;
+  border-bottom: 1px solid var(--sa-rule);
 }
-.history-positive { color: #10b981; }
-.history-negative { color: #f87171; }
-.history-neutral { color: #a8adb7; }
+.history-positive { color: var(--sa-up); }
+.history-negative { color: var(--sa-down); }
+.history-neutral { color: var(--sa-muted); }
 </style>
 """
 
@@ -470,12 +447,9 @@ def _render_paper_trades(rows: list[dict], *, summary_rows: list[dict] | None = 
 
 def render_history(user_id: str) -> None:
     st.markdown(_HISTORY_CSS, unsafe_allow_html=True)
-    st.markdown(
-        "<div class='history-hero'><div class='history-eyebrow'>Private activity archive</div>"
-        "<h2>History dashboard</h2><p>Review decisions, compare timeframes, and filter trades "
-        "without digging through database JSON.</p></div>",
-        unsafe_allow_html=True,
-    )
+    st.header("History")
+    st.caption("Review decisions, compare timeframes, and filter trades "
+               "without digging through database JSON.")
 
     result_type = st.radio(
         "History type", ("Completed analyses", "Virtual trades", "Paper trades"),

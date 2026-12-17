@@ -1,0 +1,74 @@
+# DESIGN.md — Stock Analyzer UI
+
+The interface is a working tool: a quiet page, one strong action per view, and
+colour that always means something. This file is the reference for any UI change.
+
+## Where the system lives
+
+| What | File |
+|---|---|
+| Streamlit theme (colours, fonts, radius, light and dark) | `.streamlit/config.toml` |
+| Tokens, shared CSS and HTML helpers | `stockanalyzer/ui/theme.py` |
+| Font files (served by Streamlit static serving) | `static/fonts/` |
+| Chart colours | `theme.chart_colors()`, passed to `charting/render.py` |
+
+`config.toml` and `theme.PALETTES` hold the same palette twice (Streamlit widgets
+read the first, our own HTML reads the second). Change both together.
+
+## Colour
+
+Warm grey paper, near-black ink. Light and dark follow the browser setting; every
+text/background pair is at least 4.5:1.
+
+- **Ink is the primary action.** One primary button per view.
+- **Coral accent** marks selection and keyboard focus only (active nav item,
+  focus ring). It is never a fill for content.
+- **Green and red mean gain and loss**, nothing else. Amber is a warning, blue is
+  neutral information.
+- No gradients, no coloured card backgrounds, no shadows on content. Sections are
+  separated by a hairline rule and space.
+
+Never write a literal colour in page code. Use `theme.pal()["up"]`, a
+`var(--sa-*)` token in CSS, or Streamlit's `:green[...]` / `:red[...]` markdown.
+
+## Type
+
+- **General Sans** (400/500/600) for everything read as text.
+- **Geist Mono** (400/500) for prices, levels and other figures that are compared
+  in columns (`theme.num()`).
+- Labels are sentence case, never tracked capitals. Headings use one weight.
+
+Licences: General Sans is distributed by Fontshare under the ITF Free Font
+License; Geist Mono is under the SIL Open Font License.
+
+## Layout
+
+- One top bar: wordmark, page navigation, account menu (`_top_bar`,
+  `_account_menu` in `app.py`). The sidebar holds analysis settings only.
+- Content is capped at 1320px and centred.
+- Lists are ruled rows (`st.container(key="sa_row_<id>")`), not boxed cards.
+- Below 40rem the navigation scrolls horizontally under the wordmark.
+
+## Icons and engine text
+
+- No emoji as icons. Use Material icons (`icon=":material/..."`).
+- Engine modules (`stockanalyzer/explain`, `strategy.py`, …) still emit emoji and
+  hex colours in their strings. The UI never edits them at the source: pass text
+  through `theme.plain()` / `theme.md()` and map colours with
+  `theme.engine_tone()`.
+
+## Helpers
+
+`theme.tag()`, `theme.num()`, `theme.meter()`, `theme.notice()`,
+`theme.direction_md()`, `theme.plotly_layout()`, `theme.chart_colors()`. Reach for
+these before writing new HTML.
+
+## Constraint: pinned functions
+
+`tests/test_bot_execution_restore.py` pins `_sidebar`, `_radar_panel`,
+`_radar_body`, `_run_bots`, `_run_reversal_bots`, `_radar_plan`, `_quiet_price`
+and the mark loop of `_portfolio_panel` by hash, because the radar fragment runs
+the bots. A visual change must leave them byte-identical. That is why some labels
+inside the sidebar and the radar still carry emoji, and why the sidebar's old
+navigation buttons are hidden by CSS instead of removed. Changing them is an
+`[ALGO]` change with its own PR (see `CLAUDE.md`).

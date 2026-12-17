@@ -1,0 +1,129 @@
+# Visual theme for the Streamlit app. The same palette lives in
+# stockanalyzer/ui/theme.py (PALETTES) for custom HTML and Plotly figures;
+# change both together. See DESIGN.md.
+
+[server]
+enableStaticServing = true          # serves ./static (the self-hosted fonts)
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+font = "General Sans, ui-sans-serif, system-ui, sans-serif"
+headingFont = "General Sans, ui-sans-serif, system-ui, sans-serif"
+codeFont = "Geist Mono, ui-monospace, monospace"
+baseFontSize = 15
+headingFontSizes = ["1.6rem", "1.3rem", "1.1rem", "1rem", "0.933rem", "0.867rem"]
+headingFontWeights = [600, 600, 600, 600, 600, 600]
+metricValueFontSize = "1.5rem"
+metricValueFontWeight = 600
+baseRadius = "8px"
+buttonRadius = "8px"
+showWidgetBorder = true
+showSidebarBorder = true
+linkUnderline = true
+
+[[theme.fontFaces]]
+family = "General Sans"
+url = "app/static/fonts/GeneralSans-400.woff2"
+weight = 400
+style = "normal"
+
+[[theme.fontFaces]]
+family = "General Sans"
+url = "app/static/fonts/GeneralSans-500.woff2"
+weight = 500
+style = "normal"
+
+[[theme.fontFaces]]
+family = "General Sans"
+url = "app/static/fonts/GeneralSans-600.woff2"
+weight = 600
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Geist Mono"
+url = "app/static/fonts/GeistMono-400.woff2"
+weight = 400
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Geist Mono"
+url = "app/static/fonts/GeistMono-500.woff2"
+weight = 500
+style = "normal"
+
+# Light: warm grey paper, near-black ink. Ink (not a brand colour) carries the
+# primary action; green / red are reserved for gains and losses.
+[theme.light]
+base = "light"
+primaryColor = "#1d1614"
+backgroundColor = "#f8f4f1"
+secondaryBackgroundColor = "#f1ece8"
+textColor = "#1d1614"
+linkColor = "#1d1614"
+borderColor = "#d9d3cf"
+dataframeBorderColor = "#d9d3cf"
+dataframeHeaderBackgroundColor = "#f1ece8"
+codeBackgroundColor = "#f1ece8"
+greenColor = "#146c39"
+redColor = "#b51e26"
+orangeColor = "#925b00"
+yellowColor = "#925b00"
+blueColor = "#3b5e81"
+grayColor = "#615955"
+greenTextColor = "#146c39"
+redTextColor = "#b51e26"
+orangeTextColor = "#925b00"
+yellowTextColor = "#925b00"
+blueTextColor = "#3b5e81"
+grayTextColor = "#615955"
+greenBackgroundColor = "#d5f0db"
+redBackgroundColor = "#ffdfdc"
+orangeBackgroundColor = "#fae7c8"
+yellowBackgroundColor = "#fae7c8"
+blueBackgroundColor = "#dee9f5"
+grayBackgroundColor = "#e8e1dd"
+chartCategoricalColors = ["#2a75ba", "#c87a15", "#8b4a9a", "#146c39", "#b51e26"]
+
+[theme.light.sidebar]
+backgroundColor = "#f1ece8"
+secondaryBackgroundColor = "#fdfbf8"
+borderColor = "#d9d3cf"
+
+# Dark: the same paper turned to a warm near-black board.
+[theme.dark]
+base = "dark"
+primaryColor = "#eeeae7"
+backgroundColor = "#181412"
+secondaryBackgroundColor = "#221d1a"
+textColor = "#eeeae7"
+linkColor = "#eeeae7"
+borderColor = "#322d2a"
+dataframeBorderColor = "#322d2a"
+dataframeHeaderBackgroundColor = "#221d1a"
+codeBackgroundColor = "#221d1a"
+greenColor = "#5fcf83"
+redColor = "#f97770"
+orangeColor = "#edb755"
+yellowColor = "#edb755"
+blueColor = "#8ab5e3"
+grayColor = "#a59d97"
+greenTextColor = "#5fcf83"
+redTextColor = "#f97770"
+orangeTextColor = "#edb755"
+yellowTextColor = "#edb755"
+blueTextColor = "#8ab5e3"
+grayTextColor = "#a59d97"
+greenBackgroundColor = "#193220"
+redBackgroundColor = "#41211e"
+orangeBackgroundColor = "#3a2b11"
+yellowBackgroundColor = "#3a2b11"
+blueBackgroundColor = "#202d3a"
+grayBackgroundColor = "#2a2523"
+chartCategoricalColors = ["#67aaed", "#f0a556", "#c889d7", "#5fcf83", "#f97770"]
+
+[theme.dark.sidebar]
+backgroundColor = "#110d0b"
+secondaryBackgroundColor = "#221d1a"
+borderColor = "#322d2a"

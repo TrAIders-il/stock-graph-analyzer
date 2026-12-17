@@ -1,4 +1,4 @@
-"""🔎 Multi-day scan — find the replay days where the bots actually did something.
+"""Multi-day scan — find the replay days where the bots actually did something.
 
 Pick tickers and days (last N sessions, a date range, or a calendar of market-open
 days), run every bot over each ticker-day headlessly, and get the answer back as a
@@ -20,10 +20,11 @@ import streamlit as st
 
 import ui_common
 from stockanalyzer import replay, replay_scan, watchlist
+from stockanalyzer.ui import theme
 
 _ROOT = Path(__file__).resolve().parent
 
-SINGLE, SCAN = "🎬 Single day", "🔎 Multi-day scan"
+SINGLE, SCAN = "Single day", "Multi-day scan"
 
 _SECONDS_PER_DAY = 12        # measured: one ticker-day precompute + bot run
 _CARDS_PAGE = 24
@@ -32,14 +33,14 @@ _CARDS_PAGE = 24
 _KEEP = "session"
 
 _STATUS = {   # status → (icon, cell background, label)
-    "traded": ("🟢", "rgba(27,158,62,0.22)", "bots traded"),
-    "signal": ("🟡", "rgba(240,180,0,0.22)", "signal, no fill"),
-    "quiet": ("⚪", "", "quiet"),
-    "error": ("⚠️", "rgba(229,57,53,0.15)", "no data"),
+    "traded": ("●", "rgba(27,158,62,0.22)", "bots traded"),
+    "signal": ("○", "rgba(240,180,0,0.22)", "signal, no fill"),
+    "quiet": ("–", "", "quiet"),
+    "error": ("!", "rgba(229,57,53,0.15)", "no data"),
 }
-_SHOW = {"🟢 Traded": ("traded",), "🟡 Any signal": ("traded", "signal"),
+_SHOW = {"Traded": ("traded",), "Any signal": ("traded", "signal"),
          "All days": ("traded", "signal", "quiet", "error")}
-_FAMILY = {"orb": "🚀", "rev": "🔄", "swing": "📈", "setups": "🎯"}
+_FAMILY = {"orb": "gap", "rev": "reversal", "swing": "swing", "setups": "setups"}
 
 
 # --------------------------------------------------------------------------- #
@@ -103,10 +104,10 @@ def _calendar(days: list[pd.Timestamp], marks: dict) -> list[pd.Timestamp]:
     b[1].button("Clear", on_click=_set, args=(lambda d: False,),
                 use_container_width=True)
     b[2].button("Only days with events", on_click=_set,
-                args=(lambda d: marks.get(d) in ("🟢", "🟡"),),
+                args=(lambda d: marks.get(d) in ("●", "○"),),
                 use_container_width=True, disabled=not marks,
                 help="Keep just the days an earlier scan found signals on")
-    b[3].caption("🟢 bots traded · 🟡 signal only — from earlier scans")
+    b[3].caption("● bots traded, ○ signal only — from earlier scans")
 
     first, last = min(open_days), max(open_days)
     months = pd.period_range(first, last, freq="M")
@@ -215,11 +216,11 @@ def _grid(results, show, tickers) -> None:
 def _mini_chart(r: replay_scan.DayResult) -> go.Figure:
     x = list(r.clocks)
     fig = go.Figure(go.Scatter(x=x, y=list(r.closes), mode="lines",
-                               line=dict(width=1.6, color="#5c7cfa"),
+                               line=dict(width=1.6, color=theme.pal()["series1"]),
                                hovertemplate="%{x} %{y:.2f}<extra></extra>",
                                showlegend=False))
     if r.prev_close:
-        fig.add_hline(y=r.prev_close, line=dict(dash="dot", width=1, color="#888"))
+        fig.add_hline(y=r.prev_close, line=dict(dash="dot", width=1, color=theme.pal()["muted"]))
     sig = {}
     for s in r.signals:
         sig.setdefault(s["t"], []).append(s["bot"])
@@ -227,7 +228,7 @@ def _mini_chart(r: replay_scan.DayResult) -> go.Figure:
     if sig:
         fig.add_trace(go.Scatter(
             x=list(sig), y=[px.get(t) for t in sig], mode="markers",
-            marker=dict(symbol="diamond", size=7, color="#f0b400"),
+            marker=dict(symbol="diamond", size=7, color=theme.pal()["warn"]),
             hovertext=[f"{t}: {', '.join(b)}" for t, b in sig.items()],
             hoverinfo="text", showlegend=False))
     for t in r.trades:
@@ -236,11 +237,11 @@ def _mini_chart(r: replay_scan.DayResult) -> go.Figure:
         win = (t.get("pnl_pct") or 0) > 0
         fig.add_trace(go.Scatter(
             x=[t["in"], t.get("out") or x[-1]], y=[t["entry"], t.get("exit") or t["entry"]],
-            mode="lines+markers", line=dict(width=2, color="#1b9e3e" if win else "#e53935"),
+            mode="lines+markers", line=dict(width=2, color=theme.pal()["up" if win else "down"]),
             marker=dict(size=7, symbol=["triangle-up", "x"]),
             hovertext=f"{t['trader']} {t.get('why')} {t.get('r') or 0:+.2f}R",
             hoverinfo="text", showlegend=False))
-    fig.update_layout(height=170, margin=dict(l=4, r=4, t=4, b=4),
+    fig.update_layout(**theme.plotly_layout(), height=170, margin=dict(l=4, r=4, t=4, b=4),
                       xaxis=dict(showgrid=False, nticks=6),
                       yaxis=dict(showgrid=False, side="right"))
     return fig
@@ -254,8 +255,8 @@ def _card(r: replay_scan.DayResult, key: str) -> None:
         head.markdown(f"**{r.ticker}** · {r.date:%a %d %b %Y}{move}  \n"
                       f"{icon} {label}"
                       + (f" · first signal {r.first_signal}" if r.first_signal else "")
-                      + (" · " + " ".join(_FAMILY[f] for f in r.families) if r.families else ""))
-        btn.button("🎬 Replay", key=f"rs_go_{key}_{r.ticker}_{r.day}",
+                      + (" — " + ", ".join(_FAMILY[f] for f in r.families) if r.families else ""))
+        btn.button("Replay", icon=":material/play_arrow:", key=f"rs_go_{key}_{r.ticker}_{r.day}",
                    on_click=goto_replay, args=(r.ticker, r.day),
                    use_container_width=True, disabled=r.status == "error",
                    help="Open this day in the bar-by-bar replay")
@@ -307,7 +308,7 @@ def _table(results, show) -> None:
         "day": r.day, "ticker": r.ticker, "status": f"{_STATUS[r.status][0]} {r.status}",
         "trades": len(r.trades), "W": r.wins, "L": r.losses, "net R": r.net_r,
         "net $": r.net_usd, "ideas": r.ideas, "signal bars": r.signal_bars,
-        "first": r.first_signal, "bots": " ".join(_FAMILY[f] for f in r.families),
+        "first": r.first_signal, "bots": ", ".join(_FAMILY[f] for f in r.families),
         "day %": r.change_pct, "range %": r.range_pct, "held back by": r.block_reason,
     } for r in results if r.status in show]
     if not rows:
@@ -317,7 +318,7 @@ def _table(results, show) -> None:
     st.dataframe(ui_common.pnl_style(df, pct_cols=["day %"], usd_cols=["net $"],
                                      r_cols=["net R"]),
                  hide_index=True, use_container_width=True)
-    st.download_button("⬇ CSV", df.to_csv(index=False).encode(),
+    st.download_button("CSV", icon=":material/download:", data=df.to_csv(index=False).encode(),
                        file_name="replay-scan.csv", mime="text/csv")
 
 
@@ -325,9 +326,9 @@ def _summary(results) -> None:
     by = {s: [r for r in results if r.status == s] for s in _STATUS}
     c = st.columns(5)
     c[0].metric("Ticker-days", len(results))
-    c[1].metric("🟢 Bots traded", len(by["traded"]))
-    c[2].metric("🟡 Signal only", len(by["signal"]))
-    c[3].metric("⚪ Quiet", len(by["quiet"]))
+    c[1].metric("Bots traded", len(by["traded"]))
+    c[2].metric("Signal only", len(by["signal"]))
+    c[3].metric("Quiet", len(by["quiet"]))
     net = sum(r.net_r for r in by["traded"])
     ideas = sum(r.ideas for r in by["traded"])
     c[4].metric("Bots' net R", f"{net:+.2f}R", f"{ideas} idea(s)", delta_color="off")
@@ -349,7 +350,7 @@ def render(load) -> None:
     text = c1.text_input("Tickers", key="rs_tickers", persist_state=_KEEP,
                          help="Comma- or space-separated, e.g. AMD, INTC, NVDA")
     c2.write("")
-    c2.button("⭐ My watchlist", on_click=_use_watchlist, use_container_width=True)
+    c2.button("My watchlist", on_click=_use_watchlist, use_container_width=True)
     tickers = _parse_tickers(text)
     if not tickers:
         return
@@ -368,7 +369,7 @@ def render(load) -> None:
     cache = replay_scan.cache_path(_ROOT)
     marks: dict = {}
     every = replay_scan.plan(tickers, days, cache)
-    rank = {"🟢": 2, "🟡": 1}
+    rank = {"●": 2, "○": 1}
     for (_, d), r in every.cached.items():
         icon = _STATUS[r.status][0]
         if rank.get(icon, 0) > rank.get(marks.get(d, ""), 0):
@@ -384,7 +385,7 @@ def render(load) -> None:
     left = [j for j in todo.to_compute if j not in extra]
 
     run_col, info_col = st.columns([1, 3])
-    go_btn = run_col.button(f"🔎 Scan {len(left)} day(s)" if left else "✅ All scanned",
+    go_btn = run_col.button(f"Scan {len(left)} day(s)" if left else "All scanned",
                             type="primary", disabled=not left, use_container_width=True)
     info_col.caption(f"{len(todo.jobs)} ticker-day(s) selected · "
                      f"{len(todo.jobs) - len(left)} already scanned"
@@ -416,11 +417,11 @@ def render(load) -> None:
 
     st.divider()
     _summary(results)
-    show_lbl = st.segmented_control("Show", list(_SHOW), default="🟢 Traded",
+    show_lbl = st.segmented_control("Show", list(_SHOW), default="Traded",
                                     required=True, key="rs_show",
                                     persist_state=_KEEP)
     show = _SHOW[show_lbl]
-    t_grid, t_cards, t_table = st.tabs(["🗓 Grid", "🃏 Day cards", "📋 Table"])
+    t_grid, t_cards, t_table = st.tabs(["Grid", "Day cards", "Table"])
     with t_grid:
         _grid(results, show, tickers)
     with t_cards:

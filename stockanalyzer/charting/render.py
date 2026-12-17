@@ -19,12 +19,30 @@ from ..data.market_session import Session, is_intraday, sessions_for_index
 # indicator strips stay readable no matter how many panels are present.
 _PANEL_PX = {"price": 460, "volume": 88, "rsi": 120, "macd": 120}
 
-_UP = "#26a69a"
-_DOWN = "#ef5350"
-_GRID = "rgba(120,130,140,0.18)"
+# Every colour the figure uses. The defaults are the stand-alone dark chart; the
+# app passes its own palette (``stockanalyzer.ui.theme.chart_colors``) so charts
+# follow the light / dark theme.
+DEFAULT_COLORS = {
+    "template": "plotly_dark",
+    "paper": "#0e1117",
+    "text": "#eceff1",
+    "up": "#26a69a",
+    "down": "#ef5350",
+    "grid": "rgba(120,130,140,0.18)",
+    "note": "rgba(176,190,197,0.8)",
+    "shade": "rgba(150,150,150,0.16)",
+    "last_tag": "#eceff1",
+    "last_tag_text": "#102027",
+    "ma20": "#42a5f5",
+    "ma50": "#ffa726",
+    "ma200": "#ab47bc",
+    "rsi": "#26c6da",
+    "last_line": "rgba(207,216,220,0.6)",
+    "legend": "rgba(14,17,23,0.55)",
+}
 
 
-def _shade_extended(fig: go.Figure, df) -> None:
+def _shade_extended(fig: go.Figure, df, c: dict) -> None:
     """Shade contiguous pre-market / after-hours blocks on an intraday chart.
 
     Only the first block is labelled; later blocks are shaded silently. (Passing
@@ -44,17 +62,17 @@ def _shade_extended(fig: go.Figure, df) -> None:
             if not labelled:
                 note = dict(annotation_text="extended hrs",
                             annotation_position="top left",
-                            annotation_font=dict(size=10, color="rgba(176,190,197,0.8)"))
+                            annotation_font=dict(size=10, color=c["note"]))
                 labelled = True
             fig.add_vrect(
                 x0=idx[start], x1=idx[i - 1],
-                fillcolor="rgba(150,150,150,0.16)", line_width=0, layer="below",
+                fillcolor=c["shade"], line_width=0, layer="below",
                 row=1, col=1, **note,
             )
             start = None
 
 
-def _price_tags(report: TimeframeReport, df) -> list[tuple[float, str, str, bool]]:
+def _price_tags(report: TimeframeReport, df, c: dict) -> list[tuple[float, str, str, bool]]:
     """De-collided right-edge price tags: support/resistance levels plus the last
     price. Levels too close to each other (or to the last-price tag) are dropped so
     the labels never stack into an unreadable smear. Returns (price, text, color,
@@ -65,14 +83,14 @@ def _price_tags(report: TimeframeReport, df) -> list[tuple[float, str, str, bool
     span = float(df["high"].max() - df["low"].min()) or last or 1.0
     gap = span * 0.045  # minimum vertical separation, in price units
 
-    tags: list[tuple[float, str, str, bool]] = [(last, f"{last:.2f}", "#eceff1", True)]
+    tags: list[tuple[float, str, str, bool]] = [(last, f"{last:.2f}", c["last_tag"], True)]
     kept_prices = [last]
     # Prefer the levels nearest the current price (most actionable), strongest first.
     for lv in sorted(report.levels, key=lambda L: (abs(L.price - last), -L.touches)):
         if any(abs(lv.price - p) < gap for p in kept_prices):
             continue
         tag = "R" if lv.kind == "resistance" else "S"
-        color = _DOWN if lv.kind == "resistance" else _UP
+        color = c["down"] if lv.kind == "resistance" else c["up"]
         tags.append((lv.price, f"{tag} {lv.price:.2f}", color, False))
         kept_prices.append(lv.price)
         if len(kept_prices) >= 7:  # cap clutter regardless of how many levels exist
@@ -80,7 +98,10 @@ def _price_tags(report: TimeframeReport, df) -> list[tuple[float, str, str, bool
     return tags
 
 
-def candlestick_figure(report: TimeframeReport, title: str = "") -> go.Figure:
+def candlestick_figure(report: TimeframeReport, title: str = "",
+                       colors: dict | None = None) -> go.Figure:
+    c = {**DEFAULT_COLORS, **(colors or {})}
+    _UP, _DOWN, _GRID = c["up"], c["down"], c["grid"]
     df = report.df
     has_rsi = "rsi" in df and df["rsi"].notna().any()
     has_macd = "macd" in df and df["macd"].notna().any()
@@ -111,10 +132,10 @@ def candlestick_figure(report: TimeframeReport, title: str = "") -> go.Figure:
     )
 
     if is_intraday(df):
-        _shade_extended(fig, df)
+        _shade_extended(fig, df, c)
 
-    for ma, color in (("sma20", "#42a5f5"), ("sma50", "#ffa726"),
-                      ("sma200", "#ab47bc")):
+    for ma, color in (("sma20", c["ma20"]), ("sma50", c["ma50"]),
+                      ("sma200", c["ma200"])):
         if ma in df and df[ma].notna().any():
             fig.add_trace(
                 go.Scatter(x=df.index, y=df[ma], mode="lines", name=ma.upper(),
@@ -155,7 +176,7 @@ def candlestick_figure(report: TimeframeReport, title: str = "") -> go.Figure:
         r = row_of["rsi"]
         fig.add_trace(
             go.Scatter(x=df.index, y=df["rsi"], mode="lines", name="RSI",
-                       line=dict(width=1.2, color="#26c6da"), showlegend=False),
+                       line=dict(width=1.2, color=c["rsi"]), showlegend=False),
             row=r, col=1,
         )
         for lvl, col in ((70, _DOWN), (30, _UP)):
@@ -175,30 +196,30 @@ def candlestick_figure(report: TimeframeReport, title: str = "") -> go.Figure:
             )
         fig.add_trace(
             go.Scatter(x=df.index, y=df["macd"], mode="lines", name="MACD",
-                       line=dict(width=1.2, color="#42a5f5"), showlegend=False),
+                       line=dict(width=1.2, color=c["ma20"]), showlegend=False),
             row=r, col=1,
         )
         if "macd_signal" in df:
             fig.add_trace(
                 go.Scatter(x=df.index, y=df["macd_signal"], mode="lines", name="signal",
-                           line=dict(width=1.2, color="#ffa726"), showlegend=False),
+                           line=dict(width=1.2, color=c["ma50"]), showlegend=False),
                 row=r, col=1,
             )
 
     # Current-price reference line (label handled by the pill tag below).
     if len(df):
         fig.add_hline(y=float(df["close"].iloc[-1]),
-                      line=dict(color="rgba(207,216,220,0.6)", width=1, dash="dot"),
+                      line=dict(color=c["last_line"], width=1, dash="dot"),
                       row=1, col=1)
 
     # Right-edge price tags: de-collided S/R labels + the current price, drawn as
     # paper-anchored annotations so they sit cleanly in the right margin. The last
     # price gets a filled pill; levels get plain colored text.
-    for price, text, color, is_last in _price_tags(report, df):
+    for price, text, color, is_last in _price_tags(report, df, c):
         fig.add_annotation(
             xref="x domain", x=1.0, xanchor="left", xshift=6,
             yref="y", y=price, yanchor="middle", showarrow=False,
-            text=f" {text} ", font=dict(size=11, color="#102027" if is_last else color),
+            text=f" {text} ", font=dict(size=11, color=c["last_tag_text"] if is_last else color),
             bgcolor=color if is_last else None,
             borderpad=2 if is_last else 0, row=1, col=1,
         )
@@ -209,13 +230,14 @@ def candlestick_figure(report: TimeframeReport, title: str = "") -> go.Figure:
         # share a line. Translucent legend background keeps candles legible behind.
         title=dict(text=title, x=0.006, y=1.0, xref="paper", yref="paper",
                    xanchor="left", yanchor="bottom", font=dict(size=15)),
-        template="plotly_dark",
-        paper_bgcolor="#0e1117", plot_bgcolor="#0e1117",
+        template=c["template"],
+        paper_bgcolor=c["paper"], plot_bgcolor=c["paper"],
+        font=dict(color=c["text"], **({"family": c["font"]} if c.get("font") else {})),
         xaxis_rangeslider_visible=False,
         height=total_px,
         margin=dict(l=8, r=78, t=34, b=24),
         legend=dict(orientation="h", y=0.998, x=0.0, xanchor="left", yanchor="top",
-                    font=dict(size=10.5), bgcolor="rgba(14,17,23,0.55)",
+                    font=dict(size=10.5), bgcolor=c["legend"],
                     borderwidth=0),
         bargap=0.15,
         hovermode="x unified",

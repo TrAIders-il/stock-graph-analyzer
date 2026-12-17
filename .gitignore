@@ -42,3 +42,4 @@ exports/
 tfplan
 infra/tofu/envs/*/terraform.tfvars
 infra/tofu/envs/*/backend.hcl
+.hallmark/

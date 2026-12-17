@@ -12,6 +12,8 @@ import time
 import pandas as pd
 import streamlit as st
 
+from stockanalyzer.ui import theme
+
 # Pan on left-drag (dragmode set per-figure), wheel zooms, double-click resets +
 # autoscales. Reset/autoscale buttons stay in the modebar for one-click clearing.
 PLOTLY_CFG = {
@@ -37,6 +39,7 @@ def apply_focus(fig, focus) -> None:
 
 def pnl_style(df, pct_cols=(), usd_cols=(), price_cols=(), r_cols=()):
     """Return a pandas Styler: green for gains, red for losses on P&L columns."""
+    palette = theme.pal()
 
     def _bg(v):
         try:
@@ -46,10 +49,10 @@ def pnl_style(df, pct_cols=(), usd_cols=(), price_cols=(), r_cols=()):
         if pd.isna(x):
             return ""
         if x > 0:
-            return "background-color:rgba(27,158,62,0.22);color:#0b6b2a;font-weight:600"
+            return f"color:{palette['up']};font-weight:500"
         if x < 0:
-            return "background-color:rgba(229,57,53,0.22);color:#a01711;font-weight:600"
-        return "color:gray"
+            return f"color:{palette['down']};font-weight:500"
+        return f"color:{palette['muted']}"
 
     sty = df.style
     color_cols = [c for c in (list(pct_cols) + list(usd_cols) + list(r_cols))
@@ -119,7 +122,7 @@ def perf_panel() -> None:
         budget_ms = (rec["budget_s"] or 0) * 1000
         over = budget_ms and p95 > budget_ms
         lines.append(f"| {name} | {len(s)} | {p50:.0f} | {p95:.0f} | "
-                     f"{budget_ms:.0f} | {'⚠️ over' if over else '✅ ok'} |")
+                     f"{budget_ms:.0f} | {'over budget' if over else 'ok'} |")
     st.markdown("\n".join(lines))
     st.caption("A fragment whose **p95 exceeds its budget** cannot finish before "
                "its next scheduled run — that backlog is what makes the UI feel "

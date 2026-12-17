@@ -115,8 +115,19 @@ def _frame(rows: list[dict]) -> pd.DataFrame:
 def _version_line(status: dict | None) -> str:
     text = f"Release **{release()}**"
     if status is not None and status["release"] != release():
-        text += f" · ⚠ worker still runs {status['release']} (restart pending)"
+        text += f" — :orange[worker still runs {status['release']} (restart pending)]"
     return text
+
+
+# worker_summary's icon is its data contract (tests pin it); on the page the state
+# is the colour of the headline instead.
+_STATE_COLOR = {"🟢": "green", "🔴": "red"}
+
+
+def _worker_line(summary: dict) -> str:
+    color = _STATE_COLOR.get(summary["icon"])
+    headline = f":{color}[{summary['headline']}]" if color else summary["headline"]
+    return f"**Radar worker** — {headline}"
 
 
 def render_background(user_id: str) -> None:
@@ -125,7 +136,7 @@ def render_background(user_id: str) -> None:
     @st.fragment(run_every=_REFRESH)
     def _panel() -> None:
         summary = worker_summary(workerstatus.current())
-        st.markdown(f"{summary['icon']} **Radar worker** — {summary['headline']}")
+        st.markdown(_worker_line(summary))
         for line in summary["lines"]:
             st.caption(line)
         try:
@@ -148,14 +159,14 @@ def render_background(user_id: str) -> None:
         else:
             st.caption("No bot has entered a trade yet.")
 
-    st.markdown("### 🛰 Background tasks")
+    st.subheader("Background tasks")
     _panel()
-    st.caption("Details and every bot: **ℹ️ Info** (top right).")
+    st.caption("Details and every bot on the **Info** page.")
 
 
 def render_info(user_id: str) -> None:
     """The Info page: version, the background worker, and every trader by kind."""
-    st.header("ℹ️ Info")
+    st.header("Info")
     status = workerstatus.current()
     st.markdown(_version_line(status))
     st.caption(f"Build {os.environ.get('APP_VERSION', 'development')[:12]} · "
@@ -163,7 +174,7 @@ def render_info(user_id: str) -> None:
 
     st.subheader("Background worker")
     summary = worker_summary(status)
-    st.markdown(f"{summary['icon']} **Radar worker** — {summary['headline']}")
+    st.markdown(_worker_line(summary))
     for line in summary["lines"]:
         st.caption(line)
     if status is not None:

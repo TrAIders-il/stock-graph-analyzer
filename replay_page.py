@@ -1,4 +1,4 @@
-"""🎬 Replay — trade a past session bar by bar, with the future hidden.
+"""Replay — trade a past session bar by bar, with the future hidden.
 
 Pick a historical trading day and the chart animates forward like a live tape:
 09:45 → 15:55, one 5-minute bar at a time. At every step the plot holds only the
@@ -28,6 +28,7 @@ import replay_scan_page
 import ui_common
 from stockanalyzer import replay, virtualbook
 from stockanalyzer.charting import candlestick_figure
+from stockanalyzer.ui import theme
 from stockanalyzer.data.resample import available_intervals, resample_ohlcv
 from stockanalyzer.analysis.engine import analyze_timeframe
 
@@ -37,19 +38,19 @@ _ROOT = Path(__file__).resolve().parent
 # below 0.5 s: a plotly rebuild takes ~0.25 s server-side, and a fragment whose
 # body outlasts its own run_every queues up and makes the tape stutter.
 _SPEEDS: dict[str, tuple[float, int]] = {
-    "🐢 0.5×": (2.0, 1),
-    "▶ 1×": (1.0, 1),
-    "⏩ 2×": (0.5, 1),
-    "⏩ 5×": (0.5, 3),
-    "🚀 max": (0.5, 8),
+    "0.5×": (2.0, 1),
+    "1×": (1.0, 1),
+    "2×": (0.5, 1),
+    "5×": (0.5, 3),
+    "Max": (0.5, 8),
 }
-_DEFAULT_SPEED = "▶ 1×"
+_DEFAULT_SPEED = "1×"
 
 _VISIBLE_BARS = 90        # width of the scrolling window
 _LEAD_BARS = 12           # breathing room to the right of "now"
 
-_BOT_LABELS = {"orb": "🚀 Gap-and-Go", "rev": "🔄 Reversal @ support",
-               "swing": "📈 Swing plan", "setups": "🎯 Setups"}
+_BOT_LABELS = {"orb": "Gap-and-Go", "rev": "Reversal at support",
+               "swing": "Swing plan", "setups": "Setups"}
 
 
 # --------------------------------------------------------------------------- #
@@ -144,7 +145,7 @@ def _setup_row() -> None:
     sess = ss.get("rp_sess")
     stale = (sess is None or sess.ticker != ticker or sess.day != day)
     c3.write("")
-    if c3.button("🎬 Load day" if stale else "↻ Reload day",
+    if c3.button("Load day" if stale else "Reload day",
                  type="primary" if stale else "secondary",
                  use_container_width=True) or (goto and stale):
         ss.rp_ticker = ticker
@@ -208,29 +209,30 @@ def _focus(df, bar, minutes: int, keep_prices) -> tuple | None:
 
 def _plan_lines(fig, rows, bar) -> None:
     """Entry / stop / target rails for every open position, plus its R:R band."""
+    cc = theme.chart_colors()
     for row in rows:
         entry, stop, target = row.get("entry"), row.get("stop"), row.get("target")
         if not (entry and stop and target):
             continue
         fig.add_hrect(y0=entry, y1=target, line_width=0,
-                      fillcolor="rgba(27,158,62,0.10)", row=1, col=1)
+                      fillcolor=cc["win_zone"], row=1, col=1)
         fig.add_hrect(y0=stop, y1=entry, line_width=0,
-                      fillcolor="rgba(229,57,53,0.10)", row=1, col=1)
-        for price, color, tag in ((entry, "#1b9e3e", "entry"),
-                                  (stop, "#e53935", "stop"),
-                                  (target, "#1b9e3e", "target")):
+                      fillcolor=cc["loss_zone"], row=1, col=1)
+        for price, color, tag in ((entry, cc["entry"], "entry"),
+                                  (stop, cc["stop"], "stop"),
+                                  (target, cc["target"], "target")):
             fig.add_hline(y=price, line_color=color, line_width=1,
                           line_dash="dot", row=1, col=1)
             fig.add_annotation(x=0, xref="x domain", y=price, yref="y",
                                text=f"{row['trader']} {tag} ${price:.2f}",
                                showarrow=False, xanchor="left", font=dict(size=9),
-                               bgcolor="rgba(0,0,0,0.55)", font_color=color,
+                               bgcolor=cc["legend"], font_color=color,
                                row=1, col=1)
-    fig.add_hline(y=bar.close, line_color="#ffeb3b", line_width=1, row=1, col=1)
+    fig.add_hline(y=bar.close, line_color=cc["live"], line_width=1, row=1, col=1)
     fig.add_annotation(x=1, xref="x domain", y=bar.close, yref="y",
-                       text=f"● {bar.clock} ${bar.close:.2f}", showarrow=False,
-                       xanchor="right", font=dict(size=11, color="#ffeb3b"),
-                       bgcolor="rgba(0,0,0,0.55)", row=1, col=1)
+                       text=f" {bar.clock} ${bar.close:.2f} ", showarrow=False,
+                       xanchor="right", font=dict(size=11, color=cc["tag_text"]),
+                       bgcolor=cc["live"], row=1, col=1)
 
 
 def _markers(fig, sess, upto: int) -> None:
@@ -240,7 +242,7 @@ def _markers(fig, sess, upto: int) -> None:
         fig.add_trace(go.Scatter(
             x=[b.t for b in fired], y=[b.low * 0.998 for b in fired],
             mode="markers", marker=dict(symbol="triangle-up", size=11,
-                                        color="#26c281"),
+                                        color=theme.pal()["up"]),
             name="bot signal", hovertext=[_fire_tip(b) for b in fired],
             hoverinfo="text", showlegend=False), row=1, col=1)
 
@@ -269,7 +271,7 @@ def _my_entries(fig, sess, rows) -> None:
     if xs:
         fig.add_trace(go.Scatter(x=xs, y=ys, mode="markers",
                                  marker=dict(symbol="diamond", size=12,
-                                             color="#4fc3f7"),
+                                             color=theme.pal()["info"]),
                                  name="my entry", showlegend=False), row=1, col=1)
 
 
@@ -279,7 +281,8 @@ def _chart(sess, bar, minutes: int, rows) -> None:
         st.info("Not enough history at this bar to draw a chart.")
         return
     fig = candlestick_figure(
-        rep, title=f"{sess.ticker} — {sess.day:%a %d %b %Y} · {bar.clock} ET")
+        rep, title=f"{sess.ticker} — {sess.day:%a %d %b %Y}, {bar.clock} ET",
+        colors=theme.chart_colors())
     # candlestick_figure keys uirevision off the title, which changes every bar —
     # that would reset the user's pan/zoom on every frame. Pin it to the *view*
     # instead, so the clock can animate while the viewport stays put.
@@ -333,7 +336,8 @@ def _transport(sess, bar) -> None:
     ss = st.session_state
     c = st.columns([0.8, 0.8, 1.1, 0.8, 1.3, 1.1, 1.4])
 
-    if c[0].button("⏮", help="Restart the day on a fresh book",
+    if c[0].button("Restart", icon=":material/skip_previous:",
+                   help="Restart the day on a fresh book",
                    use_container_width=True):
         ss.rp_attempt = replay.next_attempt(_ROOT, sess.ticker, sess.day)
         ss.rp_db = replay.replay_db_path(_ROOT, sess.ticker, sess.day, ss.rp_attempt)
@@ -348,14 +352,16 @@ def _transport(sess, bar) -> None:
         st.rerun(scope="app")
 
     playing = ss.rp_play
-    if c[2].button("⏸ Pause" if playing else "▶ Play", type="primary",
+    if c[2].button("Pause" if playing else "Play", type="primary",
+                   icon=":material/pause:" if playing else ":material/play_arrow:",
                    disabled=ss.rp_i >= sess.last and not playing,
                    use_container_width=True):
         ss.rp_play = not playing
         ss.rp_next_at = 0.0
         st.rerun(scope="app")          # run_every only rebinds on a full script run
 
-    if c[3].button("▶|", help="Step forward one bar",
+    if c[3].button("Step", icon=":material/skip_next:",
+                   help="Step forward one bar",
                    disabled=ss.rp_i >= sess.last, use_container_width=True):
         _apply_through(sess, ss.rp_i + 1)
         ss.rp_i += 1
@@ -396,12 +402,12 @@ def _transport(sess, bar) -> None:
 # Bot panel.
 # --------------------------------------------------------------------------- #
 def _chip(ok: bool, label: str) -> str:
-    return f"{'✅' if ok else '❌'} {label}"
+    return f"{':green[:material/check:]' if ok else ':red[:material/close:]'} {label}"
 
 
 def _bot_panel(bar, live: bool = False) -> None:
     ss = st.session_state
-    st.markdown("##### 🤖 What the bots see right now")
+    st.markdown("##### What the bots see right now")
     st.caption("Live — what the bots see on this refresh, including the gate "
                "that's holding each one back." if live else
                "Every bar, every bot — including the gate that's holding it back. "
@@ -411,7 +417,7 @@ def _bot_panel(bar, live: bool = False) -> None:
     with st.container(border=True):
         head, tog = st.columns([4, 1])
         head.markdown(f"**{_BOT_LABELS['orb']}** — "
-                      + ("🟢 **FIRED**" if g.fired else f"⚪ {g.reason}"))
+                      + (":green[**Fired**]" if g.fired else f"{g.reason}"))
         if not live:
             ss.rp_bots["orb"] = tog.toggle("auto", value=ss.rp_bots["orb"],
                                            key="rp_bot_orb", label_visibility="collapsed")
@@ -425,14 +431,14 @@ def _bot_panel(bar, live: bool = False) -> None:
     with st.container(border=True):
         head, tog = st.columns([4, 1])
         head.markdown(f"**{_BOT_LABELS['rev']}** — " + (
-            "🟢 **FIRED**: " + ", ".join(d.variant for d in fired_rev)
-            if fired_rev else f"⚪ {bar.bots.reversals[0].reason}"))
+            ":green[**Fired**]: " + ", ".join(d.variant for d in fired_rev)
+            if fired_rev else f"{bar.bots.reversals[0].reason}"))
         if not live:
             ss.rp_bots["rev"] = tog.toggle("auto", value=ss.rp_bots["rev"],
                                            key="rp_bot_rev", label_visibility="collapsed")
         with head.expander("every variant"):
             for d in bar.bots.reversals:
-                st.markdown(f"`{d.variant}` {'🟢' if d.fired else '⚪'} {d.reason}")
+                st.markdown(f"`{d.variant}` {':green[:material/check:]' if d.fired else ':gray[:material/remove:]'} {d.reason}")
                 st.caption(" · ".join([
                     _chip(d.at_support, f"at support (conf {d.support_conf})"),
                     _chip(d.trend_ok, "trend ok"), _chip(d.reversed_up, "turned up"),
@@ -442,8 +448,8 @@ def _bot_panel(bar, live: bool = False) -> None:
     with st.container(border=True):
         head, tog = st.columns([4, 1])
         head.markdown(f"**{_BOT_LABELS['swing']}** — " + (
-            "🟢 **" + ", ".join(armed) + "**" if armed
-            else f"⚪ {bar.bots.swing_block}"))
+            ":green[**" + ", ".join(armed) + "**]" if armed
+            else f"{bar.bots.swing_block}"))
         if not live:
             ss.rp_bots["swing"] = tog.toggle("auto", value=ss.rp_bots["swing"],
                                              key="rp_bot_swing",
@@ -454,10 +460,10 @@ def _bot_panel(bar, live: bool = False) -> None:
         # Each bot's own rule, so a blocked family still shows which member came
         # closest — the whole point of watching a replay rather than a result.
         head.caption(" · ".join(
-            f"{'🟢' if name in armed else '⚪'} {name}"
+            f"{':green[:material/check:]' if name in armed else ':gray[:material/remove:]'} {name}"
             for name, _ in replay.SWING_BOTS))
         if not bar.actionable or bar.extended:
-            head.caption("⛔ watch-only: the plan is "
+            head.caption("Watch-only: the plan is "
                          + ("not actionable" if not bar.actionable
                             else "extended / distribution risk")
                          + " — no swing bot may enter.")
@@ -471,16 +477,16 @@ def _bot_panel(bar, live: bool = False) -> None:
         with st.container(border=True):
             head, tog = st.columns([4, 1])
             head.markdown(f"**{_BOT_LABELS['setups']}** — " + (
-                "🟢 **FIRED**: " + ", ".join(d.variant for d in fired_set)
-                if fired_set else "⚪ none ready"))
+                ":green[**Fired**]: " + ", ".join(d.variant for d in fired_set)
+                if fired_set else "none ready"))
             ss.rp_bots["setups"] = tog.toggle("auto", value=ss.rp_bots.get("setups", False),
                                               key="rp_bot_setups",
                                               label_visibility="collapsed")
             for d in bar.bots.setups:
-                head.caption(f"{'🟢' if d.fired else '⚪'} `{d.variant}` ({d.setup}): {d.reason}")
+                head.caption(f"{':green[:material/check:]' if d.fired else ':gray[:material/remove:]'} `{d.variant}` ({d.setup}): {d.reason}")
 
     if bar.bots.contradiction:
-        st.warning(f"⚠️ {bar.bots.contradiction}", icon="⚠️")
+        st.warning(bar.bots.contradiction, icon=":material/warning:")
 
 
 # --------------------------------------------------------------------------- #
@@ -503,11 +509,11 @@ def _sources(bar) -> dict:
 
 def _trade_panel(sess, bar, rows, reviewing: bool) -> None:
     ss = st.session_state
-    st.markdown("##### 📒 Your book")
+    st.markdown("##### Your book")
 
     if reviewing:
-        st.info(f"🔍 Reviewing **{bar.clock}** — the book has already run to "
-                f"**{sess.bars[ss.rp_applied].clock}**. Catch up (or ⏮ restart) "
+        st.info(f"Reviewing **{bar.clock}** — the book has already run to "
+                f"**{sess.bars[ss.rp_applied].clock}**. Catch up (or restart) "
                 f"to trade. Stepping back rewinds the *view*, never the trades.")
     else:
         _buy_form(sess, bar, rows)
@@ -537,7 +543,7 @@ def _buy_form(sess, bar, rows) -> None:
     ss.setdefault(f"rp_amt_{k}", 1000.0)
 
     src = st.selectbox("Levels from", list(presets), key=f"rp_src_{k}")
-    if st.button("↺ Pull levels from this setup", use_container_width=True):
+    if st.button("Pull levels from this setup", use_container_width=True):
         entry, stop, target = presets[src]
         ss[f"rp_entry_{k}"] = round(float(entry), 2)
         ss[f"rp_stop_{k}"] = round(float(stop), 2)
@@ -556,7 +562,7 @@ def _buy_form(sess, bar, rows) -> None:
     st.caption(f"Risking **{risk:.1f}%** for **{rr:.1f}R**. "
                f"Fill is this bar's close (${bar.close:.2f}).")
 
-    if st.button(f"📒 Buy at {bar.clock}", type="primary", use_container_width=True,
+    if st.button(f"Buy at {bar.clock}", type="primary", use_container_width=True,
                  disabled=not (entry > stop and target > entry)):
         with replay.book(ss.rp_db) as owner:
             virtualbook.open_position(
@@ -564,7 +570,7 @@ def _buy_form(sess, bar, rows) -> None:
                 kind="immediate", horizon_days=1, stake=amount, init_stop=stop,
                 snapshot={**bar.snapshot, "manual_levels": True, "replay_source": src},
                 now=bar.epoch, user_id=owner)
-        st.toast(f"Bought {sess.ticker} at {bar.clock} — ${entry:.2f}", icon="📒")
+        st.toast(f"Bought {sess.ticker} at {bar.clock} — ${entry:.2f}")
         st.rerun(scope="fragment")
 
 
@@ -613,7 +619,7 @@ def _review(sess) -> None:
     reads the full session frame."""
     ss = st.session_state
     st.divider()
-    st.markdown("### 🔓 The day, revealed")
+    st.markdown("### The day, revealed")
 
     closed = replay.force_flat(sess, ss.rp_db)
     if closed:
@@ -622,7 +628,8 @@ def _review(sess) -> None:
 
     card = replay.scorecard(sess, ss.rp_db)
     last = sess.bars[-1]
-    fig = candlestick_figure(last.d1, title=f"{sess.ticker} — {sess.day:%d %b %Y} full session")
+    fig = candlestick_figure(last.d1, colors=theme.chart_colors(),
+                             title=f"{sess.ticker} — {sess.day:%d %b %Y} full session")
     fig.update_layout(uirevision=f"replay-review|{sess.ticker}|{sess.day:%Y%m%d}")
     for row in card["book"]:
         _trade_overlay(fig, sess, row)
@@ -646,7 +653,7 @@ def _trade_overlay(fig, sess, row) -> None:
     if xa is None:
         return
     win = float(row.get("pnl_pct") or 0) > 0
-    color = "#1b9e3e" if win else "#e53935"
+    color = theme.pal()["up" if win else "down"]
     fig.add_trace(go.Scatter(
         x=[xa, xb], y=[row["entry"], row.get("exit_price") or row["entry"]],
         mode="lines+markers", line=dict(color=color, width=2),
@@ -700,7 +707,8 @@ def _missed(sess) -> None:
     st.caption("What standing aside actually cost — judged stop-first over the "
                "rest of the session.")
     for m in missed:
-        icon = {"target": "🎯", "stop": "🛑", "eod": "⏹"}.get(m["status"], "•")
+        icon = {"target": ":green[:material/flag:]", "stop": ":red[:material/block:]",
+                "eod": ":gray[:material/schedule:]"}.get(m["status"], "–")
         st.markdown(f"{icon} **{m['name']}** at {m['t']} — entry \\${m['entry']:.2f} "
                     f"→ **{m['status']}, {m['r']:+.1f}R**")
 
@@ -731,7 +739,7 @@ def _tape_body(sess, period: float, per_tick: int) -> None:
     if ss.rp_revealed:
         _review(sess)
     elif not ss.rp_play:
-        if st.button("🔓 Reveal the day now (ends the session)"):
+        if st.button("Reveal the day now (ends the session)"):
             _apply_through(sess, sess.last)
             ss.rp_i = sess.last
             ss.rp_revealed = True
@@ -747,7 +755,8 @@ def render() -> None:
     ss.setdefault("rp_revealed", False)
     ss.setdefault("rp_next_at", 0.0)
 
-    st.subheader("🎬 Replay — trade a past day with the future hidden")
+    st.header("Replay")
+    st.caption("Trade a past day with the future hidden.")
     # Seeded here, not via default= — the scan's "Replay" buttons set it too.
     ss.setdefault("rp_mode", replay_scan_page.SINGLE)
     mode = st.segmented_control("Mode", [replay_scan_page.SINGLE, replay_scan_page.SCAN],
@@ -780,5 +789,5 @@ def render() -> None:
     _tape()
 
     if ss.get("show_perf"):
-        with st.expander("⏱ Frame timings"):
+        with st.expander("Frame timings"):
             ui_common.perf_panel()
