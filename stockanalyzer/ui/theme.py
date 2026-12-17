@@ -218,14 +218,6 @@ input, textarea { caret-color: var(--sa-focus); }
   max-width: 1320px; padding-top: 2.6rem; padding-bottom: 4rem;
 }
 [data-testid="stSidebarUserContent"] { padding-top: 0.5rem; }
-/* The sidebar's own page buttons (Analyzer / History / Users) duplicate the top
-   bar. They live in ``app._sidebar``, which is pinned by
-   tests/test_bot_execution_restore.py, so they are hidden here, not removed:
-   everything above the sidebar's first heading. */
-[data-testid="stSidebarUserContent"] > div > [data-testid="stVerticalBlock"]
-  > :not(:has([data-testid="stHeading"])):not(:has([data-testid="stHeading"]) ~ *) {
-  display: none;
-}
 h1, h2, h3, h4 { letter-spacing: -0.02em; text-wrap: balance; }
 [data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p {
   color: var(--sa-muted) !important; opacity: 1 !important;

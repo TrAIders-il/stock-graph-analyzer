@@ -68,7 +68,6 @@ these before writing new HTML.
 `tests/test_bot_execution_restore.py` pins `_sidebar`, `_radar_panel`,
 `_radar_body`, `_run_bots`, `_run_reversal_bots`, `_radar_plan`, `_quiet_price`
 and the mark loop of `_portfolio_panel` by hash, because the radar fragment runs
-the bots. A visual change must leave them byte-identical. That is why some labels
-inside the sidebar and the radar still carry emoji, and why the sidebar's old
-navigation buttons are hidden by CSS instead of removed. Changing them is an
-`[ALGO]` change with its own PR (see `CLAUDE.md`).
+the bots. Even a label or an icon inside them changes the hash, so any edit there
+is an `[ALGO]` change with its own PR and a re-pin (see `CLAUDE.md`). Keep such a
+PR to presentation only and say so next to the new hashes.

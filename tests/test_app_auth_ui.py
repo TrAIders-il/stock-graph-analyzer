@@ -30,7 +30,7 @@ def test_login_gate_accepts_database_user_and_exposes_logout(tmp_path, monkeypat
     assert app.session_state["auth_user_id"] == user.id
     assert any(button.label == "Log out" for button in app.button)
     assert any(caption.value == "Engineering version: eng-47f3fd9e56b5" for caption in app.caption)
-    assert not any(button.label == "👥 Users" for button in app.button)
+    assert not any(button.label == "Users" for button in app.button)
     assert not app.error
     engine.dispose()
 
@@ -100,7 +100,7 @@ def test_users_navigation_is_visible_only_to_active_database_admin(tmp_path, mon
     app.text_input[1].set_value("correct horse battery staple")
     next(button for button in app.button if button.label == "Sign in").click().run(timeout=30)
 
-    assert any(button.label == "👥 Users" for button in app.button)
+    assert any(button.label == "Users" for button in app.button)
     engine.dispose()
 
 
@@ -115,7 +115,7 @@ def _signed_in_admin_app(tmp_path, monkeypatch):
     app.text_input[0].set_value("admin")
     app.text_input[1].set_value("correct horse battery staple")
     next(button for button in app.button if button.label == "Sign in").click().run(timeout=30)
-    next(button for button in app.button if button.label == "👥 Users").click().run(timeout=30)
+    next(button for button in app.button if button.label == "Users").click().run(timeout=30)
     return app, engine
 
 

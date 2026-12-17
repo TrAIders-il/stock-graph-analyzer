@@ -755,3 +755,39 @@ gate and stretching its window to 12:00 (−0.23 R per trade, 261 trades / 34 da
 a QQQ-above-its-VWAP filter on the gap-fill entry (no improvement).
 
 **How we'll know:** the H19 row. Judge on sessions after 2026-11-27 only.
+
+---
+
+### 2026-12-17 — labels and icons inside the bot-execution functions (no decision change; `[ALGO]` because the pinned functions are edited)
+
+**What changed:** presentation only, in `app.py`, inside eleven functions that
+place, manage or mark positions: `_sidebar`, `_radar_body`, `_run_bots`,
+`_run_reversal_bots`, `_run_gap_bots`, `_run_setup_bots`, `_virtual_buy_button`,
+`_portfolio_panel`, `_live_dashboard`, `_live_mid_frame`, `_polling_section`.
+Emoji in labels, headings and toasts are replaced by plain words and Material
+icons (`icon=`), dollar signs in toasts are escaped so they stop rendering as
+LaTeX, the strategy radios display their label through `theme.plain`, and
+`_sidebar` loses its Analyzer / History / Users buttons (the top bar from the UI
+redesign replaces them). `tests/test_bot_execution_restore.py` is re-pinned for
+`_radar_body`, `_run_bots`, `_run_reversal_bots`, `_sidebar` and the
+`_portfolio_panel` mark loop.
+
+**Why it is safe:** for each of the eleven functions, the AST on `main` and the
+AST after this change are equal once string literals, `icon=` / `format_func=`
+keyword arguments and `theme.md()` / `theme.plain()` wrappers are stripped (and,
+for `_sidebar`, the four removed navigation statements). No call, argument,
+condition, cadence or statement order that reaches `virtualbook`, `papertrade`
+or `swingwatch` differs. `_quiet_price`, `_radar_panel`, `_radar_plan` and
+`radar_worker.py` are untouched.
+
+**Gate:** `scripts/algo_gate.py --base claude/busy-fermat-lke713
+--confirmed-algo-change` → **PASS: confirmed algorithm change, no regression**.
+Static layer flags the eleven functions, as intended. Frozen probes: swing plans
+200/200, `_BOTS` table 24/24, replay bars 68/68, walk-forward 200/200, 0 changed.
+Full suite 638 passed on both sides. Real-history A/B (`fast`: SNXX, SNDQ, NBIZ,
+NBIS, 2026-09-25 to 2026-12-16, 232 ticker-days): 145 → 145 trades, 46% → 46% win,
+−10.24 → −10.24 net R, no day differs.
+
+**What it means for the loop:** nothing to measure. No score, gate, threshold,
+setup, input or execution rule changed, so there is no baseline reset and no new
+hypothesis. If trade counts move after this ships, look elsewhere.
