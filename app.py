@@ -109,6 +109,60 @@ def _engineering_version() -> str:
     return "unknown"
 
 
+_SESSION_COOKIE = "sa_session"
+
+
+def _queue_js(code: str) -> None:
+    """Run ``code`` in the browser on the next flush (cookie, theme switch)."""
+    st.session_state.setdefault("_js", []).append(code)
+
+
+def _flush_js() -> None:
+    # A bare element at the end of its column, not a container: it has no size,
+    # and a container here would sit where another screen keeps a form.
+    pending = st.session_state.pop("_js", None)
+    if pending:
+        st.html("<script>" + ";".join(pending) + "</script>",
+                unsafe_allow_javascript=True)
+
+
+def _cookie_js(token: str, max_age_s: int) -> str:
+    # The token is URL-safe base64 from secrets.token_urlsafe, so it needs no
+    # escaping. Not HttpOnly: Streamlit offers no way to set a response cookie.
+    return (f"document.cookie='{_SESSION_COOKIE}={token}; Max-Age={max_age_s}; Path=/; "
+            "SameSite=Strict'+(location.protocol==='https:'?'; Secure':'')")
+
+
+def _cookie_token() -> str | None:
+    try:
+        return st.context.cookies.get(_SESSION_COOKIE)
+    except Exception:
+        return None
+
+
+def _remember_browser(user_id: str, session_revision: int, hours: int) -> None:
+    """Keep this browser signed in across reloads for ``hours``."""
+    token = AuthService().start_browser_session(user_id, session_revision, hours)
+    st.session_state["auth_token"] = token
+    _queue_js(_cookie_js(token, hours * 3600))
+
+
+def _set_theme(choice: str) -> None:
+    """Switch Streamlit's theme ('Light', 'Dark' or 'System') and reload.
+
+    Streamlit keeps the choice in localStorage under this key (front end 1.59,
+    cache version 2); it has no Python API for it.
+    """
+    _queue_js("localStorage.setItem('stActiveTheme-'+location.pathname+'-v2',"
+              f"JSON.stringify('{choice}'));location.reload()")
+
+
+def _showing() -> tuple:
+    """What the main area shows: the page, and the ticker once one is analyzed."""
+    ss = st.session_state
+    return (ss.get("page"), ss.get("ticker") if ss.get("submitted") else None)
+
+
 def _account_menu() -> None:
     """Who is signed in, which build this is, and the way out."""
     ss = st.session_state
@@ -120,11 +174,19 @@ def _account_menu() -> None:
             st.caption(f"Engineering version: {_engineering_version()}")
             if ss.get("_dev_login_active"):
                 st.caption("Local development sign-in (no password)")
-            if st.button("Log out", use_container_width=True):
+            if st.button("Follow the system theme", use_container_width=True,
+                         icon=":material/contrast:",
+                         help="Light or dark, whichever your device is set to"):
+                _set_theme("System")
+                st.rerun()
+            if st.button("Log out", use_container_width=True, icon=":material/logout:"):
+                AuthService().end_browser_session(ss.get("auth_token") or _cookie_token())
+                _queue_js(_cookie_js("", 0))
                 for key in list(ss):
                     if key.startswith("auth_"):
                         del ss[key]
                 ss["_dev_login_off"] = True   # show the sign-in form
+                ss["_cookie_off"] = True      # and do not resume from the cookie
                 st.rerun()
 
 
@@ -165,12 +227,31 @@ def _require_login() -> bool:
         current_user = AuthService(
             settings.auth_max_failures, settings.auth_lockout_minutes
         ).browser_session_user(user_id, st.session_state.get("auth_session_revision"))
+    if current_user is None and not st.session_state.get("_cookie_off"):
+        # A reload starts a new Streamlit session: resume from the remembered
+        # sign-in if this browser still holds a valid one.
+        token = st.session_state.get("auth_token") or _cookie_token()
+        remembered = AuthService().resume_browser_session(token)
+        if remembered is not None:
+            current_user = remembered
+            user_id = remembered.id
+            st.session_state["auth_user_id"] = remembered.id
+            st.session_state["auth_username"] = remembered.username
+            st.session_state["auth_session_revision"] = remembered.session_revision
+            st.session_state["auth_token"] = token
     if current_user is not None:
         st.session_state["auth_last_activity"] = now
         st.session_state["auth_is_admin"] = bool(current_user.is_admin)
         st.session_state["auth_must_change_password"] = bool(current_user.must_change_password)
         st.session_state["_dev_login_active"] = bool(dev_username)
-        theme.apply()
+        # Streamlit keeps the previous screen's elements until the new run has
+        # drawn over them, so a slow page shows the old one (even the sign-in
+        # form) below it for seconds. While the page or the analyzed ticker is
+        # changing, hide whatever has not been redrawn yet; main() lifts it.
+        ss = st.session_state
+        ss["_changing"] = ("_pending_ticker" in ss
+                           or ss.get("_showing", "none") != _showing())
+        ss["_style_slot"] = theme.apply(hide_stale=ss["_changing"])
         if current_user.must_change_password:
             _account_menu()
             st.title("Change your password")
@@ -191,7 +272,11 @@ def _require_login() -> bool:
                     else:
                         st.session_state["auth_session_revision"] = changed.session_revision
                         st.session_state["auth_must_change_password"] = False
+                        # The new password moved the revision: remember afresh.
+                        _remember_browser(changed.id, changed.session_revision,
+                                          settings.auth_remember_hours)
                         st.rerun()
+            _flush_js()
             return False
         return True
     for key in list(st.session_state):
@@ -219,7 +304,10 @@ def _require_login() -> bool:
             st.session_state["auth_session_revision"] = user.session_revision
             st.session_state["auth_is_admin"] = bool(user.is_admin)
             st.session_state["auth_must_change_password"] = bool(user.must_change_password)
+            st.session_state.pop("_cookie_off", None)
+            _remember_browser(user.id, user.session_revision, settings.auth_remember_hours)
             st.rerun()
+    _flush_js()
     return False
 
 
@@ -322,6 +410,7 @@ _NAV = [
     ("info", "Info", "Version, the background worker, and every trader "
                      "(day trade / long term)"),
 ]
+_PAGES = {page for page, _, _ in _NAV} | {"users"}
 
 
 def _top_bar() -> None:
@@ -339,6 +428,14 @@ def _top_bar() -> None:
                              type="primary" if active else "tertiary") and not active:
                     ss.page = page
                     st.rerun()
+        dark = theme.mode() == "dark"
+        with st.container(key="sa_theme", width="content"):
+            if st.button("", key="theme_toggle",
+                         icon=":material/light_mode:" if dark else ":material/dark_mode:",
+                         help="Switch to the light theme" if dark
+                         else "Switch to the dark theme", type="tertiary"):
+                _set_theme("Light" if dark else "Dark")
+                st.rerun()
         _account_menu()
 
 
@@ -346,7 +443,9 @@ def main() -> None:
     ss = st.session_state
     ss.setdefault("ticker", "MSFT")
     ss.setdefault("submitted", False)
-    ss.setdefault("page", "analyze")
+    # The page lives in the URL so a reload (or the theme switch) lands on it.
+    wanted = st.query_params.get("page", "analyze")
+    ss.setdefault("page", wanted if wanted in _PAGES else "analyze")
 
     # An "Open" click (top-movers row or radar card) stashes the symbol here.
     # We apply it now — before _sidebar() instantiates the key="ticker" widget —
@@ -359,14 +458,25 @@ def main() -> None:
         ss.page = "analyze"
 
     _top_bar()
+    if st.query_params.get("page") != ss.page:
+        st.query_params["page"] = ss.page
 
-    mode, prefer, usecase, strategy, pace, uploaded, live_on, buy_price = _sidebar()
+    controls = _sidebar()
     with st.sidebar:
         # Always visible, on every page: what the background worker is doing.
         render_background(ss.auth_user_id)
         st.caption("Rule-based technical analysis after John Murphy's *Technical "
                    "Analysis of the Financial Markets*. No AI. **Not financial advice.**")
+        _flush_js()
 
+    _page(*controls)
+    if ss.get("_changing"):          # the new screen is drawn: show stale parts again
+        theme.apply(slot=ss["_style_slot"])
+    ss["_showing"] = _showing()
+
+
+def _page(mode, prefer, usecase, strategy, pace, uploaded, live_on, buy_price) -> None:
+    ss = st.session_state
     if ss.page == "info":
         render_info(st.session_state.auth_user_id)
         return
@@ -393,7 +503,13 @@ def main() -> None:
     # Quiet swing radar — always visible while tickers are tracked.
     tracked = swingwatch.load(user_id=st.session_state.auth_user_id)
     if tracked:
-        _radar_panel(tracked)
+        # The first scan of a session analyses every tracked ticker (about a
+        # second each); say so instead of leaving the page blank.
+        if "radar_cache" in ss:
+            _radar_panel(tracked)
+        else:
+            with st.spinner(f"Scanning your radar ({len(tracked)} tickers)…"):
+                _radar_panel(tracked)
     _portfolio_panel()
 
     if mode == "Image fallback":

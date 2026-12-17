@@ -1,13 +1,15 @@
 """Database-backed Argon2 authentication and lockout service."""
 from __future__ import annotations
 
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerifyMismatchError
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
-from stockanalyzer.db.models import User
+from stockanalyzer.db.models import BrowserSession, User
 from stockanalyzer.db.session import session_scope
 
 _GENERIC = "Invalid username or password"
@@ -69,6 +71,55 @@ class AuthService:
         if type(session_revision) is not int:
             return None
         return self.session_user(user_id, session_revision)
+
+    # --- remembered sign-in (the browser cookie) --------------------------- #
+    # The cookie carries a random token; the database keeps its SHA-256 only, so
+    # a database leak does not hand out working sessions. A session dies on its
+    # expiry, on log out, and whenever the account's session_revision moves
+    # (password change or admin reset), or the account is disabled.
+    @staticmethod
+    def _token_hash(token: str) -> str:
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def start_browser_session(self, user_id: str, session_revision: int, hours: int) -> str:
+        """Remember this browser for ``hours``; returns the token for its cookie."""
+        token = secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        with session_scope() as session:
+            session.execute(delete(BrowserSession).where(BrowserSession.expires_at < now))
+            session.add(BrowserSession(
+                user_id=user_id, token_hash=self._token_hash(token),
+                session_revision=session_revision, created_at=now,
+                expires_at=now + timedelta(hours=hours)))
+        return token
+
+    def resume_browser_session(self, token: str | None) -> User | None:
+        """The active user a cookie token belongs to, or None (fail closed)."""
+        if not token or not isinstance(token, str) or len(token) > 128:
+            return None
+        now = datetime.now(timezone.utc)
+        with session_scope() as session:
+            row = session.scalar(select(BrowserSession).where(
+                BrowserSession.token_hash == self._token_hash(token)))
+            if row is None:
+                return None
+            expires = row.expires_at
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            user = session.get(User, row.user_id)
+            if (expires <= now or user is None or not user.is_active
+                    or user.session_revision != row.session_revision):
+                session.delete(row)
+                return None
+            return user
+
+    def end_browser_session(self, token: str | None) -> None:
+        """Forget this browser (log out). Unknown tokens are ignored."""
+        if not token or not isinstance(token, str):
+            return
+        with session_scope() as session:
+            session.execute(delete(BrowserSession).where(
+                BrowserSession.token_hash == self._token_hash(token)))
 
     def change_password(self, user_id: str, current_password: str, new_password: str) -> User:
         if len(new_password) < 12:

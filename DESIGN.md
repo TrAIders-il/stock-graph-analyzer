@@ -49,6 +49,23 @@ License; Geist Mono is under the SIL Open Font License.
 - Lists are ruled rows (`st.container(key="sa_row_<id>")`), not boxed cards.
 - Below 40rem the navigation scrolls horizontally under the wordmark.
 
+## Theme switch
+
+The sun/moon button in the top bar switches light and dark; the account menu
+has "Follow the system theme". Streamlit has no Python API for this: the choice
+is written to its own `localStorage` key and the page reloads (`_set_theme` in
+`app.py`). The key name belongs to the Streamlit front end (1.59), so check it
+when upgrading Streamlit.
+
+## Loading and navigation
+
+- The current page is in the URL (`?page=`), so a reload stays on it.
+- Streamlit keeps the previous screen's elements until the new run redraws
+  them. On a page or ticker change, `theme.apply(hide_stale=True)` hides those
+  leftovers and `main()` lifts the rule when the page is drawn. Never leave the
+  rule on: it would blank every auto-refreshing fragment.
+- A slow first paint says what it is doing (`st.spinner`), it does not stay blank.
+
 ## Icons and engine text
 
 - No emoji as icons. Use Material icons (`icon=":material/..."`).

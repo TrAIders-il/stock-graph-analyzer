@@ -9,7 +9,8 @@ survive unchanged. Values that cannot be represented that way are refused.
 
 Required: IMAGE_REPOSITORY, DEPLOY_SHA, POSTGRES_PASSWORD (hex), SITE_ADDRESS.
 Optional: FINNHUB_KEY, TWELVEDATA_KEY, CADDY_AUTH (none|basic), BASIC_AUTH_USER,
-BASIC_AUTH_HASH, AUTH_SESSION_MINUTES, AUTH_MAX_FAILURES, AUTH_LOCKOUT_MINUTES.
+BASIC_AUTH_HASH, AUTH_SESSION_MINUTES, AUTH_MAX_FAILURES, AUTH_LOCKOUT_MINUTES,
+AUTH_REMEMBER_HOURS.
 Off-host backups (all or none): R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID,
 R2_SECRET_ACCESS_KEY, BACKUP_CERT_B64. Optional with them: BACKUP_PING_URL.
 """
@@ -29,7 +30,7 @@ _HEX_PASSWORD = re.compile(r"[0-9a-f]{32,}")
 _IMAGE_REPOSITORY = re.compile(r"[a-z0-9.-]+(?::[0-9]+)?/[a-z0-9._/-]+")
 _HOST = re.compile(r"[A-Za-z0-9.-]+")
 _OPTIONAL = ("FINNHUB_KEY", "TWELVEDATA_KEY", "AUTH_SESSION_MINUTES",
-             "AUTH_MAX_FAILURES", "AUTH_LOCKOUT_MINUTES")
+             "AUTH_MAX_FAILURES", "AUTH_LOCKOUT_MINUTES", "AUTH_REMEMBER_HOURS")
 _BACKUP = {
     "R2_ENDPOINT": (re.compile(r"https://[a-z0-9.-]+"), "an https:// URL without a path"),
     "R2_BUCKET": (re.compile(r"[a-z0-9-]+"), "a bucket name"),
