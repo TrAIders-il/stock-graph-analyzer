@@ -695,7 +695,7 @@ def _virtual_buy_button(plan, ticker: str, key_suffix: str = "",
     k = f"{ticker}_{key_suffix}"
 
     if virtualbook.has_open(ticker, "me", user_id=st.session_state.auth_user_id):
-        st.success(f"You already hold a virtual position in {ticker} — see the "
+        st.success(f"💼 You already hold a virtual position in {ticker} — see the "
                    "**Virtual portfolio** panel at the top to manage it.")
         return
 
@@ -704,7 +704,7 @@ def _virtual_buy_button(plan, ticker: str, key_suffix: str = "",
         format="%.0f", key=f"vb_amt_{k}",
         help="Your simulated stake — P&L is computed in these dollars so you can "
              "track real ratios and trend over time.")
-    with st.expander("Adjust stop / target (optional)"):
+    with st.expander("✎ Adjust stop / target (optional)"):
         c1, c2, c3 = st.columns(3)
         entry = c1.number_input("Entry / trigger", value=float(plan.entry),
                                 step=0.01, format="%.2f", key=f"vb_entry_{k}")
@@ -720,10 +720,10 @@ def _virtual_buy_button(plan, ticker: str, key_suffix: str = "",
                        f"risk **{-risk:.1f}%** (${-amount * risk / 100:,.0f}) · "
                        f"R:R **{rr:.1f}:1**")
         else:
-            st.caption("Need stop < entry < target for a long trade.")
+            st.caption("⚠️ Need stop < entry < target for a long trade.")
 
-    label = ("Arm virtual breakout order" if pending
-             else "Virtual BUY — simulate this trade")
+    label = ("📒 Arm virtual breakout order" if pending
+             else "📒 Virtual BUY — simulate this trade")
     if st.button(label, key=f"vbuy_{k}", use_container_width=True, type="primary"):
         if not (stop < entry < target):
             st.warning("Set stop < entry < target first.")
@@ -740,10 +740,10 @@ def _virtual_buy_button(plan, ticker: str, key_suffix: str = "",
         msg = (f"Armed: fills if {ticker} crosses ${entry:.2f}" if pending
                else f"Bought {ticker} at ${entry:.2f} "
                     f"(stop ${stop:.2f} / target ${target:.2f})")
-        st.toast(f"{msg} — ${amount:,.0f} stake")
-        st.session_state["vb_flash"] = f"Virtual position opened in {ticker}."
+        st.toast(f"💼 {msg} — ${amount:,.0f} stake", icon="📒")
+        st.session_state["vb_flash"] = f"💼 Virtual position opened in {ticker}."
         st.rerun()
-    st.caption("Auto-closes at stop/target · tracked in the **Virtual portfolio** "
+    st.caption("Auto-closes at stop/target · tracked in the **💼 Virtual portfolio** "
                "panel at the top with your stake and P&L.")
 
 
@@ -861,8 +861,8 @@ def _run_gap_bots(tk: str, reports, orange: dict | None, price: float | None) ->
                     target=target, kind="immediate", horizon_days=1,
                     managed=managed, entry_rvol=rvol, init_stop=init_stop,
                     snapshot=snap, user_id=st.session_state.auth_user_id)
-                st.toast(f"{trader} opened Gap-and-Go {tk} @ ${entry:.2f} "
-                         f"(stop ${init_stop:.2f}, {(rvol or 0):.1f}×vol)")
+                st.toast(f"🚀 {trader} opened Gap-and-Go {tk} @ ${entry:.2f} "
+                         f"(stop ${init_stop:.2f}, {(rvol or 0):.1f}×vol)", icon="🚀")
         except Exception:
             pass
 
@@ -986,8 +986,8 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
                 snapshot=setup_bots.snapshot(dec), user_id=uid)
             if row and setup_bots.stopped_on_fill(dec, ctx):
                 virtualbook.close_position(row["id"], dec.stop, "stop_hit", user_id=uid)
-            st.toast(f"{dec.variant} opened {dec.setup} {tk} @ ${dec.entry:.2f} "
-                     f"(stop ${dec.stop:.2f}, tgt ${dec.target:.2f})")
+            st.toast(f"🎯 {dec.variant} opened {dec.setup} {tk} @ ${dec.entry:.2f} "
+                     f"(stop ${dec.stop:.2f}, tgt ${dec.target:.2f})", icon="🎯")
         except Exception:
             pass
 
@@ -1400,13 +1400,13 @@ def _movers_page() -> None:
 
 
 def _portfolio_panel() -> None:
-    """Virtual holdings — compact summary line + collapsible detail, refreshing
+    """💼 Virtual holdings — compact summary line + collapsible detail, refreshing
     every ~30s so unrealized P&L stays current."""
     if not virtualbook.load(user_id=st.session_state.auth_user_id):
-        with st.expander("Virtual portfolio — empty (use the Virtual BUY button)",
+        with st.expander("💼 Virtual portfolio — empty (use the 📒 Virtual BUY button)",
                          expanded=False):
             st.info("No virtual positions yet. On any actionable plan press "
-                    "**Virtual BUY** to open a $1,000 paper position (stop + target "
+                    "**📒 Virtual BUY** to open a $1,000 paper position (stop + target "
                     "attached). Bots **bot-GO / bot-70** also trade automatically "
                     "as the radar scans, so the report card fills up on its own.")
         return
@@ -1434,20 +1434,20 @@ def _portfolio_panel() -> None:
         unreal = sum(r["unrealized_usd"] for r in report["rows"])
         unpriced = (f" ({report['unpriced']} unpriced)" if report["unpriced"] else "")
         wr = f"{tot['win_rate']}%" if tot["win_rate"] is not None else "—"
-        pnl_color = "" if tot["total_pnl_usd"] + unreal >= 0 else ""
+        pnl_color = "🟢" if tot["total_pnl_usd"] + unreal >= 0 else "🔴"
         # "\$": two bare dollar signs in one markdown line render as LaTeX math
         # (that garbled "Won +8, 929 ∗∗·Lost∗∗" in the bottom line).
-        head = (f"Virtual portfolio — {len(live)} live · "
+        head = (f"💼 Virtual portfolio — {len(live)} live · "
                 f"realized \\${tot['total_pnl_usd']:+,.0f} · unrealized \\${unreal:+,.0f}"
                 f"{unpriced} {pnl_color} · win rate {wr}")
         with st.expander(head, expanded=False):
-            # Bottom line — gross $ won, $ lost, and net, in plain dollars.
+            # 💰 Bottom line — gross $ won, $ lost, and net, in plain dollars.
             done = [p for p in book if p["status"] == "closed"
                     and p.get("close_reason") != "cancelled"]
             won = sum(p["pnl_usd"] for p in done if p["pnl_usd"] > 0)
             lost = sum(p["pnl_usd"] for p in done if p["pnl_usd"] <= 0)   # ≤0, negative
             net = won + lost
-            line = (f"### Bottom line: net **\\${net:+,.0f}**\n"
+            line = (f"### 💰 Bottom line: net **\\${net:+,.0f}**\n"
                     f"Won **+\\${won:,.0f}** · Lost **−\\${abs(lost):,.0f}** "
                     f"over **{len(done)}** closed trades")
             if live:
@@ -1466,8 +1466,8 @@ def _portfolio_panel() -> None:
                     udollar = (upnl / 100 * p.get("stake", 1000.0)) if upnl is not None else None
                     rows.append({
                         "ticker": p["ticker"], "trader": p["trader"],
-                        "status": ("retest" if (p["status"] == "pending" and p.get("broke_out_ts"))
-                                   else "armed" if p["status"] == "pending" else "open"),
+                        "status": ("🔓 retest" if (p["status"] == "pending" and p.get("broke_out_ts"))
+                                   else "⏳ armed" if p["status"] == "pending" else "📈 open"),
                         "opened": _fmt_ts(p.get("opened_ts") or p["opened"]),
                         "stake $": p.get("stake", 1000.0),
                         "entry": p["entry"], "now": cur,
@@ -1486,26 +1486,26 @@ def _portfolio_panel() -> None:
                     "Close a position manually",
                     ["—"] + [f"{p['ticker']} · {p['trader']} · {p['id']}" for p in live],
                     key="vb_close_sel")
-                if sel != "—" and st.button("Close at market", key="vb_close_btn"):
+                if sel != "—" and st.button("✂ Close at market", key="vb_close_btn"):
                     pid = sel.split(" · ")[-1]
                     pos = next((p for p in live if p["id"] == pid), None)
                     px = prices.get(pos["ticker"]) if pos else None
                     closed = virtualbook.close_position(
                         pid, px or (pos or {}).get("entry", 0), user_id=st.session_state.auth_user_id)
                     if closed:
-                        st.toast(f"Closed {closed['ticker']} "
-                                 f"({closed.get('pnl_pct', 0):+.1f}%)")
+                        st.toast(f"💼 Closed {closed['ticker']} "
+                                 f"({closed.get('pnl_pct', 0):+.1f}%)", icon="✂")
                         st.rerun(scope="fragment")
 
             # The improvement evidence: who/what actually makes money.
             closed_n = s["totals"]["n"]
             if closed_n:
-                st.markdown("**Algorithm evidence** _(closed trades)_")
+                st.markdown("**📊 Algorithm evidence** _(closed trades)_")
                 st.metric("All traders", wr,
                           f"{closed_n} trades · ${tot['total_pnl_usd']:+,.0f}",
                           delta_color="off")
                 # Every trader, one row each — the old metric cards stopped at 3.
-                st.markdown("**Per-bot report card** _(every trader in the book)_")
+                st.markdown("**🤖 Per-bot report card** _(every trader in the book)_")
                 bot_df = pd.DataFrame(report["rows"]).rename(columns={
                     "win_rate": "win %", "avg_pnl_pct": "avg %",
                     "realized_usd": "realized $", "unrealized_usd": "unrealized $",
@@ -1555,7 +1555,7 @@ def _portfolio_panel() -> None:
                     at = algo["totals"]
                     if at["n_ideas"]:
                         st.markdown(
-                            f"**Algorithm correctness** — {at['n_ideas']} distinct "
+                            f"**🧭 Algorithm correctness** — {at['n_ideas']} distinct "
                             f"ideas (from {at['n_trades']} bot-trades) · "
                             f"idea win-rate **{at['win_rate']}%** · "
                             f"avg **{at['avg_pnl_pct']:+.2f}%** per idea")
@@ -1597,14 +1597,14 @@ def _portfolio_panel() -> None:
                     if ab["n_pairs"]:
                         delta = ab["mean_delta_pct"]
                         st.markdown(
-                            f"**Managed vs fixed (Gap-and-Go)** — {ab['n_pairs']} "
+                            f"**🤖 Managed vs fixed (Gap-and-Go)** — {ab['n_pairs']} "
                             f"matched pair(s) · mean Δ **{delta:+.2f}%** "
                             f"(managed − fixed) · win% mgd **{ab['mgd_win_rate']}%** "
                             f"vs fixed **{ab['fixed_win_rate']}%** · avg "
                             f"{ab['avg_stop_moves']} stop-moves · mean MFE "
                             f"{ab['mean_mfe_pct']:+.2f}%")
-                        verdict = ("smarter" if delta > 0 else
-                                   "not yet better" if delta < 0 else "even")
+                        verdict = ("smarter ✅" if delta > 0 else
+                                   "not yet better ⚠️" if delta < 0 else "even")
                         st.caption(f"Management looks **{verdict}** on this sample. "
                                    "Small n — collect more before concluding "
                                    "(see algolab/LEARNINGS.md H5).")
@@ -2257,10 +2257,10 @@ def _live_dashboard(ticker, prefer, usecase, strategy, pace, buy_price, result) 
     ss = st.session_state
     st.divider()
     h1, h2, h3 = st.columns([3, 1.4, 1])
-    h1.subheader("Live mode — real-time dashboard")
+    h1.subheader("🔴 Live mode — real-time dashboard")
     dur_label = h2.selectbox("Auto-stop after", ["3 min", "5 min", "10 min", "Until I stop"],
                              index=3, key="rt_dur")
-    restart = h3.button("Restart", use_container_width=True)
+    restart = h3.button("↻ Restart", use_container_width=True)
     max_secs = {"3 min": 180, "5 min": 300, "10 min": 600, "Until I stop": None}[dur_label]
 
     # (Re)start the stream on entry, ticker change, or explicit restart.
@@ -2311,7 +2311,7 @@ def _live_dashboard(ticker, prefer, usecase, strategy, pace, buy_price, result) 
     _mid()
     _slow()
     if ss.get("show_perf"):
-        with st.expander("Live-mode frame timings", expanded=False):
+        with st.expander("⏱ Live-mode frame timings", expanded=False):
             _perf_panel()
 
 
@@ -2434,7 +2434,7 @@ def _live_mid_frame(ctx: dict) -> None:
             feed.insert(0, (time.strftime("%X"), e))
         ss.live_events = feed[:20]
         top_ev = max(events, key=lambda e: _SEV_RANK.get(e.severity, 0))
-        st.toast(top_ev.text)
+        st.toast(top_ev.text, icon="⚡")
 
     # Virtual book: bots act on the analyzed ticker too. Mark every ~2s when we
     # hold a position (ASAP stop/target/trend reaction) else ~10s; manage runs
@@ -2454,10 +2454,10 @@ def _live_mid_frame(ctx: dict) -> None:
         for chg in virtualbook.mark(
                 ticker, live_price, user_id=st.session_state.auth_user_id):
             if chg["status"] == "closed":
-                st.toast(f"{chg['trader']} closed {ticker}: {chg['close_reason']} "
-                         f"({chg['pnl_pct']:+.1f}%)")
+                st.toast(f"💼 {chg['trader']} closed {ticker}: {chg['close_reason']} "
+                         f"({chg['pnl_pct']:+.1f}%)", icon="💼")
             else:
-                st.toast(f"{chg['trader']}'s breakout order filled in {ticker}")
+                st.toast(f"💼 {chg['trader']}'s breakout order filled in {ticker}", icon="🚀")
 
     if ctx["buy_price"] and plan is not None and live_price:
         _cost_basis_block(ctx["buy_price"], live_price, plan.stop, plan.target1)
@@ -2885,7 +2885,7 @@ def _polling_section(ticker, prefer, intended: Direction, key_level: float | Non
     ss.setdefault("live_ticks", [])
     ss.setdefault("live_count", 0)
 
-    if st.button("Restart live window"):
+    if st.button("↺ Restart live window"):
         ss.live_ticks = []
         ss.live_count = 0
 
