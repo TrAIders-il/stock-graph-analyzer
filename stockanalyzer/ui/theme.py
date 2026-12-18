@@ -294,6 +294,20 @@ input:focus-visible, [role="radio"]:focus-visible, [role="tab"]:focus-visible,
 .st-key-sa_nav [data-testid="stBaseButton-primary"] {
   color: var(--sa-ink); box-shadow: inset 0 -2px 0 var(--sa-accent);
 }
+/* search row: the main action, under the top bar on every page */
+.st-key-sa_search { margin: -0.2rem 0 1.1rem; flex-wrap: wrap; row-gap: 0.4rem; }
+.st-key-sa_following { min-width: 0; overflow-x: auto;
+  flex-wrap: nowrap; scrollbar-width: none; padding-left: 0.4rem; }
+.st-key-sa_following button {
+  color: var(--sa-ink2); font-family: var(--sa-mono); font-size: 0.86rem;
+  padding: 0.2rem 0.55rem; margin-right: 0.15rem; border-radius: 999px;
+}
+.st-key-sa_following button:hover { background: var(--sa-paper3); color: var(--sa-ink); }
+.st-key-sa_radar_add { margin-bottom: -0.4rem; }
+[class*="st-key-sa_cardact_"] { flex-wrap: nowrap; }
+[class*="st-key-sa_cardact_"] > div:first-child { flex: 1 1 auto; }
+[class*="st-key-radar_rm_"] button { color: var(--sa-muted); padding: 0.25rem 0.45rem; }
+[class*="st-key-radar_rm_"] button:hover { color: var(--sa-down); }
 .st-key-sa_theme { margin-left: auto; }
 .st-key-sa_theme button { color: var(--sa-ink2); padding: 0.25rem 0.4rem; }
 .st-key-sa_theme button:hover { color: var(--sa-ink); background: var(--sa-paper2); }

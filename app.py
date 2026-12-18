@@ -320,7 +320,6 @@ _apply_focus = ui_common.apply_focus
 _pnl_style = ui_common.pnl_style
 _timed = ui_common.Timed
 _perf_panel = ui_common.perf_panel
-_SEED_TICKERS = ["AAPL", "MSFT", "NVDA"]
 _USECASE_BY_LABEL = {uc.label: uc for uc in UseCase}
 _STRATEGY_BY_LABEL = {s.label: s for s in Strategy}
 _PACE_BY_LABEL = {p.label: p for p in SwingPace}
@@ -439,6 +438,61 @@ def _top_bar() -> None:
         _account_menu()
 
 
+def _submit_ticker() -> None:
+    """Enter in the search box: analyze what was typed, on the Analyzer page."""
+    ss = st.session_state
+    ss.submitted = True
+    ss.page = "analyze"
+
+
+def _search_bar() -> None:
+    """The main action, on every page: pick a stock and analyze it."""
+    ss = st.session_state
+    uid = ss.auth_user_id
+    with st.container(horizontal=True, key="sa_search", vertical_alignment="center"):
+        st.text_input("Ticker symbol", key="ticker", placeholder="Ticker, e.g. NVDA",
+                      label_visibility="collapsed", on_change=_submit_ticker, width=190)
+        if st.button("Analyze", key="analyze_btn", type="primary",
+                     icon=":material/search:"):
+            _submit_ticker()
+            st.rerun()
+        symbol = (ss.ticker or "").strip()
+        followed_now = bool(symbol) and watchlist.is_followed(symbol, user_id=uid)
+        if st.button("Following" if followed_now else "Follow", key="follow_btn",
+                     icon=":material/star:" if followed_now else ":material/star_border:",
+                     disabled=not symbol,
+                     help=(f"Stop following {symbol}" if followed_now
+                           else "Keep this ticker one click away")):
+            watchlist.toggle(symbol, user_id=uid)
+            st.rerun()
+        followed = watchlist.load(user_id=uid)
+        with st.container(horizontal=True, key="sa_following", gap=None,
+                          vertical_alignment="center"):
+            for sym in followed:
+                if st.button(sym, key=f"chip_{sym}", type="tertiary",
+                             help=f"Analyze {sym}"):
+                    ss._pending_ticker = sym    # applied at the top of main()
+                    st.rerun()
+
+
+def _radar_add_row(tracked: list[str]) -> None:
+    """Add a ticker to the radar, right above the radar itself."""
+    if not tracked:
+        st.subheader("Swing radar")
+        st.caption("Track tickers quietly for daily swings: you get a notification "
+                   "when a ticker's swing score passes 60%, 70% and 80%.")
+    with st.form("radar_add_form", clear_on_submit=True, border=False):
+        with st.container(horizontal=True, key="sa_radar_add",
+                          vertical_alignment="center"):
+            symbol = st.text_input("Track a ticker", key="radar_add",
+                                   placeholder="Track a ticker, e.g. NVDA",
+                                   label_visibility="collapsed", width=230)
+            add = st.form_submit_button("Track", icon=":material/add:")
+    if add and symbol.strip():
+        swingwatch.add(symbol, user_id=st.session_state.auth_user_id)
+        st.rerun()
+
+
 def main() -> None:
     ss = st.session_state
     ss.setdefault("ticker", "MSFT")
@@ -458,6 +512,7 @@ def main() -> None:
         ss.page = "analyze"
 
     _top_bar()
+    _search_bar()
     if st.query_params.get("page") != ss.page:
         st.query_params["page"] = ss.page
 
@@ -502,6 +557,7 @@ def _page(mode, prefer, usecase, strategy, pace, uploaded, live_on, buy_price) -
 
     # Quiet swing radar — always visible while tickers are tracked.
     tracked = swingwatch.load(user_id=st.session_state.auth_user_id)
+    _radar_add_row(tracked)
     if tracked:
         # The first scan of a session analyses every tracked ticker (about a
         # second each); say so instead of leaving the page blank.
@@ -514,13 +570,14 @@ def _page(mode, prefer, usecase, strategy, pace, uploaded, live_on, buy_price) -
 
     if mode == "Image fallback":
         if uploaded is None:
-            st.info("Upload a chart or info screenshot in the sidebar, then press Analyze.")
+            st.info("Upload a chart or info screenshot under **Settings** in the sidebar.")
         else:
             _render_image_mode(uploaded)
         return
 
     if not ss.submitted or not ss.ticker:
-        st.info("Pick a followed ticker or type one in the sidebar, then press **Analyze**.")
+        st.info("Type a ticker in the search box above and press **Analyze**, "
+                "or pick one you follow.")
         return
 
     ticker = ss.ticker
@@ -656,12 +713,27 @@ def _users_page() -> None:
 
 
 def _sidebar():
-    ss = st.session_state
+    """How to read the stock: your situation and strategy, then the settings.
+
+    Picking the stock is in the search row and the radar is managed on the
+    Analyzer page; this panel only shapes the analysis.
+    """
     with st.sidebar:
-        st.header("What do you want to do?")
+        st.header("Your analysis")
         usecase = _USECASE_BY_LABEL[st.radio(
             "Your situation", [uc.label for uc in UseCase], key="usecase_label",
-            label_visibility="collapsed", format_func=theme.plain)]
+            format_func=theme.plain)]
+
+        # Buy-price input — only shown when "I Own" is selected.
+        buy_price: float | None = None
+        if usecase == UseCase.OWN:
+            bp = st.number_input(
+                "Your buy price (per share)",
+                min_value=0.0, value=0.0, step=0.01, format="%.2f",
+                key="buy_price",
+                help="What you paid — the app adjusts stop/target advice to show your "
+                     "real P&L (profit locked / still at loss / risk-free zone).")
+            buy_price = bp if bp > 0.0 else None
 
         strategy = _STRATEGY_BY_LABEL[st.radio(
             "Strategy", [s.label for s in Strategy], key="strategy_label",
@@ -677,88 +749,30 @@ def _sidebar():
                 help="Fast = 1–3 day moves on the 5D/1D charts, tighter stops & targets. "
                      "Standard = days-to-2-weeks on the 1-month chart.")]
 
-        st.divider()
-        st.subheader("Stock")
-
-        # Quick-pick chips for followed tickers, shown ABOVE the input.
-        followed = watchlist.load(user_id=st.session_state.auth_user_id)
-        if followed:
-            st.caption("Following")
-            cols = st.columns(min(4, len(followed)))
-            for i, sym in enumerate(followed):
-                if cols[i % len(cols)].button(sym, key=f"chip_{sym}", use_container_width=True):
-                    ss.ticker = sym
-                    ss.submitted = True
-                    st.rerun()
-        else:
-            st.caption(f"No followed tickers yet. Try: {', '.join(_SEED_TICKERS)}")
-
-        st.text_input("Ticker symbol", key="ticker", help="e.g. AAPL, MSFT, NVDA")
-        c1, c2 = st.columns([1, 1])
-        if c1.button("Analyze", type="primary", use_container_width=True,
-                     icon=":material/search:"):
-            ss.submitted = True
-            st.rerun()
-        followed_now = watchlist.is_followed(ss.ticker, user_id=st.session_state.auth_user_id)
-        if c2.button("Unfollow" if followed_now else "Follow", use_container_width=True,
-                     icon=":material/star:" if followed_now else ":material/star_border:"):
-            watchlist.toggle(ss.ticker, user_id=st.session_state.auth_user_id)
-            st.rerun()
-
-        # --- Swing radar: quiet tracking + escalating alerts ---
-        st.divider()
-        st.subheader("Swing radar")
-        st.caption("Track tickers quietly for **daily (fast) swings** — you get a toast "
-                   "when the swing score climbs past **60%, 70% and 80%**.")
-        tracked_now = swingwatch.load(user_id=st.session_state.auth_user_id)
-        r1c, r2c = st.columns([2, 1])
-        radar_add = r1c.text_input("Add to radar", key="radar_add",
-                                   placeholder="e.g. NVDA", label_visibility="collapsed")
-        if r2c.button("Track", use_container_width=True, icon=":material/add:") and radar_add.strip():
-            swingwatch.add(radar_add, user_id=st.session_state.auth_user_id)
-            st.rerun()
-        if tracked_now:
-            cols = st.columns(min(3, len(tracked_now)))
-            for i, sym in enumerate(tracked_now):
-                if cols[i % len(cols)].button(f"{sym}", key=f"radar_rm_{sym}",
-                                              use_container_width=True,
-                                              icon=":material/close:",
-                                              help=f"Stop tracking {sym}"):
-                    swingwatch.remove(sym, user_id=st.session_state.auth_user_id)
-                    st.rerun()
-
-        # Buy-price input — only shown when "I Own" is selected.
-        buy_price: float | None = None
-        if usecase == UseCase.OWN:
-            bp = st.number_input(
-                "Your buy price (per share)",
-                min_value=0.0, value=0.0, step=0.01, format="%.2f",
-                key="buy_price",
-                help="What you paid — the app adjusts stop/target advice to show your "
-                     "real P&L (profit locked / still at loss / risk-free zone).")
-            buy_price = bp if bp > 0.0 else None
-
-        st.divider()
-        st.subheader("Options")
-        mode = st.radio("Source", ["Ticker (API)", "Image fallback"],
-                        help="API is exact. Image-reading a screenshot is approximate.")
-        prefer = st.selectbox("Data provider", ["auto", "yfinance", "twelvedata"],
-                              help="auto uses Twelve Data if TWELVEDATA_KEY is set, else "
-                                   "yfinance. Pre-market/after-hours data comes from "
-                                   "yfinance (free); Twelve Data needs a paid plan for it.")
         live_on = st.toggle("Live mode (real-time)", value=True,
                             help="Turns the page into a real-time dashboard: tick-by-tick "
                                  "price, plan/stop/target & P&L recomputed every second, "
                                  "signals re-run ~45s, with flip alerts. Needs FINNHUB_KEY. "
                                  "Turn off for the full static multi-timeframe view.")
-        st.toggle("Show frame timings", value=False, key="show_perf",
-                  help="Measure how long each live-mode redraw takes (p50/p95 per "
-                       "fragment). Use it to tune the refresh cadences: any "
-                       "fragment whose p95 exceeds its interval is the reason the "
-                       "UI feels stuck.")
-        uploaded = None
-        if mode == "Image fallback":
-            uploaded = st.file_uploader("Screenshot", type=["png", "jpg", "jpeg"])
+
+        # Rarely touched. The widgets inside a closed expander still run, so
+        # their values hold whether it is open or not.
+        with st.expander("Settings", icon=":material/tune:"):
+            mode = st.radio("Source", ["Ticker (API)", "Image fallback"],
+                            help="API is exact. Image-reading a screenshot is approximate.")
+            uploaded = None
+            if mode == "Image fallback":
+                uploaded = st.file_uploader("Screenshot", type=["png", "jpg", "jpeg"])
+            prefer = st.selectbox("Data provider", ["auto", "yfinance", "twelvedata"],
+                                  help="auto uses Twelve Data if TWELVEDATA_KEY is set, else "
+                                       "yfinance. Pre-market/after-hours data comes from "
+                                       "yfinance (free); Twelve Data needs a paid plan for it.")
+            st.toggle("Show frame timings", value=False, key="show_perf",
+                      help="Measure how long each live-mode redraw takes (p50/p95 per "
+                           "fragment). Use it to tune the refresh cadences: any "
+                           "fragment whose p95 exceeds its interval is the reason the "
+                           "UI feels stuck.")
+        st.divider()
     return mode, prefer, usecase, strategy, pace, uploaded, live_on, buy_price
 
 
@@ -1240,9 +1254,14 @@ def _radar_card(tk: str, plan, res=None, tier: str | None = None) -> None:
         + "".join(f"<span>{b}</span>" for b in info_bits) + "</div>"
         f"<div class='sa-card-do'>{instr}</div>{rev_html}</div>",
         unsafe_allow_html=True)
-    if st.button(f"Open {tk}", key=f"radar_open_{tk}", use_container_width=True):
-        st.session_state._pending_ticker = tk   # applied at top of main()
-        st.rerun(scope="app")
+    with st.container(horizontal=True, key=f"sa_cardact_{tk}", gap="small"):
+        if st.button(f"Open {tk}", key=f"radar_open_{tk}", width="stretch"):
+            st.session_state._pending_ticker = tk   # applied at top of main()
+            st.rerun(scope="app")
+        if st.button("", key=f"radar_rm_{tk}", icon=":material/close:",
+                     help=f"Stop tracking {tk}"):
+            swingwatch.remove(tk, user_id=st.session_state.auth_user_id)
+            st.rerun(scope="app")
 
 
 _RADAR_REFRESH_S = 5

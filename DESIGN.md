@@ -43,11 +43,21 @@ License; Geist Mono is under the SIL Open Font License.
 
 ## Layout
 
-- One top bar: wordmark, page navigation, account menu (`_top_bar`,
-  `_account_menu` in `app.py`). The sidebar holds analysis settings only.
-- Content is capped at 1320px and centred.
-- Lists are ruled rows (`st.container(key="sa_row_<id>")`), not boxed cards.
-- Below 40rem the navigation scrolls horizontally under the wordmark.
+Each control lives where its effect shows.
+
+- **Top bar**: wordmark, page navigation, theme switch, account menu (`_top_bar`).
+- **Search row**, under it on every page: the ticker box (Enter analyzes), the
+  Analyze button, Follow, and one chip per followed ticker (`_search_bar`). This
+  is the main action; nothing else on a page is a primary button unless it
+  commits something.
+- **Sidebar**: how to read the stock, nothing else. Situation, buy price,
+  strategy, pace, live mode, then a closed "Settings" group for the rarely
+  touched options (`_sidebar`).
+- **Radar**: managed where it is shown. The add box sits above the cards
+  (`_radar_add_row`) and each card carries its own remove button (`_radar_card`).
+- Content is capped at 1320px and centred. Lists are ruled rows
+  (`st.container(key="sa_row_<id>")`), not boxed cards.
+- Below 40rem the navigation scrolls horizontally and the search row wraps.
 
 ## Theme switch
 
