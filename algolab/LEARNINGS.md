@@ -876,3 +876,52 @@ network fetches when the cache is cold; neither is changed here.
 setup, input value or execution rule changed. If a later change makes
 `analyze_timeframe` release the GIL (e.g. numba), re-measure before putting it
 back in a pool.
+
+### 2026-12-18 — first radar scan of a session warms bars and fund signs side by side (no decision change; `[ALGO]` because `pipeline.py`, `setup_bots.py` and the radar path are touched)
+
+**What changed:** before a browser session's first radar scan only (`_page`, the
+branch that shows "Scanning your radar…"), `app._radar_prewarm` runs two things
+at the same time:
+- `pipeline.prefetch(tracked)` (new): every (ticker, timeframe) whose bars are not
+  fresh in the cache is fetched in one pool of at most 8 threads, through
+  `fetch_cached` (same rate limiter, validation and stored rows);
+- `setup_bots.prewarm_signs(tracked)` (new): the per-process `market_sign`
+  lookups (one fund-name read per ticker, ~0.7 s) run in a pool.
+
+`_radar_panel`, `_radar_body`, every `_run_*` function, `analyze_ticker`,
+`market_sign` and `radar_worker.py` are unchanged. The scan that follows reads the
+cache rows and the `lru_cache` entries it would otherwise have filled itself, one
+ticker after the other.
+
+**Why:** after a restart the scan waited for each ticker's network calls in turn.
+Measured on five tickers, fresh process, long timeframes cached in the database
+and 1D / 5D expired (the usual state after a deploy): 7.1–8.0 s → 5.0–5.5 s for
+the first radar run. About 2.7 s of what is left is Python imports paid by the
+first visitor after a start (scipy.signal alone is 0.7 s); not changed.
+
+**Measured and not improved:** with the bar cache completely empty the first scan
+is 17.5–17.9 s before and after: 36 fetches against the 30-per-minute yfinance
+bucket, so the rate limiter decides, not the scheduling. Do not try to "fix" that
+by raising the cap without evidence that yfinance tolerates it.
+
+**What could differ for the bots, and does not:** the bars are fetched a second
+or two earlier than the scan would have fetched them, by the same call. A fetch
+that fails in the warm-up is swallowed and tried again by `analyze_ticker`, which
+reports it as before (one extra limiter token in that case). `market_sign` values
+are the function's own. Noted, not changed: `fund_sign` returns 1 when the lookup
+fails and `market_sign` keeps that for the process, so an inverse ETF met during
+a network failure is treated as a normal fund until the next restart (this was
+already the case).
+
+**Gate:** `scripts/algo_gate.py --base origin/devel --confirmed-algo-change` →
+**PASS: confirmed algorithm change, no regression**. Static layer flags `_page`
+(changed), `_radar_prewarm`, `prefetch` and `prewarm_signs` (added). Frozen
+probes: 0 changed (200 swing plans, 24 bot rules, 68 replay bars, 200 backtest
+points). Full suite 663 passed (659 on the base; the four new tests are this
+PR's). Real-history A/B (`fast`: SNXX, SNDQ, NBIZ, NBIS, 2026-09-25 to 2026-12-17,
+236 ticker-days): 146 → 146 trades, 45% → 45% win, −11.76 → −11.76 net R, no day
+differs. The probes and the replay do not go through the app's first-scan path;
+for it the evidence is that the scan code is untouched and the new tests.
+
+**What it means for the loop:** nothing to measure; no score, gate, threshold,
+setup, input value or execution rule changed.

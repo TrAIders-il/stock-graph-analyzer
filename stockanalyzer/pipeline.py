@@ -74,6 +74,50 @@ def _fallback_quote(reports: dict[Timeframe, TimeframeReport]) -> Quote | None:
                  prev_close=prev_close, source="derived")
 
 
+PREFETCH_WORKERS = 8
+
+
+def prefetch(
+    tickers: list[str],
+    timeframes: list[Timeframe] | None = None,
+    prefer: str | None = None,
+    live_mode: bool = False,
+) -> int:
+    """Fill the bar cache for several tickers at once; returns how many frames
+    were requested from the network.
+
+    ``analyze_ticker`` fetches one ticker's missing timeframes concurrently, but a
+    caller looping over tickers still waits for each ticker in turn. After a
+    restart, or whenever the cache is cold, this fetches every missing
+    (ticker, timeframe) in one pool so the loop that follows finds them cached.
+    It goes through ``fetch_cached``, so the rate limiter, validation and the
+    stored rows are the ones a direct call would produce. Failures are left for
+    ``analyze_ticker`` to meet and report itself.
+    """
+    timeframes = timeframes or list(Timeframe)
+    provider = get_provider(prefer=prefer)
+    missing: list[tuple[str, Timeframe]] = []
+    for ticker in dict.fromkeys(tickers):
+        for tf in timeframes:
+            try:
+                if provider.cached(ticker, tf, live_mode=live_mode) is None:
+                    missing.append((ticker, tf))
+            except Exception:
+                missing.append((ticker, tf))
+    if not missing:
+        return 0
+
+    def _job(item: tuple[str, Timeframe]) -> None:
+        try:
+            provider.fetch_cached(item[0], item[1], live_mode=live_mode)
+        except Exception:
+            pass
+
+    with ThreadPoolExecutor(max_workers=min(PREFETCH_WORKERS, len(missing))) as pool:
+        list(pool.map(_job, missing))
+    return len(missing)
+
+
 def analyze_ticker(
     ticker: str,
     timeframes: list[Timeframe] | None = None,

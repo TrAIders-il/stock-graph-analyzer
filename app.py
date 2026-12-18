@@ -53,7 +53,7 @@ from stockanalyzer.explain import snapshot
 from stockanalyzer.explain.glossary import explain_signal
 from stockanalyzer.live import assess, make_tick
 from stockanalyzer.live_events import LiveState, diff_states
-from stockanalyzer.pipeline import analyze_ticker
+from stockanalyzer.pipeline import analyze_ticker, prefetch
 from stockanalyzer.strategy import Strategy, SwingPace
 from stockanalyzer.ui.history import render_history
 from stockanalyzer.ui import theme
@@ -559,12 +559,13 @@ def _page(mode, prefer, usecase, strategy, pace, uploaded, live_on, buy_price) -
     tracked = swingwatch.load(user_id=st.session_state.auth_user_id)
     _radar_add_row(tracked)
     if tracked:
-        # The first scan of a session analyses every tracked ticker (about a
-        # second each); say so instead of leaving the page blank.
+        # The first scan of a session analyses every tracked ticker; say so
+        # instead of leaving the page blank.
         if "radar_cache" in ss:
             _radar_panel(tracked)
         else:
             with st.spinner(f"Scanning your radar ({len(tracked)} tickers)…"):
+                _radar_prewarm(tracked)
                 _radar_panel(tracked)
     _portfolio_panel()
 
@@ -1078,6 +1079,23 @@ def _run_reversal_bots(tk: str, res, price: float | None, phase=None) -> None:
                 except Exception:
                     pass
     st.session_state.setdefault("radar_reversals", {})[tk] = fired
+
+
+def _radar_prewarm(tracked: list[str]) -> None:
+    """Before a session's first radar scan: fetch the bars that are not cached and
+    the fund-name lookups for every tracked ticker side by side. The scan itself
+    walks the tickers one by one; after a restart that meant waiting for each
+    ticker's network calls in turn. Nothing here decides anything: the scan reads
+    the same cache rows and the same per-process lookups it would have filled."""
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:      # both are network waits
+            jobs = [pool.submit(prefetch, tracked),
+                    pool.submit(setup_bots.prewarm_signs, tracked)]
+            for job in jobs:
+                job.result()
+    except Exception:
+        pass          # the scan fetches whatever is still missing
 
 
 def _run_setup_bots(tk: str, res, phase=None) -> None:
