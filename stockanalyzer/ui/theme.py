@@ -178,17 +178,31 @@ def chart_colors() -> dict:
     }
 
 
-def apply(narrow: bool = False) -> None:
+def apply(narrow: bool = False, hide_stale: bool = False, slot=None):
     """Inject the tokens and component styles. Call once per run, first.
 
     ``narrow`` is the sign-in screen: one short column instead of the wide page.
+
+    ``hide_stale`` hides main-area elements left over from the previous run.
+    Streamlit marks an element ``data-stale`` from the start of a run until that
+    run redraws it, so a slow page otherwise shows the old screen underneath.
+    Use it only for a run that changes page, and call ``apply(slot=...)`` with
+    the returned slot when that run ends: left in place, the rule would blank
+    every fragment while it refreshes.
     """
     p = pal()
     tokens = "".join(f"--sa-{k.replace('_', '-')}:{v};" for k, v in p.items())
-    st.html(f"<style>{_STAMP}:root{{{tokens}"
-            f"--sa-font:{FONT_SANS};--sa-mono:{FONT_MONO};}}{_CSS}"
-            f"{_CSS_NARROW if narrow else ''}</style>")
+    slot = slot if slot is not None else st.empty()
+    slot.html(f"<style>{_STAMP}:root{{{tokens}"
+              f"--sa-font:{FONT_SANS};--sa-mono:{FONT_MONO};}}{_CSS}"
+              f"{_CSS_NARROW if narrow else ''}{_CSS_HIDE_STALE if hide_stale else ''}"
+              "</style>")
+    return slot
 
+
+_CSS_HIDE_STALE = """
+[data-testid="stMain"] [data-stale="true"] { display: none !important; }
+"""
 
 _CSS_NARROW = """
 [data-testid="stMainBlockContainer"] {
@@ -280,6 +294,9 @@ input:focus-visible, [role="radio"]:focus-visible, [role="tab"]:focus-visible,
 .st-key-sa_nav [data-testid="stBaseButton-primary"] {
   color: var(--sa-ink); box-shadow: inset 0 -2px 0 var(--sa-accent);
 }
+.st-key-sa_theme { margin-left: auto; }
+.st-key-sa_theme button { color: var(--sa-ink2); padding: 0.25rem 0.4rem; }
+.st-key-sa_theme button:hover { color: var(--sa-ink); background: var(--sa-paper2); }
 .st-key-sa_account [data-testid="stPopover"] button {
   background: transparent; border-color: transparent; color: var(--sa-muted);
 }
@@ -414,7 +431,7 @@ input:focus-visible, [role="radio"]:focus-visible, [role="tab"]:focus-visible,
   .st-key-sa_topbar { flex-wrap: wrap; row-gap: 0; }
   .st-key-sa_nav { order: 3; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto;
     scrollbar-width: none; }
-  .st-key-sa_account { margin-left: auto; }
+  .st-key-sa_theme { margin-left: auto; }
   [data-testid="stMainBlockContainer"] { padding-top: 3.2rem; }
 }
 

@@ -36,6 +36,7 @@ services:
       AUTH_SESSION_MINUTES: ${AUTH_SESSION_MINUTES:-60}
       AUTH_MAX_FAILURES: ${AUTH_MAX_FAILURES:-5}
       AUTH_LOCKOUT_MINUTES: ${AUTH_LOCKOUT_MINUTES:-15}
+      AUTH_REMEMBER_HOURS: ${AUTH_REMEMBER_HOURS:-12}
       FINNHUB_KEY: ${FINNHUB_KEY:-}
       TWELVEDATA_KEY: ${TWELVEDATA_KEY:-}
       # The root filesystem is read-only: yfinance keeps its cache here.
