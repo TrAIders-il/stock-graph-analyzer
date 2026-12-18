@@ -113,3 +113,43 @@ def test_cached_matches_what_fetch_cached_would_serve(monkeypatch, live):
     got = p.cached("abc", Timeframe.D1, live_mode=live)
     pd.testing.assert_frame_equal(got, p.fetch_cached("abc", Timeframe.D1, live_mode=live))
     assert providers.BaseProvider.cached is type(p).cached
+
+
+# --- prefetch: fill the cache for several tickers before a loop over them ---
+
+class _Counting(_Provider):
+    def __init__(self, fresh_keys: set[tuple[str, Timeframe]], broken=frozenset()):
+        super().__init__(fresh=set(), broken=broken)
+        self.fresh_keys = fresh_keys
+        self.calls: list[tuple[str, Timeframe]] = []
+
+    def cached(self, ticker, timeframe, live_mode=False):
+        return self._frames[timeframe].copy() if (ticker, timeframe) in self.fresh_keys else None
+
+    def fetch_cached(self, ticker, timeframe, live_mode=False, notices=None):
+        self.calls.append((ticker, timeframe))
+        return super().fetch_cached(ticker, timeframe, live_mode, notices)
+
+
+def test_prefetch_requests_only_what_is_not_cached(monkeypatch):
+    fresh = {("AAA", tf) for tf in Timeframe} | {("BBB", Timeframe.Y5)}
+    prov = _Counting(fresh)
+    monkeypatch.setattr(pipeline, "get_provider", lambda prefer=None: prov)
+    asked = pipeline.prefetch(["AAA", "BBB", "BBB"])
+    assert asked == len(Timeframe) - 1
+    assert sorted(prov.calls, key=str) == sorted(
+        [("BBB", tf) for tf in Timeframe if tf is not Timeframe.Y5], key=str)
+
+
+def test_prefetch_with_everything_cached_starts_no_pool(monkeypatch):
+    prov = _Counting({("AAA", tf) for tf in Timeframe})
+    monkeypatch.setattr(pipeline, "get_provider", lambda prefer=None: prov)
+    monkeypatch.setattr(pipeline, "ThreadPoolExecutor",
+                        lambda *a, **k: pytest.fail("no pool needed"))
+    assert pipeline.prefetch(["AAA"]) == 0 and prov.calls == []
+
+
+def test_prefetch_swallows_a_failed_fetch(monkeypatch):
+    prov = _Counting(set(), broken={Timeframe.D1})
+    monkeypatch.setattr(pipeline, "get_provider", lambda prefer=None: prov)
+    assert pipeline.prefetch(["AAA"]) == len(Timeframe)      # no exception

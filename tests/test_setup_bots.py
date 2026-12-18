@@ -172,3 +172,22 @@ def test_worker_skips_the_opening_range_and_missing_frames(owner):
     assert worker.run_setup_bots(owner, "SNXX", _result(hist), early) == []
     assert worker.run_setup_bots(owner, "SNXX", NS(reports={}, quote=None),
                                  _done("10:10").to_pydatetime()) == []
+
+
+def test_prewarm_signs_looks_each_ticker_up_once(monkeypatch):
+    """The first radar scan after a start warms the per-process fund-sign lookups
+    side by side; the values are the ones ``market_sign`` returns."""
+    import functools
+    seen: list[str] = []
+
+    @functools.lru_cache(maxsize=None)
+    def _sign(ticker: str) -> int:
+        seen.append(ticker)
+        return -1 if ticker == "SQQQ" else 1
+
+    monkeypatch.setattr(setup_bots, "market_sign", _sign)
+    setup_bots.prewarm_signs(["NVDA", "SQQQ", "NVDA", "AAPL"])
+    assert sorted(seen) == ["AAPL", "NVDA", "SQQQ"]
+    assert setup_bots.market_sign("SQQQ") == -1 and len(seen) == 3
+    setup_bots.prewarm_signs(["NVDA"])                 # a single ticker: nothing to pool
+    assert len(seen) == 3

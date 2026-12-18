@@ -154,6 +154,18 @@ def market_sign(ticker: str) -> int:
     return fund_sign(ticker)
 
 
+def prewarm_signs(tickers) -> None:
+    """Look up ``market_sign`` for several tickers at once. Each lookup is a
+    network read of the fund name (~0.7 s) that is then kept for the process, so
+    the first scan after a start pays them side by side instead of in a row."""
+    from concurrent.futures import ThreadPoolExecutor
+    todo = list(dict.fromkeys(tickers))
+    if len(todo) < 2:
+        return
+    with ThreadPoolExecutor(max_workers=min(8, len(todo))) as pool:
+        list(pool.map(market_sign, todo))
+
+
 _MARKET_MEMO: dict = {"at": 0.0, "df": None}
 MARKET_REFRESH_S = 30.0     # one QQQ read per radar cycle, not one per ticker
 
