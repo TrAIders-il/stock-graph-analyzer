@@ -98,3 +98,27 @@ and the mark loop of `_portfolio_panel` by hash, because the radar fragment runs
 the bots. Even a label or an icon inside them changes the hash, so any edit there
 is an `[ALGO]` change with its own PR and a re-pin (see `CLAUDE.md`). Keep such a
 PR to presentation only and say so next to the new hashes.
+
+## Buttons and switches on the dark theme
+
+Streamlit paints a primary button's label white whatever the theme, and names a
+form's submit button `stBaseButton-primaryFormSubmit`. On the dark theme the
+primary colour is light, so an unmatched button is white on near-white. Every
+button rule in `stockanalyzer/ui/theme.py` therefore matches the kind by prefix
+(`[data-testid^="stBaseButton-primary"]`) and sets the label colour itself; the
+knob of a switch that is on gets the paper colour for the same reason. Check a
+new widget kind in both themes before shipping it.
+
+## Narrow screens
+
+Under 40rem the top bar is two rows: wordmark, theme switch and account on the
+first, the navigation alone on the second, scrolling sideways with a fade where
+more is hidden. Streamlit wraps each child container, so the layout rules target
+the wrappers (`.st-key-sa_topbar > :has(> .st-key-sa_nav)`).
+
+## Sign-in screen first
+
+`app.py` imports only what the sign-in screen needs, draws it when the run cannot
+be a signed-in one (no session, no remembered browser), and only then imports the
+engine; a background thread loads the engine while the visitor types. Keep heavy
+imports below that gate.
