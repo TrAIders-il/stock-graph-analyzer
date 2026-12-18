@@ -53,7 +53,7 @@ description: How the app is deployed and operated — on the NUC (Docker Compose
 
 - `compose.cloud.yaml` overlay (selected by `COMPOSE_FILE` in the host `.env`): Caddy
   is the only service publishing ports (80/443), `deploy/caddy/Caddyfile` proxies
-  `app:8501`; `CADDY_AUTH=basic` adds a password prompt (staging).
+  `app:8501`; `CADDY_AUTH=basic` adds a password prompt (not set by the deploy workflow: staging and production rely on the app's own sign-in).
 - `.github/workflows/image.yml` (called by `deploy.yml`): arm64 build → one tag per commit,
   `ghcr.io/michael-ga/stock-graph-analyzer:<full sha>` (never `latest`).
 - `.github/workflows/deploy.yml`: GitHub environments `staging` (push to

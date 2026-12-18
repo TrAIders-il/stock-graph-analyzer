@@ -253,21 +253,36 @@ input:focus-visible, [role="radio"]:focus-visible, [role="tab"]:focus-visible,
   transition: background-color 120ms ease-out, border-color 120ms ease-out,
               color 120ms ease-out;
 }
-[data-testid="stBaseButton-secondary"], [data-testid="stPopover"] button,
-[data-testid="stBaseLinkButton-secondary"] {
+/* Streamlit names a button's kind in its test id, and a form's submit button
+   gets its own ("primaryFormSubmit"), so every rule matches by prefix. Its
+   default primary label is white whatever the theme: on the dark theme's light
+   primary that is unreadable, so the label colour is always set here, and on
+   the label's own elements too. */
+[data-testid^="stBaseButton-secondary"], [data-testid="stPopover"] button,
+[data-testid^="stBaseLinkButton-secondary"] {
   background: var(--sa-raised); border-color: var(--sa-rule2); color: var(--sa-ink);
 }
-[data-testid="stBaseButton-secondary"]:hover, [data-testid="stPopover"] button:hover,
-[data-testid="stBaseLinkButton-secondary"]:hover {
+[data-testid^="stBaseButton-secondary"]:hover, [data-testid="stPopover"] button:hover,
+[data-testid^="stBaseLinkButton-secondary"]:hover {
   background: var(--sa-paper3); border-color: var(--sa-muted); color: var(--sa-ink);
 }
-[data-testid="stBaseButton-secondary"]:active { background: var(--sa-rule); }
-[data-testid="stBaseButton-primary"] {
+[data-testid^="stBaseButton-secondary"]:active { background: var(--sa-rule); }
+[data-testid^="stBaseButton-primary"], [data-testid^="stBaseLinkButton-primary"] {
   background: var(--sa-ink); border-color: var(--sa-ink); color: var(--sa-paper);
 }
-[data-testid="stBaseButton-primary"]:hover {
+[data-testid^="stBaseButton-primary"]:hover, [data-testid^="stBaseLinkButton-primary"]:hover,
+[data-testid^="stBaseButton-primary"]:active, [data-testid^="stBaseLinkButton-primary"]:active,
+[data-testid^="stBaseButton-primary"]:focus-visible {
   background: var(--sa-ink2); border-color: var(--sa-ink2); color: var(--sa-paper);
 }
+[data-testid^="stBaseButton-primary"] :is(p, span, div),
+[data-testid^="stBaseLinkButton-primary"] :is(p, span, div) { color: inherit; }
+[data-testid^="stBaseButton-tertiary"] { color: var(--sa-ink2); }
+[data-testid^="stBaseButton-tertiary"]:hover { color: var(--sa-ink); }
+/* A switch that is on: Streamlit paints the track and the knob with the
+   primary colour's pair, which on the dark theme is light on light. */
+[data-testid="stCheckbox"] label[data-selected="true"]:has(input[role="switch"])
+  > div:first-of-type > div { background: var(--sa-paper); }
 [data-testid^="stBaseButton"]:disabled {
   background: transparent; border-color: var(--sa-rule); color: var(--sa-muted);
   cursor: not-allowed;
@@ -443,9 +458,18 @@ input:focus-visible, [role="radio"]:focus-visible, [role="tab"]:focus-visible,
 /* Narrow screens: the navigation drops under the wordmark and scrolls sideways. */
 @media (max-width: 40rem) {
   .st-key-sa_topbar { flex-wrap: wrap; row-gap: 0; }
-  .st-key-sa_nav { order: 3; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto;
-    scrollbar-width: none; }
-  .st-key-sa_theme { margin-left: auto; }
+  /* Streamlit wraps each child container, so the wrappers are the flex items:
+     wordmark, theme and account share the first row, the navigation takes the
+     second one whole and scrolls sideways, fading where there is more. */
+  .st-key-sa_topbar > :has(> .st-key-sa_nav), .st-key-sa_topbar > .st-key-sa_nav {
+    order: 3; flex: 1 0 100%; max-width: 100%; min-width: 0;
+  }
+  .st-key-sa_topbar > :has(.st-key-sa_theme) { margin-left: auto; }
+  .st-key-sa_nav { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+    mask-image: linear-gradient(to right, #000 calc(100% - 1.6rem), transparent); }
+  .st-key-sa_nav::-webkit-scrollbar { display: none; }
+  .st-key-sa_nav [data-testid^="stBaseButton"] { flex: 0 0 auto; }
+  .st-key-sa_nav > :last-child { padding-right: 1.4rem; }
   [data-testid="stMainBlockContainer"] { padding-top: 3.2rem; }
 }
 
