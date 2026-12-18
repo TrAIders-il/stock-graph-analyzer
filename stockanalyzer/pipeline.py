@@ -89,12 +89,25 @@ def analyze_ticker(
     errors: dict[str, str] = {}
     notices: list[str] = []
 
-    # The timeframe fetches are independent network calls (~0.4-1.6s each) and
-    # so is the Finnhub enrichment batch — run them all concurrently. Cold-load
-    # wall time drops from the SUM of ~14 round trips to roughly the slowest one.
-    def _frame_job(tf: Timeframe) -> TimeframeReport:
-        df = provider.fetch_cached(ticker, tf, live_mode=live_mode, notices=notices)
-        return analyze_timeframe(df)
+    # Fresh cached frames are read here, on the calling thread: a cache read is
+    # a few ms, while handing it to a thread costs more than it saves. Only the
+    # timeframes that need a network round trip (~0.4-1.6s each) go to the pool,
+    # with the Finnhub enrichment batch, so a cold load still costs roughly the
+    # slowest call, not the sum.
+    frames: dict[Timeframe, object] = {}
+    missing: list[Timeframe] = []
+    for tf in timeframes:
+        try:
+            df = provider.cached(ticker, tf, live_mode=live_mode)
+        except Exception:  # an unreadable cache entry: let fetch_cached decide
+            df = None
+        if df is None:
+            missing.append(tf)
+        else:
+            frames[tf] = df
+
+    def _fetch_job(tf: Timeframe):
+        return provider.fetch_cached(ticker, tf, live_mode=live_mode, notices=notices)
 
     def _enrich_job():
         client = FinnhubClient()
@@ -105,25 +118,35 @@ def analyze_ticker(
         info = client.company_info(ticker, frm.strftime("%Y-%m-%d"), to.strftime("%Y-%m-%d"))
         return info, client.quote(ticker), client.next_earnings(ticker)
 
-    with ThreadPoolExecutor(max_workers=len(timeframes) + 1) as pool:
-        frame_futs = {tf: pool.submit(_frame_job, tf) for tf in timeframes}
-        enrich_fut = pool.submit(_enrich_job) if include_fundamentals else None
-        for tf, fut in frame_futs.items():
-            try:
-                reports[tf] = fut.result()
-            except (ProviderError, ValueError, Exception) as exc:  # keep going per-timeframe
-                errors[tf.value] = str(exc)
+    company: CompanyInfo | None = None
+    quote: Quote | None = None
+    earnings_date: str | None = None
+    if missing or include_fundamentals:
+        with ThreadPoolExecutor(max_workers=len(missing) + 1) as pool:
+            fetch_futs = {tf: pool.submit(_fetch_job, tf) for tf in missing}
+            enrich_fut = pool.submit(_enrich_job) if include_fundamentals else None
+            for tf, fut in fetch_futs.items():
+                try:
+                    frames[tf] = fut.result()
+                except (ProviderError, ValueError, Exception) as exc:  # keep going per-timeframe
+                    errors[tf.value] = str(exc)
+            if enrich_fut is not None:
+                try:
+                    enriched = enrich_fut.result()
+                    if enriched is not None:
+                        company, quote, earnings_date = enriched
+                except Exception as exc:  # never let enrichment break the core report
+                    errors["finnhub"] = str(exc)
 
-        company: CompanyInfo | None = None
-        quote: Quote | None = None
-        earnings_date: str | None = None
-        if enrich_fut is not None:
-            try:
-                enriched = enrich_fut.result()
-                if enriched is not None:
-                    company, quote, earnings_date = enriched
-            except Exception as exc:  # never let enrichment break the core report
-                errors["finnhub"] = str(exc)
+    # The indicator maths is pure CPU: threads only add GIL contention to it
+    # (measured 3x slower in the pool), so it runs here, in timeframe order.
+    for tf in timeframes:
+        if tf not in frames:
+            continue
+        try:
+            reports[tf] = analyze_timeframe(frames[tf])
+        except (ProviderError, ValueError, Exception) as exc:  # keep going per-timeframe
+            errors[tf.value] = str(exc)
 
     last_price = None
     if reports:
