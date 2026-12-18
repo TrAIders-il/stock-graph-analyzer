@@ -16,52 +16,25 @@ import json
 import locale
 import os
 import re
+import sys
 import threading
 import time
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from enum import Enum
 
-import pandas as pd
-import plotly.graph_objects as go
 from dotenv import load_dotenv
 
 import streamlit as st
 
-import replay_page
-import ui_common
-from stockanalyzer import (papertrade, replay, session, setup_bots, swingwatch,
-                           virtualbook, watchlist)
 from stockanalyzer.auth import AuthError, AuthService, dev_login_username
-from stockanalyzer.user_management import UserManagementService
 from stockanalyzer.config import ConfigurationError, Settings
-from stockanalyzer.db.repositories.analysis_history import AnalysisHistoryRepository
 from stockanalyzer.db.session import configure_engine
-from stockanalyzer.setups import reversal
-from stockanalyzer.analysis.daycard import _intraday_frame, build_day_card
-from stockanalyzer.analysis.engine import CATEGORY_WEIGHTS, analyze_timeframe
-from stockanalyzer.explain.swing import (_MIN_RR, build_swing_plan,
-                                         is_extended as swing_is_extended)
-from stockanalyzer.manage import _SPREAD_PER_SHARE
-from stockanalyzer.analysis.signals import Direction
-from stockanalyzer.charting import candlestick_figure
-from stockanalyzer.data.realtime import RealtimeStream, summarize, ticks_to_candles
-from stockanalyzer.data.resample import available_intervals, resample_ohlcv
-from stockanalyzer.data.schema import Timeframe
-from stockanalyzer.explain import UseCase, build_recommendation, timeframe_caption
-from stockanalyzer.explain import snapshot
-from stockanalyzer.explain.glossary import explain_signal
-from stockanalyzer.live import assess, make_tick
-from stockanalyzer.live_events import LiveState, diff_states
-from stockanalyzer.pipeline import analyze_ticker
-from stockanalyzer.strategy import Strategy, SwingPace
-from stockanalyzer.ui.history import render_history
 from stockanalyzer.ui import theme
-from stockanalyzer.ui.info import render_background, render_info
-from stockanalyzer.version import release as _release
-from stockanalyzer.verdict.aggregate import build_verdict
-# NOTE: stockanalyzer.vision imports OpenCV (cv2). It is imported lazily inside
-# _render_image_mode so a cv2 load failure on a server can never blank the app.
+# Only what the sign-in screen needs is imported up here. Everything else (the
+# engine, pandas, plotly, the pages) is imported after the sign-in gate below:
+# those imports take seconds in a fresh process, and the first visitor after a
+# restart was waiting for them just to see two text boxes.
 
 load_dotenv()
 
@@ -309,6 +282,90 @@ def _require_login() -> bool:
             st.rerun()
     _flush_js()
     return False
+
+
+# --------------------------------------------------------------------------- #
+# Sign-in gate, before the heavy imports.
+# --------------------------------------------------------------------------- #
+_HEAVY_MODULES = ("pandas", "plotly.graph_objects", "stockanalyzer.pipeline",
+                  "stockanalyzer.virtualbook", "stockanalyzer.charting",
+                  "replay_page", "stockanalyzer.user_management")
+
+
+def _warm_heavy_imports() -> None:
+    """Import the engine in the background while the visitor types a password,
+    once per process. The import system serialises with the main thread, so the
+    imports below simply find the modules loaded (or wait for the rest)."""
+    if "replay_page" in sys.modules or getattr(sys, "_sa_warming", False):
+        return
+    sys._sa_warming = True
+
+    def _load() -> None:
+        import importlib
+        for name in _HEAVY_MODULES:
+            try:
+                importlib.import_module(name)
+            except Exception:
+                pass          # the real import below reports it
+
+    threading.Thread(target=_load, name="sa-warm-imports", daemon=True).start()
+
+
+def _can_only_sign_in() -> bool:
+    """True when this run cannot be a signed-in one: no session, no remembered
+    browser, no local auto-login. Then the sign-in screen needs none of the app."""
+    ss = st.session_state
+    if ss.get("auth_user_id") or os.environ.get("DEV_AUTO_LOGIN"):
+        return False
+    return ss.get("_cookie_off") or not _cookie_token()
+
+
+def _in_streamlit_run() -> bool:
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+        return get_script_run_ctx() is not None
+    except Exception:
+        return False
+
+
+if _in_streamlit_run() and _can_only_sign_in():
+    if not _require_login():
+        _warm_heavy_imports()          # after the form is sent, not competing with it
+        st.stop()
+
+import pandas as pd
+import plotly.graph_objects as go
+
+import replay_page
+import ui_common
+from stockanalyzer import (papertrade, replay, session, setup_bots, swingwatch,
+                           virtualbook, watchlist)
+from stockanalyzer.user_management import UserManagementService
+from stockanalyzer.db.repositories.analysis_history import AnalysisHistoryRepository
+from stockanalyzer.setups import reversal
+from stockanalyzer.analysis.daycard import _intraday_frame, build_day_card
+from stockanalyzer.analysis.engine import CATEGORY_WEIGHTS, analyze_timeframe
+from stockanalyzer.explain.swing import (_MIN_RR, build_swing_plan,
+                                         is_extended as swing_is_extended)
+from stockanalyzer.manage import _SPREAD_PER_SHARE
+from stockanalyzer.analysis.signals import Direction
+from stockanalyzer.charting import candlestick_figure
+from stockanalyzer.data.realtime import RealtimeStream, summarize, ticks_to_candles
+from stockanalyzer.data.resample import available_intervals, resample_ohlcv
+from stockanalyzer.data.schema import Timeframe
+from stockanalyzer.explain import UseCase, build_recommendation, timeframe_caption
+from stockanalyzer.explain import snapshot
+from stockanalyzer.explain.glossary import explain_signal
+from stockanalyzer.live import assess, make_tick
+from stockanalyzer.live_events import LiveState, diff_states
+from stockanalyzer.pipeline import analyze_ticker
+from stockanalyzer.strategy import Strategy, SwingPace
+from stockanalyzer.ui.history import render_history
+from stockanalyzer.ui.info import render_background, render_info
+from stockanalyzer.version import release as _release
+from stockanalyzer.verdict.aggregate import build_verdict
+# NOTE: stockanalyzer.vision imports OpenCV (cv2). It is imported lazily inside
+# _render_image_mode so a cv2 load failure on a server can never blank the app.
 
 
 _DIR_MARK = {Direction.BULL: "▲", Direction.BEAR: "▼", Direction.NEUTRAL: "–"}

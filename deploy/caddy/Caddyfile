@@ -19,6 +19,12 @@
 		-Server
 	}
 
+	# The app's own fonts (./static) are served without a cache lifetime, so a
+	# browser asks for them again on every visit. Their names never change with
+	# the content, hence a week rather than "immutable".
+	@app_static path /app/static/*
+	header @app_static >Cache-Control "public, max-age=604800"
+
 	# Streamlit, including its WebSocket (upgraded automatically).
 	reverse_proxy app:8501
 }

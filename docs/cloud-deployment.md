@@ -77,13 +77,11 @@ Create three environments under *Settings → Environments*:
 | Environment | Variables | Secrets |
 |---|---|---|
 | `infra` (required reviewers) | `OCI_TENANCY_OCID`, `OCI_USER_OCID`, `OCI_FINGERPRINT`, `OCI_REGION`, `OCI_COMPARTMENT_OCID`, `OCI_OBJECT_STORAGE_NAMESPACE`, `TOFU_STATE_ACCESS_KEY_ID`, optional `TOFU_STATE_BUCKET`, `ADMIN_SSH_PUBLIC_KEYS` and `DEPLOY_SSH_PUBLIC_KEYS` (JSON lists) | `OCI_PRIVATE_KEY`, `TOFU_STATE_SECRET_KEY` |
-| `staging` | `DEPLOY_HOST`, `DEPLOY_SSH_KNOWN_HOSTS`, `SITE_ADDRESS`, `CADDY_AUTH=basic`, `BASIC_AUTH_USER`; optional `DEPLOY_USER`, `APP_DIR`, `AUTH_*` | `DEPLOY_SSH_KEY`, `POSTGRES_PASSWORD`, `BASIC_AUTH_HASH`, optional `FINNHUB_KEY`, `TWELVEDATA_KEY` |
-| `production` (required reviewers) | same as staging, `CADDY_AUTH=none` | same as staging (its own `POSTGRES_PASSWORD`) |
+| `staging` | `DEPLOY_HOST`, `DEPLOY_SSH_KNOWN_HOSTS`, `SITE_ADDRESS`; optional `DEPLOY_USER`, `APP_DIR`, `AUTH_*` | `DEPLOY_SSH_KEY`, `POSTGRES_PASSWORD`, optional `FINNHUB_KEY`, `TWELVEDATA_KEY` |
+| `production` (required reviewers) | same as staging | same as staging (its own `POSTGRES_PASSWORD`) |
 
 - `POSTGRES_PASSWORD`: hex only, `openssl rand -hex 32` (it is embedded in
   `DATABASE_URL`).
-- `BASIC_AUTH_HASH`: `caddy hash-password` output (or
-  `docker run --rm caddy:2.11.9-alpine caddy hash-password`).
 - `DEPLOY_SSH_KNOWN_HOSTS`: `ssh-keyscan -t ed25519 <ip>`, checked against the
   host key shown in the instance's console output before you trust it.
 - `SITE_ADDRESS`: the `site_address` output (`<ip-with-dashes>.sslip.io`, a free
@@ -147,8 +145,11 @@ one deliberately with `tofu apply -replace='module.host["staging"].oci_core_inst
 - Public ports: 80/443 (Caddy) and 22 (SSH: keys only, no root, fail2ban). SSH is
   open to the internet because GitHub-hosted runners deploy over it; narrow
   `ssh_ingress_cidrs` if deploys move to a self-hosted runner or a VPN.
-- The app's own login (Argon2, lockout) guards production; staging has an extra
-  basic-auth prompt in Caddy.
+- The app's own login (Argon2, lockout) is the only gate on staging and on
+  production. The deploy workflow no longer passes `CADDY_AUTH`, so the Caddy
+  basic-auth prompt (`deploy/caddy/auth/basic.caddy`) stays off; it remains
+  available for a host configured by hand (`CADDY_AUTH=basic`, `BASIC_AUTH_USER`,
+  `BASIC_AUTH_HASH` in its `.env`).
 - The deploy user is in the `docker` group, which is root-equivalent on the host;
   its key exists only in the GitHub environments.
 - Encrypted off-host backups: see [`backup-restore.md`](backup-restore.md).

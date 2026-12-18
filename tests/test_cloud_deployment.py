@@ -306,3 +306,18 @@ def test_main_only_takes_pull_requests_from_devel(base, head, allowed):
     result = subprocess.run(["bash", "-c", script], capture_output=True,
                             env={"BASE": base, "HEAD": head, "GITHUB_REPOSITORY": "o/r"})
     assert (result.returncode == 0) is allowed
+
+
+def test_deploy_workflow_never_switches_on_the_caddy_prompt():
+    """Staging and production rely on the app's own sign-in: the workflow passes no
+    CADDY_AUTH / BASIC_AUTH_*, so the rendered .env always says "none"."""
+    workflow = (ROOT / ".github/workflows/deploy.yml").read_text()
+    for name in ("CADDY_AUTH", "BASIC_AUTH_USER", "BASIC_AUTH_HASH"):
+        assert f"{name}:" not in workflow
+    assert _parse(render_cloud_env.render(_env()))["CADDY_AUTH"].strip("'") == "none"
+
+
+def test_caddy_lets_browsers_keep_the_app_fonts():
+    caddyfile = (ROOT / "deploy/caddy/Caddyfile").read_text()
+    assert "@app_static path /app/static/*" in caddyfile
+    assert 'header @app_static >Cache-Control "public, max-age=604800"' in caddyfile
