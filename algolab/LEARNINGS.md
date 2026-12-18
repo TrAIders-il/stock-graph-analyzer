@@ -816,7 +816,12 @@ from its card reruns the app from inside the radar fragment, which ends that sca
 tick early (the next one runs 5 seconds later, as after any click); and Enter or
 leaving the search box now starts an analysis, where it used to need the button.
 
-**Gate:** see the PR for the `algo-gate` report.
+**Gate:** `scripts/algo_gate.py --base origin/devel --confirmed-algo-change` →
+**PASS: confirmed algorithm change, no regression**. Static layer flags `_sidebar`
+only. Frozen probes: 0 changed. Full suite 652 passed (648 on the base; the four
+new tests are this PR's). Real-history A/B (`fast`: SNXX, SNDQ, NBIZ, NBIS,
+2026-09-25 to 2026-12-17, 236 ticker-days): 146 → 146 trades, 45% → 45% win,
+−11.76 → −11.76 net R, no day differs.
 
 **What it means for the loop:** nothing to measure; no score, gate, threshold,
 setup, input or execution rule changed.
