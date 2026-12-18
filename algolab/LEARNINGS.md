@@ -791,3 +791,32 @@ NBIS, 2026-09-25 to 2026-12-16, 232 ticker-days): 145 → 145 trades, 46% → 46
 **What it means for the loop:** nothing to measure. No score, gate, threshold,
 setup, input or execution rule changed, so there is no baseline reset and no new
 hypothesis. If trade counts move after this ships, look elsewhere.
+
+---
+
+### 2026-12-18 — menus rethought: search row, radar managed on the page (no decision change; `[ALGO]` because `_sidebar` is pinned)
+
+**What changed:** where the controls are, in `app.py`.
+- `_sidebar` keeps only what shapes the analysis and still returns the same eight
+  values from the same widgets (same keys, options, defaults): situation, buy
+  price, strategy, pace, live mode, and source / data provider / frame timings
+  inside a closed "Settings" expander (widgets in a closed expander still run).
+- The ticker box, Analyze and Follow moved to a search row on every page
+  (`_search_bar`). Enter in the box analyzes; followed tickers are chips there.
+- The radar's add box sits above the radar (`_radar_add_row`, a form that clears
+  itself) and each radar card has its own remove button (`_radar_card`).
+- `tests/test_bot_execution_restore.py` is re-pinned for `_sidebar` only.
+
+**What could differ for the bots, and does not:** `watchlist.toggle`,
+`swingwatch.add` and `swingwatch.remove` are called with the same arguments as
+before, from new places. `_radar_panel`, `_radar_body`, every `_run_*` function and
+`radar_worker.py` are untouched, so which tickers are scanned, when, and what the
+bots do with them is unchanged. Two user-visible timing details: removing a ticker
+from its card reruns the app from inside the radar fragment, which ends that scan
+tick early (the next one runs 5 seconds later, as after any click); and Enter or
+leaving the search box now starts an analysis, where it used to need the button.
+
+**Gate:** see the PR for the `algo-gate` report.
+
+**What it means for the loop:** nothing to measure; no score, gate, threshold,
+setup, input or execution rule changed.

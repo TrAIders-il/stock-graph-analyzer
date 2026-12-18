@@ -47,7 +47,12 @@ def _fingerprint(node: ast.AST) -> str:
     ('app.py', '_run_bots', '625226d8c3cc411371b18609b1e11c14bb85e702799a1b74f7b68ebec2a8076e'),
     ('app.py', '_run_reversal_bots', '80aea0566c6817e9b17efb2a04f374dfe57e3867e93670567988aff09d192952'),
     ('app.py', '_radar_plan', '75dbd52c4a7fd38e22fa5d4bcb4b406eac827f837e2afa7904ecbf0e901a9038'),
-    ('app.py', '_sidebar', '437c8545fe521f5bed168ee956a80b4a96af9bff2fa993fa08869c8f15df6860'),
+    # _sidebar re-pinned 2026-12-18 by the [ALGO] PR that rethinks the menus: it keeps
+    # the widgets behind its eight return values (same keys, options and defaults)
+    # and no longer holds the ticker box, the follow button or the radar's add and
+    # remove buttons. Those moved to _search_bar, _radar_add_row and _radar_card,
+    # with the same watchlist / swingwatch calls.
+    ('app.py', '_sidebar', '6d82a6842a3897efde268449a15ea12a13c0f387e07c13524701e5f07987c14f'),
     ('stockanalyzer/radar_worker.py', 'run_forever', '1d78ca2bf5681f7321e7fd492d6a594cb894c919431004cc32103d117252d1af'),
     ('stockanalyzer/radar_worker.py', 'process_analysis', '95e41e27f458d8c66e3e9dfd7eb5acc73d03c5f0e4e2d241bd668eb8b29be622'),
     ('stockanalyzer/radar_worker.py', 'build_radar_plan', '29e2b2a05fef6ae8509d9cb4d6cdd7eb4201c363d34a3faabdb98b4bee8cf321'),

@@ -56,7 +56,6 @@ style = "normal"
 # Light: warm grey paper, near-black ink. Ink (not a brand colour) carries the
 # primary action; green / red are reserved for gains and losses.
 [theme.light]
-base = "light"
 primaryColor = "#1d1614"
 backgroundColor = "#f8f4f1"
 secondaryBackgroundColor = "#f1ece8"
@@ -84,7 +83,6 @@ orangeBackgroundColor = "#fae7c8"
 yellowBackgroundColor = "#fae7c8"
 blueBackgroundColor = "#dee9f5"
 grayBackgroundColor = "#e8e1dd"
-chartCategoricalColors = ["#2a75ba", "#c87a15", "#8b4a9a", "#146c39", "#b51e26"]
 
 [theme.light.sidebar]
 backgroundColor = "#f1ece8"
@@ -93,7 +91,6 @@ borderColor = "#d9d3cf"
 
 # Dark: the same paper turned to a warm near-black board.
 [theme.dark]
-base = "dark"
 primaryColor = "#eeeae7"
 backgroundColor = "#181412"
 secondaryBackgroundColor = "#221d1a"
@@ -121,7 +118,6 @@ orangeBackgroundColor = "#3a2b11"
 yellowBackgroundColor = "#3a2b11"
 blueBackgroundColor = "#202d3a"
 grayBackgroundColor = "#2a2523"
-chartCategoricalColors = ["#67aaed", "#f0a556", "#c889d7", "#5fcf83", "#f97770"]
 
 [theme.dark.sidebar]
 backgroundColor = "#110d0b"
