@@ -825,3 +825,54 @@ new tests are this PR's). Real-history A/B (`fast`: SNXX, SNDQ, NBIZ, NBIS,
 
 **What it means for the loop:** nothing to measure; no score, gate, threshold,
 setup, input or execution rule changed.
+
+### 2026-12-18 — `analyze_ticker` analyses on the calling thread (no decision change; `[ALGO]` because `pipeline.py` and `data/providers.py` are inputs)
+
+**What changed:** how `pipeline.analyze_ticker` schedules its work, not what it
+computes.
+- Before: every timeframe ran `provider.fetch_cached` + `analyze_timeframe` in an
+  eight-thread pool, whether or not the bars were already cached.
+- After: fresh cached frames are read on the calling thread
+  (`BaseProvider.cached`, new: the same key and TTL as the first step of
+  `fetch_cached`, never fetches); only the timeframes that need the network go to
+  the pool, still through `fetch_cached` and still with the Finnhub batch; then
+  `analyze_timeframe` runs on the calling thread, in timeframe order. No pool is
+  created when everything is cached and fundamentals are off (the radar's case).
+
+**Why:** the indicator maths is pure CPU, so the pool only added GIL contention.
+Measured on five tickers with warm cached bars: 0.47–0.51 s → 0.16 s per ticker
+(2.44 s → 0.87 s for the five). The seven timeframes cost 0.17 s sequentially and
+0.47–0.55 s in the pool. A cold load still costs about the slowest network call.
+
+**What could differ for the bots, and does not:** the frames come from the same
+cache rows or the same `fetch_cached` call; `reports` keeps timeframe order (the
+"current price" and `_fallback_quote` read it in order); a failed fetch or a failed
+analysis still lands in `errors[timeframe]` with the same text; stale-cache notices
+are still written by `fetch_cached`. Checked by comparing all 4,067 values of the
+`AnalysisResult` (frames, meta, levels, verdict, quote) for NVDA, AAPL, MSFT, AMD
+and TSLA before and after on the same stored bars: identical.
+`tests/test_pipeline_fetch_split.py` pins the behaviour (cached route never
+fetches, only misses reach the network, reports equal on both routes, a failed
+fetch is reported and the rest analysed).
+
+**Gate:** `scripts/algo_gate.py --base origin/devel --confirmed-algo-change` →
+**PASS: confirmed algorithm change, no regression**. Static layer flags
+`analyze_ticker` and `BaseProvider`. Frozen probes: 0 changed (200 swing plans, 24
+bot rules, 68 replay bars, 200 backtest points). Full suite 659 passed (652 on the
+base; the seven new tests are this PR's). Real-history A/B (`fast`: SNXX, SNDQ,
+NBIZ, NBIS, 2026-09-25 to 2026-12-17, 236 ticker-days): 146 → 146 trades, 45% →
+45% win, −11.76 → −11.76 net R, no day differs. The probes and the replay feed
+bars to the engine directly, so they do not go through `analyze_ticker`; the
+evidence for that function is the value-by-value comparison above and the new
+tests.
+
+**Not done on purpose:** `add_indicators` calls `atr` 42 times per ticker; caching
+it would save well under 0.1 s and touches the indicator code itself, so it stays.
+The first radar paint after a process start also pays one fund-name lookup per
+ticker (`setup_bots.market_sign`, ~0.7 s each, then cached for the process) and the
+network fetches when the cache is cold; neither is changed here.
+
+**What it means for the loop:** nothing to measure; no score, gate, threshold,
+setup, input value or execution rule changed. If a later change makes
+`analyze_timeframe` release the GIL (e.g. numba), re-measure before putting it
+back in a pool.
