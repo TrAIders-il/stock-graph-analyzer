@@ -463,8 +463,8 @@ _NAV = [
     ("movers", "Top movers", "Today's 10 most-active stocks — suggested swing candidates"),
     ("replay", "Replay", "Trade a past session bar by bar, with the future hidden"),
     ("history", "History", "Every analysis you have run"),
-    ("info", "Info", "Version, the background worker, and every trader "
-                     "(day trade / long term)"),
+    ("info", "Info", "Version, the background worker, every trader "
+                     "(day trade / long term) and their on/off switches"),
 ]
 _PAGES = {page for page, _, _ in _NAV} | {"users"}
 

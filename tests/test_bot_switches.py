@@ -1,0 +1,73 @@
+"""Bot on/off switches (stockanalyzer.bot_switches): a switched-off bot opens no new
+trade on any entry path, a person is never switched off, and the Info page lists
+every live bot with its switch."""
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from stockanalyzer import bot_switches, traders, virtualbook
+from stockanalyzer.setups import harness, silver_bullet
+from stockanalyzer.ui import info
+from tests.test_setup_bots import _done, _result
+from tests.test_setups import _hist, _sb_session
+
+
+def test_every_bot_is_on_until_switched_off(owner):
+    assert bot_switches.disabled(user_id=owner) == set()
+    assert bot_switches.is_enabled("sb-am-bias", user_id=owner)
+    bot_switches.set_enabled("sb-am-bias", False, user_id=owner)
+    assert bot_switches.disabled(user_id=owner) == {"sb-am-bias"}
+    bot_switches.set_enabled("sb-am-bias", True, user_id=owner)
+    assert bot_switches.disabled(user_id=owner) == set()
+
+
+def test_a_switched_off_bot_may_not_open_but_a_person_always_may(owner):
+    for trader in ("sb-am-bias", "me"):
+        bot_switches.set_enabled(trader, False, user_id=owner)
+    assert virtualbook.has_open("NVDA", "sb-am-bias", user_id=owner)
+    assert not virtualbook.has_open("NVDA", "me", user_id=owner)
+    assert not virtualbook.has_open("NVDA", "sb-mkt", user_id=owner)   # other bots unaffected
+    bot_switches.set_enabled("sb-am-bias", True, user_id=owner)
+    assert not virtualbook.has_open("NVDA", "sb-am-bias", user_id=owner)
+
+
+def test_switches_are_per_user(owner):
+    from stockanalyzer.db.models import User
+    from stockanalyzer.db.session import session_scope
+    with session_scope() as s:
+        s.add(User(id="other-user", username="other", password_hash="x"))
+    bot_switches.set_enabled("bot-gap-mgd", False, user_id=owner)
+    assert not virtualbook.has_open("NVDA", "bot-gap-mgd", user_id="other-user")
+
+
+def test_open_positions_of_a_switched_off_bot_still_close(owner):
+    pos = virtualbook.open_position(ticker="AAA", trader="sb-am-bias", entry=100.0,
+                                    stop=98.0, target=104.0, horizon_days=1,
+                                    now=1_000_000.0, user_id=owner)
+    bot_switches.set_enabled("sb-am-bias", False, user_id=owner)
+    [closed] = virtualbook.mark("AAA", 97.0, now=1_000_100.0, user_id=owner)
+    assert closed["id"] == pos["id"] and closed["close_reason"] == "stop_hit"
+
+
+def test_the_radar_worker_skips_a_switched_off_setup_bot(owner, monkeypatch):
+    import stockanalyzer.radar_worker as worker
+    monkeypatch.setattr(worker.swingwatch, "assignment_is_active", lambda *a, **k: True)
+    hist = _hist(_sb_session())
+    [t] = harness.run_day(hist, 1, [(silver_bullet, silver_bullet.VARIANTS[0])])
+    asof = _done(t["t"]).to_pydatetime()
+    bot_switches.set_enabled("sb-am-bias", False, user_id=owner)
+    assert worker.run_setup_bots(owner, "SNXX", _result(hist), asof) == []
+    bot_switches.set_enabled("sb-am-bias", True, user_id=owner)
+    assert [r["trader"] for r in worker.run_setup_bots(owner, "SNXX", _result(hist), asof)] \
+        == ["sb-am-bias"]
+
+
+def test_switch_rows_list_live_bots_only_with_their_state():
+    groups = info.switch_rows({"lvl-52w-s2"})
+    day = {r["trader"]: r["on"] for r in groups[traders.DAY]}
+    assert day["lvl-52w-s2"] is False and day["sb-am-bias"] is True
+    names = {r["trader"] for rows in groups.values() for r in rows}
+    assert "me" not in names and not names & traders.RETIRED
+    assert {t.name for t in traders.by_category(traders.LONG, live=True)} \
+        == {r["trader"] for r in groups[traders.LONG]}

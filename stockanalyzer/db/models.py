@@ -101,6 +101,21 @@ class EtfLink(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class BotSwitch(Base):
+    """A bot the user switched off (or back on) in the app, so it opens no new trade.
+
+    No row means on: every bot trades until its owner turns it off. A switched-off
+    bot's open positions are still managed and closed; only new entries stop
+    (``virtualbook.has_open``)."""
+    __tablename__ = "bot_switches"
+    __table_args__ = (UniqueConstraint("user_id", "trader"),)
+    id: Mapped[int] = mapped_column(ID, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    trader: Mapped[str] = mapped_column(String(64), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
 class WorkerStatus(Base):
     """What a background process is doing right now, for the app to show.
 
