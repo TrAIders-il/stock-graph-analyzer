@@ -1,8 +1,9 @@
 """The Info tab and the always-visible background-task panel.
 
-Pure helpers (``age_text``, ``worker_summary``, ``book_summary``, ``trader_rows``)
-hold the logic and are unit-tested; the ``render_*`` functions only draw them.
-Nothing here places a trade or writes to the book.
+Pure helpers (``age_text``, ``worker_summary``, ``book_summary``, ``trader_rows``,
+``switch_rows``) hold the logic and are unit-tested; the ``render_*`` functions only
+draw them. Nothing here places a trade or writes to the book; the bot switches write
+only ``bot_switches`` (which bots may open new trades).
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from datetime import datetime, timezone
 import pandas as pd
 import streamlit as st
 
-from stockanalyzer import traders, virtualbook, workerstatus
+from stockanalyzer import bot_switches, traders, virtualbook, workerstatus
 from stockanalyzer.version import release
 
 _PHASE_LABELS = {
@@ -104,6 +105,43 @@ def trader_rows(category: str, *, live: bool, report_rows: list[dict]) -> list[d
     return out
 
 
+def switch_rows(disabled: set[str]) -> dict[str, list[dict]]:
+    """The bots that can be switched on/off, by category (live bots only: a retired
+    bot opens nothing anyway, and the manual trader is a person)."""
+    out: dict[str, list[dict]] = {}
+    for category in (traders.DAY, traders.LONG):
+        rows = [{"trader": t.name, "rule": t.rule, "on": t.name not in disabled}
+                for t in traders.by_category(category, live=True)]
+        if rows:
+            out[category] = rows
+    return out
+
+
+def _flip(name: str, user_id: str) -> None:
+    on = bool(st.session_state.get(f"botsw_{name}"))
+    bot_switches.set_enabled(name, on, user_id=user_id)
+    st.toast(f"{name} {'on: it can open new trades' if on else 'off: no new trades'}",
+             icon=":material/toggle_on:" if on else ":material/toggle_off:")
+
+
+def render_switches(user_id: str) -> None:
+    """One toggle per live bot. A switch takes effect at the next radar cycle in the
+    app and in the radar worker; no redeploy. Open positions are still managed."""
+    st.subheader("Bots on / off")
+    st.caption("Switch a bot off and it opens no new trade from the next radar cycle "
+               "(app and radar worker). Its open positions are still managed and closed. "
+               "Every bot is on until you switch it off.")
+    groups = switch_rows(bot_switches.disabled(user_id=user_id))
+    cols = st.columns(len(groups) or 1)
+    for col, (category, rows) in zip(cols, groups.items()):
+        with col:
+            st.markdown(f"**{traders.CATEGORY_LABELS[category]}**")
+            for row in rows:
+                st.toggle(row["trader"], value=row["on"], key=f"botsw_{row['trader']}",
+                          help=row["rule"], on_change=_flip,
+                          args=(row["trader"], user_id))
+
+
 def _frame(rows: list[dict]) -> pd.DataFrame:
     """Rows as a table; a bot with no closed trade shows ‘–’ for win %, not ``None``."""
     frame = pd.DataFrame(rows)
@@ -180,6 +218,8 @@ def render_info(user_id: str) -> None:
     if status is not None:
         st.caption(f"Started {age_text((datetime.now(timezone.utc) - status['started_at']).total_seconds())}"
                    f" · worker release {status['release']}")
+
+    render_switches(user_id)
 
     book = virtualbook.load(user_id=user_id)
     report_rows = virtualbook.bot_report(book)["rows"]

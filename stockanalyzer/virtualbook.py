@@ -57,10 +57,17 @@ def has_open(ticker: str, trader: str, *, user_id: str, now: float | None = None
     A bot trades a ticker at most once per session: after a stop-out it does not
     buy the same ticker again until the next day (owner's rule, 2026-11-02). Every
     bot entry path (live radar, radar worker, replay) checks this before opening.
-    ``now`` is the decision time (the replay passes its bar clock)."""
+    ``now`` is the decision time (the replay passes its bar clock).
+
+    A bot its owner switched off in the app (``bot_switches``) may not open
+    anything either; a person (``HUMAN_TRADERS``) is never switched off."""
     owner = _owner(user_id)
     if _REPOSITORY.has_open(owner, ticker, trader):
         return True
+    if trader not in HUMAN_TRADERS:
+        from . import bot_switches
+        if not bot_switches.is_enabled(trader, user_id=owner):
+            return True
     return (trader not in HUMAN_TRADERS
             and _REPOSITORY.entered_since(owner, ticker, trader, _et_day_start(now)))
 

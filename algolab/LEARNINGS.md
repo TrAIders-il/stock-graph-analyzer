@@ -994,3 +994,22 @@ distinct days, per side (stock low-bounce vs inverse-ETF high-fade).
 whole book fall +15.35 → +14.72 R (a regression under the owner's rule); `lvl-52w-s2`
 on the same 4 days +0.16 R. A 1% stop sits in the noise here, as the reversal stops
 did (H18). Don't bring it back without a materially different spec.
+
+### 2026-12-20 — bot on/off switches in the app (no algorithm change: algo-gate PASS, full suite + full A/B identical)
+
+**What:** the owner can switch any live bot off (and back on) on the Info page, without a
+redeploy. Table `bot_switches` (no row = on; Alembic `20261220_01`), module
+`stockanalyzer/bot_switches.py`, and one check in `virtualbook.has_open`: a switched-off
+bot "may not open", the same gate every entry path already calls (app radar, radar
+worker, replay). A person (`me`) is never switched off. Open positions of a switched-off
+bot are still managed, marked and closed. The replay's sandbox owner has no switches, so
+replays and A/B runs always see every bot.
+
+**Why:** the user wants to pick the active bots live ("allow me to manage and pick active
+bots and switch off") instead of editing `LIVE_VARIANTS` / `RETIRED` and redeploying.
+
+**What it means for the loop:** with every switch on, nothing changes (gate: 0 probe
+flips, A/B identical). A switch is a data-collection decision, not evidence: a bot
+switched off stops adding sessions to its hypothesis row (H8–H20), so its keep/kill rule
+takes longer to reach. Retiring a bot for good is still a code change (`traders.RETIRED`
+and removing it from the live lists) in its own `[ALGO]` PR.
