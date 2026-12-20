@@ -1156,25 +1156,26 @@ def _radar_prewarm(tracked: list[str]) -> None:
 
 
 def _run_setup_bots(tk: str, res, phase=None) -> None:
-    """The setups/ bots (Silver Bullet, Double Bottom): each variant is its own bot,
-    deciding on completed 5-minute bars (``stockanalyzer.setup_bots``, the same code
-    the radar worker runs). Shares the ORB freeze: no entries in the first 15 min."""
-    if phase == "opening_range" or res is None or not getattr(res, "reports", None):
+    """The setups/ bots (Silver Bullet, Double Bottom, Level fade): each variant is its
+    own bot, deciding on completed 5-minute bars (``stockanalyzer.setup_bots``, the
+    same code the radar worker runs). Shares the ORB freeze (no entries in the first
+    15 min) except for setups marked ``OPENING_RANGE_OK``."""
+    if res is None or not getattr(res, "reports", None):
         return
     reports = res.reports
     d1, y1 = reports.get(Timeframe.D1), reports.get(Timeframe.Y1)
     if d1 is None or d1.df is None or not len(d1.df):
         return
     prev_close = res.quote.prev_close if (res.quote and res.quote.prev_close) else None
+    uid = st.session_state.auth_user_id
     try:
         ctx = setup_bots.live_context(
             d1.df, y1.df if y1 is not None else None,
             prev_close, session.now_et(), market=setup_bots.market_frame(),
-            market_sign=setup_bots.market_sign(tk))
+            market_sign=setup_bots.market_sign(tk), **setup_bots.reference(tk, uid))
     except Exception:
         return
-    uid = st.session_state.auth_user_id
-    for dec in setup_bots.decisions(ctx):
+    for dec in setup_bots.decisions(ctx, opening_range=phase == "opening_range"):
         if not dec.fired:
             continue
         try:
@@ -1183,7 +1184,8 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
             row = virtualbook.open_position(
                 ticker=tk, trader=dec.variant, entry=dec.entry, stop=dec.stop,
                 target=dec.target, kind="immediate", horizon_days=1,
-                snapshot=setup_bots.snapshot(dec), user_id=uid)
+                managed=setup_bots.is_managed(dec),
+                snapshot=setup_bots.snapshot(dec, ctx.asof), user_id=uid)
             if row and setup_bots.stopped_on_fill(dec, ctx):
                 virtualbook.close_position(row["id"], dec.stop, "stop_hit", user_id=uid)
             st.toast(f"{dec.variant} opened {dec.setup} {tk} at \\${dec.entry:.2f} "

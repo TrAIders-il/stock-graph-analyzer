@@ -594,9 +594,12 @@ def apply_setups(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict
     bar, events = sess.bars[i], []
     if not bots.get("setups"):
         return events
+    from stockanalyzer import setup_bots
     for dec in bar.bots.fired_setups:
         row = _open(dec.variant, sess.ticker, bar, db, entry=dec.entry, stop=dec.stop,
-                    target=dec.target, snap={"setup": dec.setup, "reason": dec.reason})
+                    target=dec.target, managed=setup_bots.is_managed(dec),
+                    snap={"setup": dec.setup, "reason": dec.reason,
+                          "fill_bar": bar.t.isoformat()})
         if not row:
             continue
         events.append({"bar": i, "t": bar.clock, "kind": "open", "row": row})

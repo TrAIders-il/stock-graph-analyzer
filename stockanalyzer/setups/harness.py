@@ -90,6 +90,38 @@ def market_day(market_i5: pd.DataFrame | None, day) -> pd.DataFrame | None:
     return m if len(m) else None
 
 
+def load_ref(ticker: str, manual: dict | None = None) -> dict | None:
+    """The underlying of a leveraged / inverse single-stock ETF:
+    ``{"ticker", "i5", "daily", "leverage"}``, from ``manual`` (``{etf: (underlying,
+    leverage)}``, the CLI's ``--link``, like a user link in the app) or the fund name
+    (``etf_links.detect``). None for a plain stock (its own reference) or on failure."""
+    try:
+        if manual and ticker in manual:
+            underlying, lev = manual[ticker]
+        else:
+            from stockanalyzer.etf_links import detect
+            link = detect(ticker)
+            if link is None:
+                return None
+            underlying, lev = link.underlying, link.leverage
+        hist = load(underlying)
+        return {"ticker": underlying, "i5": hist["i5"], "daily": hist["daily"],
+                "leverage": float(lev)}
+    except Exception:
+        return None
+
+
+def ref_day(ref: dict | None, day):
+    """(regular bars of ``day``, daily bars before it, leverage) of a reference, or None."""
+    if not ref:
+        return None
+    bars = _regular(asof.day_bars(ref["i5"], day))
+    if not len(bars):
+        return None
+    daily = ref["daily"][asof.naive_dates(ref["daily"].index) < day]
+    return bars, daily, float(ref["leverage"])
+
+
 def inverse_sign(names) -> int:
     """-1 when a fund name says the ETF is inverse ("Short", "Inverse", "Bear")."""
     words = {"short", "inverse", "bear"}
@@ -139,6 +171,7 @@ def run_day(hist: dict, i: int, variants: list[tuple], spread: float = SPREAD_PE
     history = history_before(i5, days, i)
     mkt = market_day(hist.get("market_i5"), day)
     sign = int(hist.get("market_sign", 1))
+    ref = ref_day(hist.get("ref"), day)
 
     pending = list(variants)
     trades = []
@@ -149,14 +182,20 @@ def run_day(hist: dict, i: int, variants: list[tuple], spread: float = SPREAD_PE
         ctx = SetupContext(sess.iloc[:j + 1], prev, pre, prev_close, daily,
                            history=history,
                            market=None if mkt is None else mkt[mkt.index <= now],
-                           market_sign=sign)
+                           market_sign=sign,
+                           **({} if ref is None else
+                              {"ref_session": ref[0][ref[0].index <= now],
+                               "ref_daily": ref[1], "ref_leverage": ref[2]}))
         for mod, cfg in list(pending):
             dec = mod.signal(ctx, cfg)
             if dec.fired:
+                # a setup with its own exit (level_fade's trail) judges itself
+                outcome = (mod.judge_trade(dec, sess, j, cfg, spread)
+                           if hasattr(mod, "judge_trade") else judge(dec, sess, j, spread))
                 trades.append({"ticker": ticker, "day": day, "t": sess.index[j].strftime("%H:%M"),
                                "setup": mod.NAME, "variant": cfg.name, "entry": dec.entry,
                                "stop": dec.stop, "target": dec.target, "rr": dec.rr,
-                               **judge(dec, sess, j, spread)})
+                               **outcome})
                 pending.remove((mod, cfg))
     return trades
 
@@ -247,6 +286,9 @@ def main(argv=None) -> None:
                     help="skip this many most recent sessions (holdout windows)")
     ap.add_argument("--spread", type=float, default=SPREAD_PER_SHARE)
     ap.add_argument("--trades", action="store_true", help="list every trade")
+    ap.add_argument("--link", action="append", default=[], metavar="ETF=STOCK:LEV",
+                    help="an ETF's underlying when its fund name doesn't say, e.g. "
+                         "ANTZ=ANT:-2 (repeatable; setups that read ref_* use it)")
     ap.add_argument("--null", type=int, default=0, metavar="REPS",
                     help="also run a random-entry null with this many repetitions")
     a = ap.parse_args(argv)
@@ -258,11 +300,20 @@ def main(argv=None) -> None:
     except Exception as exc:
         print(f"{MARKET}: load failed ({exc}); setups that need the market stand aside")
         market_i5 = None
+    manual = {}
+    for spec in a.link:
+        etf, _, rest = spec.upper().partition("=")
+        und, _, lev = rest.partition(":")
+        manual[etf] = (und, float(lev or 1))
     histories = {}
     for tk in (t.upper() for t in a.tickers):
         try:
             hist = load(tk)
             hist["market_i5"], hist["market_sign"] = market_i5, fund_sign(tk)
+            hist["ref"] = load_ref(tk, manual)
+            if hist["ref"]:
+                print(f"{tk}: levels from {hist['ref']['ticker']} "
+                      f"(leverage {hist['ref']['leverage']:+g})")
         except Exception as exc:
             print(f"{tk}: load failed ({exc})")
             continue
