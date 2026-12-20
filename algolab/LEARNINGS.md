@@ -111,6 +111,7 @@ again without materially more data:**
 | H16 | **Momentum entries need the market on their side**: Silver Bullet when QQQ is on the trade's side of its open. | 2026-11-10, in-sample split on the median of 8 peers: `sb-am-bias` +0.87 R (21) vs +0.18 R (26); `bot-gap-fixed` +0.14 vs −0.09. QQQ replaces the peer median in the variant (spec set before the first run). | **Collecting**: variant `sb-mkt`, live bot since 2026-11-25. | Sessions after 2026-10-30: > 0 at ≥ 50 dates (H9's rule). |
 | H18 | **Reversal stops sit inside the noise; a volatility stop plus a morning-only window turns the family**. | 2026-11-10, in-sample: median stop 0.6 of a 5-min bar range; entries before 11:00 +23.4 R (18) vs −7.3 R after (19) for `rev-strong-touch`. | **Collecting**: `rev-trend-vol`, `rev-strong-vol` in `REVERSAL_VARIANTS`, live bots since 2026-11-25. | Sessions after 2026-10-30: > 0 net of cost at ≥ 30 dates each. Kill a twin that is ≤ 0 there; its original (`rev-trend-confirm` / `rev-strong-touch`) is the control. Distinct from the fixed 0.5% / 1.0% stops in Ruled out. |
 | H19 | **Gap-fill reclaim (`gfr-2r`)**: after a ≥ +2% gap, a fill that holds the prior close and reclaims VWAP is support (Murphy ch. 4, role reversal). | 2026-11-29 screen, 18 tech tickers: latest 40 sessions +0.45 R (26 trades / 12 days, both halves > 0, null p < 0.005) but < 0 on ARM, LRCX, NBIS; holdout (20 before) −0.12 R (9 / 7). 11-27 alone is +10.7 R of +10.5 R over 60 sessions. **Failed its rule.** | **Backtest-only** (not in `LIVE_VARIANTS`). | Harness on sessions after 2026-11-27 only: keep if > 0 at ≥ 30 distinct dates and still > 0 without the best date; kill if ≤ 0 there. A sector-breadth filter (≥ 4 names firing the same morning) is a new variant, pre-registered before it is run. |
+| H20 | **Fading a 52-week (or all-time) high/low that sits at a round number works intraday**: entry 0.2% before the zone with no confirmation, stop 2% beyond it, breakeven at +1R, then trail beyond each broken support/resistance + 0.3% (`52w-s2-broken`). | 2026-12-20: last month ANT/SNDK/NVDA 10 trades / 9 days, +0.44 R net, 70% win; 10 large caps × 60 sessions 17 / 16 days, +0.22 R; both beat a same-day random-entry null (p ≤ 0.015). Small n; the shorts had a falling market behind them; 10 of the 17 large-cap trades are AAPL. | **Collecting live**: setup `level_fade`, bot `lvl-52w-s2` (paper, `LIVE_VARIANTS`) since 2026-12-21; screen in `algolab/screens/level_fade_2026_12_20/`. |  Sessions after 2026-12-18 only, rules unchanged: keep if > 0 at ≥ 30 distinct days, > 0 without the best day, null p < 0.05; check long and short apart. Kill if ≤ 0. |
 
 (H7 is reserved for the `rev-gapfill` proposal in `docs/plans/2026-10-21-sndk-snapshot-review.md`.)
 
@@ -925,3 +926,71 @@ for it the evidence is that the scan code is untouched and the new tests.
 
 **What it means for the loop:** nothing to measure; no score, gate, threshold,
 setup, input value or execution rule changed.
+
+### 2026-12-20 — 52-week edge + round number fade, trailed: setup `level_fade` live as a paper bot (ALGORITHM CHANGE)
+
+**Idea (the user's):** a stock at its 52-week / all-time high (or low) that also sits at
+a round number ($5 steps for $10–1000, $1 for $5–10, $0.50 for $1–5) pulls back.
+Fade it at the level with no confirmation, stop 1–2% beyond, breakeven at +1R, then trail
+at support/resistance checkpoints with padding. Worked case: ANT 2026-12-17, prior
+all-time high 134.57 + $135, opened 134.45, low 129.97 by 10:20.
+
+**Spec and run:** `algolab/screens/level_fade_2026_12_20/level_fade.py` (docstring =
+pre-registration), plan and full tables in `docs/plans/2026-12-20-level-fade-plan.md`.
+12 variants: 52w vs 20-session levels × stop 1% / 2% × trail be / pivot / broken.
+The underlying is traded both ways (short = inverse ETF in practice), 5-min bars,
+$0.02/share, day trade.
+
+**Numbers (52w-s2-broken):** last month (11-19 → 12-18) ANT/SNDK/NVDA 10 trades / 9
+days, 70% win, +0.44 R net, halves +0.87 / +0.02, without the best day +0.26, random
+null −0.26 (p 0.000). The 12-17 ANT trade replays to +1.08 R with a 1% stop and the
+broken-support trail (+0.63 R with 2%). SNDK: 0 trades (67–98 all month, 52w range
+27.62–294.30). Holdouts with the rules frozen: SNDK+NVDA before 11-19, 2 trades;
+10 large caps × 60 sessions, 17 trades / 16 days, +0.22 R (52w-s1-pivot +0.37 R), null
+p 0.000. The 20-session levels lose on SNDK/NVDA (−0.13 to −0.22 R, 17 trades) and win
+small on the large caps (+0.09 to +0.12 R, 111 trades / 53 days, shorts +0.29 / longs
+−0.09).
+
+**Disclosed fix after the first run:** the pre-registered "opened beyond the STOP = no
+trade" filled gaps already through the level with the stop cents away (NVDA 11-20, −2 R
+from cost). Changed to "opened beyond the ZONE". With the original rule, the month is −0.31
+to +0.18 R (`--open-rule stop`). The holdouts were run only with the fixed rule.
+
+**Verdict:** promising timing (beats random entry everywhere it has n), far too few
+independent days to act on. 2% beats 1% (the 1% stop sits in the noise, as with the
+reversal stops in H18). Most winners end at the close; the broken-support trail is the
+one that books pullbacks. Tracked as **H20**. Related to H14 (crowding at textbook
+levels): this says the crowded round-number level is worth *fading*, not avoiding.
+
+**Made live (same day, the user's call: "a new setup to run under test"):**
+`stockanalyzer/setups/level_fade.py`, one variant `lvl-52w-s2` (2% stop, the pick), in
+`setup_bots.LIVE_VARIANTS`. A 1% stop variant (`lvl-52w-s1`) was built and dropped
+before the PR (below). What it needed outside the module:
+- `SetupContext.ref_session / ref_daily / ref_leverage`: the underlying an ETF tracks.
+  Live, `setup_bots.reference` takes it from the user's ETF links (auto-detected from
+  the fund name, or typed in: ANTZ "Tradr 2X Short Anthropic" names no ticker, so it
+  needs a user link ANTZ → ANT, −2). A plain stock is its own reference and can only
+  take the low-bounce side (the book is long-only); the high fade trades the
+  inverse ETF.
+- The opening range: setups stay frozen until 09:45 except those marked
+  `OPENING_RANGE_OK` (only this one). Most of its fills are in the first minutes.
+- The exit: rows open `managed`; `TradeRepository.manage` runs
+  `manage.assess_setup_trail` → `level_fade.trail_stop` on the row's completed 5-min
+  bars (fill bar from `snapshot["fill_bar"]`), never the gap bot's rules. The harness
+  judges with `level_fade.judge_trade`, the same function bar by bar; replay opens the
+  rows managed too (it starts at 09:45, so it can't see the earlier fills).
+- Harness: `--link ETF=STOCK:LEV` and fund-name detection give ETFs their underlying.
+
+Harness, last 21 sessions, ANT NVDA SNDK + ANTZ NVD SNDQ ANTT NVDL SNXX (links as live):
+`lvl-52w-s2` 15 trades / 9 days, +0.17 R net, 60% win, halves +0.15 / +0.19, without the
+best day +0.07, random null −0.24 (p 0.010); `lvl-52w-s1` −0.21 R (p 0.30). Thursday
+on ANTZ: +0.70 R (s2) / +1.20 R (s1).
+
+**How we'll know:** H20's row: live and replayed sessions after 2026-12-18 only, ≥ 30
+distinct days, per side (stock low-bounce vs inverse-ETF high-fade).
+
+**`lvl-52w-s1` dropped (the user's call, after the gate):** the gate's real-history A/B
+(12 tickers, 2026-09-28 → 12-18) gave it 4 NVDA trades, −0.79 R, which made the
+whole book fall +15.35 → +14.72 R (a regression under the owner's rule); `lvl-52w-s2`
+on the same 4 days +0.16 R. A 1% stop sits in the noise here, as the reversal stops
+did (H18). Don't bring it back without a materially different spec.
