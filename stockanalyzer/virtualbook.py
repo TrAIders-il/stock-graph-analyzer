@@ -163,7 +163,6 @@ TRADER_RULES = {
     "xfade-chop": "xfade-dbl-bottom, only when 5-min ADX(14) < 20 (a range)",
     "lvl-52w-s2": "fade the stock's 52-week high/low at a round number (inverse ETF at "
                   "the high), stop 2% beyond, trail: breakeven at +1R, then broken levels",
-    "lvl-52w-s1": "lvl-52w-s2 with the stop 1% beyond the level",
 }
 
 

@@ -42,7 +42,6 @@ CATEGORY_OF = {
     "xfade-dbl-bottom": DAY,
     "xfade-chop": DAY,
     "lvl-52w-s2": DAY,
-    "lvl-52w-s1": DAY,
 }
 
 # No longer open new trades. Their open positions are still marked and managed

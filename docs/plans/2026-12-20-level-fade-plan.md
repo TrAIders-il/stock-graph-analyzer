@@ -1,6 +1,6 @@
 # Plan: fade the 52-week edge at a round number, then trail the pullback
 
-Date: 2026-12-20 · Status: **live as paper bots `lvl-52w-s2` / `lvl-52w-s1`** (setup
+Date: 2026-12-20 · Status: **live as paper bot `lvl-52w-s2`** (setup
 `stockanalyzer/setups/level_fade.py`; see §8)
 Screen: `algolab/screens/level_fade_2026_12_20/level_fade.py`; trades are in
 `trades.csv` (last month), `trades_holdout_old.csv` and `trades_holdout_breadth.csv`.
@@ -124,9 +124,9 @@ AAPL shorts at its all-time high.
 
 The user's call was to run it live under test rather than collect on the screen only.
 
-- **Setup**: `stockanalyzer/setups/level_fade.py`, with the rules of §2. Variants
-  `lvl-52w-s2` (2% stop) and `lvl-52w-s1` (1% stop), both paper bots in
-  `setup_bots.LIVE_VARIANTS`.
+- **Setup**: `stockanalyzer/setups/level_fade.py`, with the rules of §2. One variant,
+  `lvl-52w-s2` (2% stop), a paper bot in `setup_bots.LIVE_VARIANTS`. The 1% stop
+  (`lvl-52w-s1`) was dropped after the gate: −0.79 R on 4 NVDA days in its replay A/B.
 - **Short side**: the book is long-only, so the fade of a 52-week high is a long in the
   stock's inverse ETF, with the levels read on the stock. The link comes from the
   user's ETF links. **ANTZ needs a user link** (ANTZ → ANT, −2): its fund name, "Tradr
@@ -138,5 +138,5 @@ The user's call was to run it live under test rather than collect on the screen 
   cycle (breakeven at +1R, then 0.3% under each broken 5-min swing high); flat at
   the close.
 - **Harness** (last 21 sessions, the stocks and their 2x ETFs): `lvl-52w-s2` 15 trades /
-  9 days, +0.17 R, null p 0.010; `lvl-52w-s1` −0.21 R. Thursday on ANTZ +0.70 R / +1.20 R.
+  9 days, +0.17 R, null p 0.010 (the 1% stop: −0.21 R). Thursday on ANTZ +0.70 R.
 

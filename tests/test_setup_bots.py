@@ -45,7 +45,7 @@ def test_live_variants_are_real_setup_variants():
     names = {cfg.name for m in SETUPS.values() for cfg in m.VARIANTS}
     assert set(setup_bots.LIVE_VARIANTS) <= names
     assert setup_bots.bot_names() == ["sb-am-bias", "sb-mkt", "xfade-dbl-bottom", "xfade-chop",
-                                      "lvl-52w-s2", "lvl-52w-s1"]
+                                      "lvl-52w-s2"]
     assert all(name in virtualbook.TRADER_RULES for name in setup_bots.bot_names())
 
 

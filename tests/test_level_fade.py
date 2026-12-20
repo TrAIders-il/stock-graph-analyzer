@@ -54,7 +54,7 @@ def _first(session, daily, cfg=S2, **ref):
 def test_registered_with_its_live_flags():
     assert SETUPS["level_fade"] is level_fade
     assert level_fade.OPENING_RANGE_OK and level_fade.MANAGED
-    assert [c.name for c in level_fade.VARIANTS] == ["lvl-52w-s2", "lvl-52w-s1"]
+    assert [c.name for c in level_fade.VARIANTS] == ["lvl-52w-s2"]
 
 
 @pytest.mark.parametrize("px,step", [(134.0, 5.0), (12.0, 5.0), (7.3, 1.0), (3.2, 0.5)])

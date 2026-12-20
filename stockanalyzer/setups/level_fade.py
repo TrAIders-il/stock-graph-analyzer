@@ -64,9 +64,10 @@ class LevelFadeConfig:
     target_r: float = 10.0        # no real target: the trail exits
 
 
+# One variant: the screen's pick (H20). A 1% stop (``lvl-52w-s1``) was dropped on
+# 2026-12-20: −0.21 R in the harness and −0.79 R on 4 NVDA days in the gate's A/B.
 VARIANTS: list[LevelFadeConfig] = [
-    LevelFadeConfig("lvl-52w-s2", stop_pct=0.02),    # the screen's pick (H20)
-    LevelFadeConfig("lvl-52w-s1", stop_pct=0.01),    # the user's tighter stop
+    LevelFadeConfig("lvl-52w-s2", stop_pct=0.02),
 ]
 CONFIGS = {cfg.name: cfg for cfg in VARIANTS}
 
