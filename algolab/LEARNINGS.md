@@ -1013,3 +1013,25 @@ flips, A/B identical). A switch is a data-collection decision, not evidence: a b
 switched off stops adding sessions to its hypothesis row (H8–H20), so its keep/kill rule
 takes longer to reach. Retiring a bot for good is still a code change (`traders.RETIRED`
 and removing it from the live lists) in its own `[ALGO]` PR.
+
+### 2026-12-20 — app balance and statistics count only the bots that exist now; bot switch history and added dates (`[ALGO]` by the gate's rule; no decision change)
+
+**What:** the app's portfolio balance and statistics (header line, bottom line,
+"Algorithm evidence", per-bot report card, month table, score-band and setup tables,
+the idea-level "Algorithm correctness" and the trade history) now count only current
+traders (`traders.is_current`:
+registered and not retired). Retired bots' trades are **not deleted**: they stay in the
+book, in exports and in `algolab/analyze.py`, and the app shows them apart under
+"Retired bots" (added and retired dates, their results, their closed trades, and the managed-vs-fixed
+Gap-and-Go A/B that needs `bot-gap-fixed`). Each bot now has an added date
+(`traders.ADDED`), and every on/off flip is logged in `bot_switch_events` (Alembic
+`20261220_02`), shown as a status ("off since …") and a switch history on the Info page.
+
+**Why:** the owner wants the headline numbers to judge the bots that run today:
+retired `bot-gap-fixed` / `bot-BRK` (−$843 together) were dragging the "All traders"
+line for bots that no longer trade.
+
+**For the loop:** nothing changes in what bots do (algo-gate PASS). When judging a bot
+by its switch history, a bot that was switched off for part of the period simply has
+fewer sessions; it is not penalised. The full history, retired bots included, is
+still what `algolab/analyze.py` reports, so old learnings can be re-checked.

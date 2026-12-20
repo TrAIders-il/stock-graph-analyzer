@@ -69,3 +69,57 @@ def test_switch_rows_list_live_bots_only_with_their_state():
     assert "me" not in names and not names & traders.RETIRED
     assert {t.name for t in traders.by_category(traders.LONG, live=True)} \
         == {r["trader"] for r in groups[traders.LONG]}
+
+
+# --------------------------------------------------------------------------- #
+# Switch history, added dates, and statistics over the bots that exist now
+# --------------------------------------------------------------------------- #
+def test_every_real_flip_is_logged_with_its_time(owner):
+    bot_switches.set_enabled("sb-mkt", True, user_id=owner)      # already on: no flip
+    assert bot_switches.history(user_id=owner) == []
+    bot_switches.set_enabled("sb-mkt", False, user_id=owner)
+    bot_switches.set_enabled("sb-mkt", False, user_id=owner)     # no change: no flip
+    bot_switches.set_enabled("sb-mkt", True, user_id=owner)
+    flips = bot_switches.history(user_id=owner)
+    assert [(e["trader"], e["enabled"]) for e in flips] == [("sb-mkt", True), ("sb-mkt", False)]
+    assert bot_switches.since(user_id=owner)["sb-mkt"]["enabled"] is True
+    rows = info.switch_history_rows(flips)
+    assert [r["switched"] for r in rows] == ["on", "off"] and rows[0]["bot"] == "sb-mkt"
+
+
+def test_status_text_says_manual_retired_or_on_off_since():
+    from datetime import datetime
+    switched = {"sb-mkt": {"enabled": False, "at": datetime(2026, 12, 21, 14, 0)}}
+    assert info.status_text("sb-mkt", switched) == "off since 2026-12-21"
+    assert info.status_text("xfade-chop", switched) == "on"
+    assert info.status_text("bot-gap-fixed", switched) == "retired 2026-11-26"
+    assert info.status_text("me", switched) == "manual"
+    assert info.status_text("no-such-bot", switched) == "unknown"
+
+
+def test_every_trader_has_an_added_date_and_retired_ones_a_retired_date():
+    assert set(virtualbook.TRADER_RULES) <= set(traders.ADDED)
+    for t in traders.registry():
+        assert t.added and len(t.added) == 10
+        assert (t.retired is not None) == (t.name in traders.RETIRED)
+        if t.retired:
+            assert t.added < t.retired
+
+
+def test_split_current_keeps_only_bots_that_exist_now():
+    book = [{"trader": "sb-mkt"}, {"trader": "bot-gap-fixed"}, {"trader": "me"},
+            {"trader": "renamed-long-ago"}]
+    cur, old = traders.split_current(book)
+    assert [p["trader"] for p in cur] == ["sb-mkt", "me"]
+    assert [p["trader"] for p in old] == ["bot-gap-fixed", "renamed-long-ago"]
+
+
+def test_algorithm_correctness_can_leave_retired_bots_out(owner):
+    for i, trader in enumerate(("bot-gap-fixed", "sb-mkt")):
+        virtualbook.open_position(ticker=f"T{i}", trader=trader, entry=100.0, stop=98.0,
+                                  target=104.0, horizon_days=1, now=1_000_000.0 + i,
+                                  user_id=owner)
+        virtualbook.mark(f"T{i}", 97.0, now=1_000_100.0 + i, user_id=owner)
+    every = virtualbook.algorithm_correctness(user_id=owner)
+    now = virtualbook.algorithm_correctness(user_id=owner, exclude=traders.RETIRED)
+    assert every["totals"]["n_ideas"] == 2 and now["totals"]["n_ideas"] == 1

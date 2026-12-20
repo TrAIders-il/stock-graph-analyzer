@@ -1,7 +1,7 @@
 """The Info tab and the always-visible background-task panel.
 
 Pure helpers (``age_text``, ``worker_summary``, ``book_summary``, ``trader_rows``,
-``switch_rows``) hold the logic and are unit-tested; the ``render_*`` functions only
+``switch_rows``, ``status_text``, ``switch_history_rows``) hold the logic and are unit-tested; the ``render_*`` functions only
 draw them. Nothing here places a trade or writes to the book; the bot switches write
 only ``bot_switches`` (which bots may open new trades).
 """
@@ -86,7 +86,35 @@ def _et_clock(ts: float) -> str:
     return moment.strftime("%a %H:%M ET")
 
 
-def trader_rows(category: str, *, live: bool, report_rows: list[dict]) -> list[dict]:
+def _day(at) -> str:
+    return at.strftime("%Y-%m-%d") if hasattr(at, "strftime") else str(at)[:10]
+
+
+def status_text(trader: str, switched: dict[str, dict]) -> str:
+    """A trader's state for a table: manual, retired (date), or on/off and since when.
+    ``switched`` is ``bot_switches.since``; a bot never switched is simply "on"."""
+    if trader not in virtualbook.TRADER_RULES:
+        return "unknown"
+    if trader in traders.RETIRED:
+        return f"retired {traders.retired_on(trader) or ''}".strip()
+    if traders.category_of(trader) == traders.MANUAL:
+        return "manual"
+    flip = switched.get(trader)
+    if flip is None:
+        return "on"
+    return f"{'on' if flip['enabled'] else 'off'} since {_day(flip['at'])}"
+
+
+def switch_history_rows(events: list[dict]) -> list[dict]:
+    """Switch flips for a table, newest first."""
+    return [{"when (UTC)": (e["at"].strftime("%Y-%m-%d %H:%M")
+                            if hasattr(e["at"], "strftime") else str(e["at"])),
+             "bot": e["trader"], "switched": "on" if e["enabled"] else "off"}
+            for e in events]
+
+
+def trader_rows(category: str, *, live: bool, report_rows: list[dict],
+                switched: dict[str, dict] | None = None) -> list[dict]:
     """One row per registered trader of ``category`` — including bots with no trade yet."""
     by_name = {row["trader"]: row for row in report_rows}
     out = []
@@ -95,6 +123,8 @@ def trader_rows(category: str, *, live: bool, report_rows: list[dict]) -> list[d
         closed = row.get("closed", 0)
         out.append({
             "trader": trader.name,
+            "status": status_text(trader.name, switched or {}),
+            "added": trader.added,
             "closed trades": closed,
             "win %": row.get("win_rate") if closed else None,
             "realized $": row.get("realized_usd", 0.0),
@@ -110,7 +140,8 @@ def switch_rows(disabled: set[str]) -> dict[str, list[dict]]:
     bot opens nothing anyway, and the manual trader is a person)."""
     out: dict[str, list[dict]] = {}
     for category in (traders.DAY, traders.LONG):
-        rows = [{"trader": t.name, "rule": t.rule, "on": t.name not in disabled}
+        rows = [{"trader": t.name, "rule": t.rule, "added": t.added,
+                 "on": t.name not in disabled}
                 for t in traders.by_category(category, live=True)]
         if rows:
             out[category] = rows
@@ -138,8 +169,16 @@ def render_switches(user_id: str) -> None:
             st.markdown(f"**{traders.CATEGORY_LABELS[category]}**")
             for row in rows:
                 st.toggle(row["trader"], value=row["on"], key=f"botsw_{row['trader']}",
-                          help=row["rule"], on_change=_flip,
+                          help=f"{row['rule']} · added {row['added']}", on_change=_flip,
                           args=(row["trader"], user_id))
+    events = bot_switches.history(user_id=user_id, limit=200)
+    with st.expander(f"Switch history ({len(events)})", icon=":material/history:"):
+        if events:
+            st.dataframe(pd.DataFrame(switch_history_rows(events)), hide_index=True,
+                         use_container_width=True,
+                         height=min(400, 40 + 36 * len(events)))
+        else:
+            st.caption("No bot switched yet: every bot has been on since it was added.")
 
 
 def _frame(rows: list[dict]) -> pd.DataFrame:
@@ -223,12 +262,15 @@ def render_info(user_id: str) -> None:
 
     book = virtualbook.load(user_id=user_id)
     report_rows = virtualbook.bot_report(book)["rows"]
+    switched = bot_switches.since(user_id=user_id)
     st.caption("Bots are listed even before their first trade. Results are the virtual book's "
                "closed trades; ‘open’ is positions held right now.")
 
     for category in (traders.DAY, traders.LONG, traders.MANUAL):
-        live_rows = trader_rows(category, live=True, report_rows=report_rows)
-        retired_rows = trader_rows(category, live=False, report_rows=report_rows)
+        live_rows = trader_rows(category, live=True, report_rows=report_rows,
+                                switched=switched)
+        retired_rows = trader_rows(category, live=False, report_rows=report_rows,
+                                   switched=switched)
         if not live_rows and not retired_rows:
             continue
         st.subheader(traders.CATEGORY_LABELS[category])

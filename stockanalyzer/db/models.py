@@ -116,6 +116,17 @@ class BotSwitch(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
 
+class BotSwitchEvent(Base):
+    """One flip of a bot switch: who, which bot, on or off, when. Append-only, so the
+    app can show when each bot was active."""
+    __tablename__ = "bot_switch_events"
+    id: Mapped[int] = mapped_column(ID, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    trader: Mapped[str] = mapped_column(String(64), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class WorkerStatus(Base):
     """What a background process is doing right now, for the app to show.
 

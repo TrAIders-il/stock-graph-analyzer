@@ -23,4 +23,18 @@ def is_enabled(trader: str, *, user_id: str) -> bool:
 
 
 def set_enabled(trader: str, enabled: bool, *, user_id: str) -> None:
+    """Switch a bot; a real flip is logged in ``bot_switch_events``."""
     _REPOSITORY.set(user_id, trader, enabled)
+
+
+def history(*, user_id: str, limit: int | None = None) -> list[dict]:
+    """Switch flips, newest first: ``{"trader", "enabled", "at"}``."""
+    return _REPOSITORY.events(user_id, limit)
+
+
+def since(*, user_id: str) -> dict[str, dict]:
+    """Per bot that was ever flipped: its current state and when it took it."""
+    out: dict[str, dict] = {}
+    for event in history(user_id=user_id):           # newest first: first seen wins
+        out.setdefault(event["trader"], {"enabled": event["enabled"], "at": event["at"]})
+    return out

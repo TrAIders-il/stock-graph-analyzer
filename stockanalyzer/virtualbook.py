@@ -239,15 +239,16 @@ def bot_report(positions: list[dict], prices: dict[str, float] | None = None) ->
     return dict(rows=rows, months=months, unpriced=unpriced)
 
 
-def algorithm_correctness(*, user_id: str) -> dict:
+def algorithm_correctness(*, user_id: str, exclude: frozenset[str] = frozenset()) -> dict:
     """Idea-level report (deduped across bots) — judge the algorithm's calls.
 
     Collapses every trader that took one plan into a single idea (``cohort_id``),
     so the win rate reflects the engine's decisions rather than how many bots
     copied them. An idea is judged on its fixed-exit trades; one with only managed
     trades (Gap-and-Go since bot-gap-fixed retired) on those, flagged
-    ``managed_exit``."""
-    return _REPOSITORY.algorithm_correctness(_owner(user_id))
+    ``managed_exit``. ``exclude``: traders to leave out (the app passes the retired
+    bots, so the idea view judges only the bots that exist now)."""
+    return _REPOSITORY.algorithm_correctness(_owner(user_id), exclude=exclude)
 
 
 def managed_vs_fixed(*, user_id: str) -> dict:

@@ -338,8 +338,8 @@ import plotly.graph_objects as go
 
 import replay_page
 import ui_common
-from stockanalyzer import (papertrade, replay, session, setup_bots, swingwatch,
-                           virtualbook, watchlist)
+from stockanalyzer import (bot_switches, papertrade, replay, session, setup_bots,
+                           swingwatch, traders, virtualbook, watchlist)
 from stockanalyzer.user_management import UserManagementService
 from stockanalyzer.db.repositories.analysis_history import AnalysisHistoryRepository
 from stockanalyzer.setups import reversal
@@ -361,7 +361,7 @@ from stockanalyzer.live_events import LiveState, diff_states
 from stockanalyzer.pipeline import analyze_ticker, prefetch
 from stockanalyzer.strategy import Strategy, SwingPace
 from stockanalyzer.ui.history import render_history
-from stockanalyzer.ui.info import render_background, render_info
+from stockanalyzer.ui.info import render_background, render_info, status_text
 from stockanalyzer.version import release as _release
 from stockanalyzer.verdict.aggregate import build_verdict
 # NOTE: stockanalyzer.vision imports OpenCV (cv2). It is imported lazily inside
@@ -1637,9 +1637,24 @@ def _portfolio_panel() -> None:
                                  f"({chg['pnl_pct']:+.1f}%)", icon=":material/sell:")
         book = virtualbook.load(user_id=st.session_state.auth_user_id)
         live = [p for p in book if p["status"] in ("open", "pending")]
-        s = virtualbook.stats(book)
+        # Statistics count only the bots that exist now; a retired bot's trades stay
+        # in the book (and in algolab) for learning, shown apart below.
+        cur_book, old_book = traders.split_current(book)
+
+        def _history_rows(positions: list[dict]) -> list[dict]:
+            return [{
+                "closed": _fmt_ts(p.get("closed_ts") or p.get("closed")),
+                "ticker": p["ticker"],
+                "trader": p["trader"], "reason": p.get("close_reason"),
+                "stake $": p.get("stake", 1000.0),
+                "entry": p["entry"], "exit": p.get("exit_price"),
+                "P&L %": p.get("pnl_pct"), "P&L $": p.get("pnl_usd"),
+                "score": p.get("snapshot", {}).get("score"),
+                "setup": p.get("snapshot", {}).get("setup"),
+            } for p in reversed(positions)]
+        s = virtualbook.stats(cur_book)
         tot = s["totals"]
-        report = virtualbook.bot_report(book, prices)
+        report = virtualbook.bot_report(cur_book, prices)
         unreal = sum(r["unrealized_usd"] for r in report["rows"])
         unpriced = (f" ({report['unpriced']} unpriced)" if report["unpriced"] else "")
         wr = f"{tot['win_rate']}%" if tot["win_rate"] is not None else "—"
@@ -1651,7 +1666,7 @@ def _portfolio_panel() -> None:
                 f"{unpriced} {pnl_color} · win rate {wr}")
         with st.expander(head, expanded=False):
             # Bottom line — gross $ won, $ lost, and net, in plain dollars.
-            done = [p for p in book if p["status"] == "closed"
+            done = [p for p in cur_book if p["status"] == "closed"
                     and p.get("close_reason") != "cancelled"]
             won = sum(p["pnl_usd"] for p in done if p["pnl_usd"] > 0)
             lost = sum(p["pnl_usd"] for p in done if p["pnl_usd"] <= 0)   # ≤0, negative
@@ -1665,6 +1680,13 @@ def _portfolio_panel() -> None:
             st.caption("Realized = closed trades (cancelled orders excluded). Unrealized = "
                        "open positions marked to the latest price: (now − entry) × shares. "
                        "Armed breakout orders hold no shares yet, so they add nothing.")
+            old_done = [p for p in old_book if p["status"] == "closed"
+                        and p.get("close_reason") != "cancelled"]
+            if old_done:
+                st.caption(f"Only the bots that exist now are counted. "
+                           f"{len(old_done)} closed trades of retired bots "
+                           f"(\\${sum(p['pnl_usd'] for p in old_done):+,.0f}) are kept for "
+                           "learning, not counted: see **Retired bots** below.")
             st.divider()
             if live:
                 st.markdown("**Live positions** _($1,000 virtual stake each)_")
@@ -1711,18 +1733,23 @@ def _portfolio_panel() -> None:
             closed_n = s["totals"]["n"]
             if closed_n:
                 st.markdown("**Algorithm evidence** _(closed trades)_")
-                st.metric("All traders", wr,
+                st.metric("Current traders", wr,
                           f"{closed_n} trades · ${tot['total_pnl_usd']:+,.0f}",
                           delta_color="off")
                 # Every trader, one row each — the old metric cards stopped at 3.
-                st.markdown("**Per-bot report card** _(every trader in the book)_")
+                st.markdown("**Per-bot report card** _(bots that exist now)_")
+                switched = bot_switches.since(user_id=st.session_state.auth_user_id)
+                for row in report["rows"]:
+                    row["added"] = traders.ADDED.get(row["trader"])
+                    row["status"] = status_text(row["trader"], switched)
                 bot_df = pd.DataFrame(report["rows"]).rename(columns={
                     "win_rate": "win %", "avg_pnl_pct": "avg %",
                     "realized_usd": "realized $", "unrealized_usd": "unrealized $",
                     "total_usd": "total $", "last_close": "last close"})
-                bot_df = bot_df[["trader", "total $", "realized $", "unrealized $",
-                                 "closed", "win %", "avg %", "wins", "losses", "open",
-                                 "armed", "cancelled", "last close", "rule"]]
+                bot_df = bot_df[["trader", "status", "added", "total $", "realized $",
+                                 "unrealized $", "closed", "win %", "avg %", "wins",
+                                 "losses", "open", "armed", "cancelled", "last close",
+                                 "rule"]]
                 st.dataframe(
                     _pnl_style(bot_df.sort_values("total $"),
                                pct_cols=["avg %"],
@@ -1761,7 +1788,8 @@ def _portfolio_panel() -> None:
                 # this collapses each plan to a single idea so the numbers judge
                 # the engine's CALLS, not how many bots echoed them.
                 try:
-                    algo = virtualbook.algorithm_correctness(user_id=st.session_state.auth_user_id)
+                    algo = virtualbook.algorithm_correctness(
+                        user_id=st.session_state.auth_user_id, exclude=traders.RETIRED)
                     at = algo["totals"]
                     if at["n_ideas"]:
                         st.markdown(
@@ -1798,30 +1826,55 @@ def _portfolio_panel() -> None:
                 except Exception:
                     pass
 
-                # Managed vs fixed — is the Gap-and-Go bot SMARTER? Paired on the
-                # same ORB entry (shared cohort_id), so this isolates the exit
-                # policy: breakeven/EMA8-trail/test-don't-dump vs fixed stop/target.
-                try:
-                    ab = virtualbook.managed_vs_fixed(
-                        user_id=st.session_state.auth_user_id)
-                    if ab["n_pairs"]:
-                        delta = ab["mean_delta_pct"]
-                        st.markdown(
-                            f"**Managed vs fixed (Gap-and-Go)** — {ab['n_pairs']} "
-                            f"matched pair(s) · mean Δ **{delta:+.2f}%** "
-                            f"(managed − fixed) · win% mgd **{ab['mgd_win_rate']}%** "
-                            f"vs fixed **{ab['fixed_win_rate']}%** · avg "
-                            f"{ab['avg_stop_moves']} stop-moves · mean MFE "
-                            f"{ab['mean_mfe_pct']:+.2f}%")
-                        verdict = ("smarter" if delta > 0 else
-                                   "not yet better" if delta < 0 else "even")
-                        st.caption(f"Management looks **{verdict}** on this sample. "
-                                   "Small n — collect more before concluding "
-                                   "(see algolab/LEARNINGS.md H5).")
-                except Exception:
-                    pass
+                # Retired bots: kept for learning, never in the numbers above.
+                old_report = virtualbook.bot_report(old_book)
+                if old_report["rows"]:
+                    with st.expander(f"Retired bots ({len(old_report['rows'])}): "
+                                     "history kept for learning, not counted above"):
+                        old_df = pd.DataFrame(old_report["rows"]).rename(columns={
+                            "win_rate": "win %", "avg_pnl_pct": "avg %",
+                            "realized_usd": "realized $", "last_close": "last close"})
+                        old_df["added"] = old_df["trader"].map(traders.ADDED)
+                        old_df["retired"] = old_df["trader"].map(traders.retired_on)
+                        old_df = old_df[["trader", "added", "retired", "realized $",
+                                         "closed", "win %", "avg %", "wins", "losses",
+                                         "last close", "rule"]]
+                        st.dataframe(_pnl_style(old_df.sort_values("realized $"),
+                                                pct_cols=["avg %"], usd_cols=["realized $"]),
+                                     use_container_width=True, hide_index=True,
+                                     height=min(300, 40 + 36 * len(old_df)))
+                        old_hist = [p for p in old_book if p["status"] == "closed"]
+                        st.caption(f"Their {len(old_hist)} closed trades")
+                        st.dataframe(
+                            _pnl_style(pd.DataFrame(_history_rows(old_hist)),
+                                       pct_cols=["P&L %"], usd_cols=["P&L $"],
+                                       price_cols=["stake $", "entry", "exit"]),
+                            use_container_width=True, height=240)
+                        # Managed vs fixed — is the Gap-and-Go bot SMARTER? Paired on the
+                        # same ORB entry (shared cohort_id), so this isolates the exit
+                        # policy: breakeven/EMA8-trail/test-don't-dump vs fixed stop/target.
+                        try:
+                            ab = virtualbook.managed_vs_fixed(
+                                user_id=st.session_state.auth_user_id)
+                            if ab["n_pairs"]:
+                                delta = ab["mean_delta_pct"]
+                                st.markdown(
+                                    f"**Managed vs fixed (Gap-and-Go)** — {ab['n_pairs']} "
+                                    f"matched pair(s) · mean Δ **{delta:+.2f}%** "
+                                    f"(managed − fixed) · win% mgd **{ab['mgd_win_rate']}%** "
+                                    f"vs fixed **{ab['fixed_win_rate']}%** · avg "
+                                    f"{ab['avg_stop_moves']} stop-moves · mean MFE "
+                                    f"{ab['mean_mfe_pct']:+.2f}%")
+                                verdict = ("smarter" if delta > 0 else
+                                           "not yet better" if delta < 0 else "even")
+                                st.caption(f"Management looks **{verdict}** on this sample. "
+                                           "Small n — collect more before concluding "
+                                           "(see algolab/LEARNINGS.md H5).")
+                        except Exception:
+                            pass
 
-                hist = [p for p in book if p["status"] == "closed"]
+                # Current bots only; retired bots' trades are in "Retired bots" above.
+                hist = [p for p in cur_book if p["status"] == "closed"]
                 pick = st.multiselect(
                     "Trade history — filter by trader",
                     sorted({p["trader"] for p in hist}), key="vb_hist_traders")
@@ -1830,23 +1883,15 @@ def _portfolio_panel() -> None:
                 n_cxl = sum(1 for p in hist if p.get("close_reason") == "cancelled")
                 st.markdown(f"**Trade history ({len(hist)})** "
                             f"_— includes {n_cxl} cancelled (never filled, \\$0)_")
-                h_rows = [{
-                    "closed": _fmt_ts(p.get("closed_ts") or p.get("closed")),
-                    "ticker": p["ticker"],
-                    "trader": p["trader"], "reason": p.get("close_reason"),
-                    "stake $": p.get("stake", 1000.0),
-                    "entry": p["entry"], "exit": p.get("exit_price"),
-                    "P&L %": p.get("pnl_pct"), "P&L $": p.get("pnl_usd"),
-                    "score": p.get("snapshot", {}).get("score"),
-                    "setup": p.get("snapshot", {}).get("setup"),
-                } for p in reversed(hist)]
+                h_rows = _history_rows(hist)
                 st.dataframe(
                     _pnl_style(pd.DataFrame(h_rows),
                                pct_cols=["P&L %"], usd_cols=["P&L $"],
                                price_cols=["stake $", "entry", "exit"]),
                     use_container_width=True, height=240)
             st.caption("Traders: " + " · ".join(
-                f"**{t}** ({rule})" for t, rule in virtualbook.TRADER_RULES.items())
+                f"**{t}** ({rule})" for t, rule in virtualbook.TRADER_RULES.items()
+                if traders.is_current(t))
                 + " — compare them in the per-bot report card. Virtual money only.")
 
     _folio()
