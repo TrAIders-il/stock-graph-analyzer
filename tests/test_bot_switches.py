@@ -3,8 +3,6 @@ trade on any entry path, a person is never switched off, and the Info page lists
 every live bot with its switch."""
 from __future__ import annotations
 
-import pandas as pd
-import pytest
 
 from stockanalyzer import bot_switches, traders, virtualbook
 from stockanalyzer.setups import harness, silver_bullet
