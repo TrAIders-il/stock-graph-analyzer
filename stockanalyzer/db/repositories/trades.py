@@ -385,13 +385,15 @@ class TradeRepository:
                                "avg_bias": mean("bias_score")},
         }
 
-    def algorithm_correctness(self, user_id: str) -> dict:
+    def algorithm_correctness(self, user_id: str, exclude: frozenset[str] = frozenset()) -> dict:
         # An idea is judged on its fixed-exit trades: a managed exit measures exit
         # management, not the call. A cohort with no fixed-exit trade at all (since
         # 2026-11-26, every Gap-and-Go idea: bot-gap-mgd trades it alone) is judged on
         # its managed trades instead, flagged ``managed_exit``, so it stays in view.
         cohorts: dict[str, list[dict]] = defaultdict(list)
         for trade in self.closed_trades(user_id):
+            if trade["trader"] in exclude:
+                continue
             cohorts[trade.get("cohort_id") or trade["id"]].append(trade)
         ideas = []
         for cohort_id, every in cohorts.items():
