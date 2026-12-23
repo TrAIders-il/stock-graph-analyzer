@@ -43,6 +43,8 @@ CATEGORY_OF = {
     "xfade-dbl-bottom": DAY,
     "xfade-chop": DAY,
     "lvl-52w-s2": DAY,
+    "bot-gap-score": DAY,
+    "xfade-score": DAY,
 }
 
 # No longer open new trades. Their open positions are still marked and managed
@@ -71,6 +73,8 @@ ADDED = {
     "xfade-dbl-bottom": "2026-11-26",
     "xfade-chop": "2026-11-26",
     "lvl-52w-s2": "2026-12-20",
+    "bot-gap-score": "2026-12-23",
+    "xfade-score": "2026-12-23",
 }
 
 

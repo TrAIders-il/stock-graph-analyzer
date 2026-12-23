@@ -178,6 +178,10 @@ TRADER_RULES = {
     "sb-mkt": "sb-am-bias, only with QQQ on the trade's side of its open",
     "xfade-dbl-bottom": "extension-fade double bottom, neckline break, 1R target",
     "xfade-chop": "xfade-dbl-bottom, only when 5-min ADX(14) < 20 (a range)",
+    "bot-gap-score": "bot-gap-mgd's entries, sized by the entry score with sector: weak = no "
+                     "trade, medium = $1,000, strong = $2,000",
+    "xfade-score": "xfade-dbl-bottom's entries, sized by the entry score with sector: weak = "
+                   "no trade, medium = $1,000, strong = $2,000",
     "lvl-52w-s2": "fade the stock's 52-week high/low at a round number (inverse ETF at "
                   "the high), stop 2% beyond, trail: breakeven at +1R, then broken levels",
 }

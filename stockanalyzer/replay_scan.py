@@ -42,7 +42,7 @@ _PKG = Path(__file__).resolve().parent
 # cache; presentation code (charting, ui) deliberately does not.
 _ENGINE_SOURCES = ("analysis", "setups", "explain", "verdict", "replay.py", "strategy.py",
                    "virtualbook.py", "manage.py", "db/repositories/trades.py",
-                   "db/sandbox.py")
+                   "db/sandbox.py", "sectors.py", "scored_bots.py")
 
 ALL_BOTS = {key: True for key in replay.BOT_KEYS}
 
@@ -138,6 +138,9 @@ def bar_signals(bar: replay.ReplayBar) -> list[tuple[str, str, float | None]]:
     out += [("rev", d.variant, d.entry) for d in bar.bots.fired_reversals]
     out += [("swing", name, bar.entry) for name in replay.armed_swing_bots(bar)]
     out += [("setups", d.variant, d.entry) for d in bar.bots.fired_setups]
+    entry_of = {bot: (family, entry) for family, bot, entry in out}
+    out += [(entry_of[v.bot.base][0], v.bot.name, entry_of[v.bot.base][1])
+            for v in bar.scored if v.stake and v.bot.base in entry_of]
     return out
 
 
@@ -214,7 +217,8 @@ def scan_day(hist: dict, ticker: str, day) -> DayResult:
     sess = replay.precompute_day(hist["i5"], hist["i30"], hist["daily"], day,
                                  hist["prev_close"].get(day), ticker=ticker,
                                  market_i5=hist.get("market_i5"),
-                                 market_sign=int(hist.get("market_sign", 1)))
+                                 market_sign=int(hist.get("market_sign", 1)),
+                                 sector=hist.get("sector"))
     with tempfile.TemporaryDirectory(prefix="replay-scan-") as tmp:
         db = Path(tmp) / "scan.db"
         try:

@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from stockanalyzer import virtualbook
+from stockanalyzer import scored_bots, sectors, virtualbook
 from stockanalyzer.analysis import asof
 from stockanalyzer.setups import SETUPS, orb, reversal
 from stockanalyzer.setups.base import SetupContext, SetupDecision
@@ -143,6 +143,7 @@ class ReplayBar:
     lost: tuple[tuple[str, int], ...]   # (failed check, weight lost), worst first
     snapshot: dict                      # ready to hand to open_position
     bots: BotVerdicts
+    scored: tuple = ()                  # scored_bots.Verdict per twin whose original fired
 
     @property
     def clock(self) -> str:
@@ -218,7 +219,20 @@ def load_history(ticker: str, provider=None, period: str = INTRADAY_PERIOD) -> d
         prior = longest[asof.naive_dates(longest.index) < day]
         prev_close[day] = float(prior["close"].iloc[-1]) if len(prior) else None
     return {"i5": i5, "i30": i30, "daily": daily, "days": days,
-            "prev_close": prev_close}
+            "prev_close": prev_close, "sector": _sector_legs(ticker, provider, period)}
+
+
+def _sector_legs(ticker: str, provider, period: str) -> dict:
+    """{benchmark: (5-minute bars, daily bars)} for the scored bots. A leg that can't be
+    fetched is left out: the sector then reads 0 points and says "missing"."""
+    legs = {}
+    for name in sectors.BENCHMARKS.get(ticker.upper(), ()):
+        try:
+            legs[name] = (yf_intraday(name, "5m", period),
+                          provider.fetch_cached(name, Timeframe.Y1))
+        except Exception:
+            continue
+    return legs
 
 
 def daily_for_day(daily: dict, day) -> dict:
@@ -417,7 +431,8 @@ def _setup_reads(i5, daily_y1, day, prev_close, sess_full, bars: list,
 
 
 def precompute_day(i5, i30, daily, day, prev_close, ticker: str = "",
-                   progress=None, market_i5=None, market_sign: int = 1) -> ReplaySession:
+                   progress=None, market_i5=None, market_sign: int = 1,
+                   sector: dict | None = None) -> ReplaySession:
     """Walk 09:45 → 15:55 and freeze every bar's decision.
 
     ``progress`` is an optional ``callable(done, total)`` so a UI can show a bar;
@@ -451,6 +466,8 @@ def precompute_day(i5, i30, daily, day, prev_close, ticker: str = "",
 
     bars = _setup_reads(i5, daily.get(Timeframe.Y1), day, prev_close, sess_full, bars,
                         market_i5=market_i5, market_sign=market_sign)
+    bars = [replace(b, scored=scored_bots.replay_verdicts(b, ticker, i5, i30, daily, sector))
+            for b in bars]
     fired = tuple(b.i for b in bars if b.bots.any_fired)
     return ReplaySession(ticker=ticker, day=day, prev_close=prev_close,
                          orange=orange, bars=tuple(bars), session_full=sess_full,
@@ -523,6 +540,11 @@ def _open(trader: str, ticker: str, bar: ReplayBar, db: Path, *, entry: float,
         return virtualbook.open_position(**kw)
 
 
+def _twin(bar: ReplayBar, base: str):
+    """The scored twin of ``base`` that takes a size on this bar, or None."""
+    return next((v for v in bar.scored if v.bot.base == base and v.stake), None)
+
+
 def apply_bar(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict]:
     """Advance the book by one bar: manage → mark → auto-place.
 
@@ -558,6 +580,12 @@ def apply_bar(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict]:
                         entry_rvol=g.rvol)
             if row:
                 events.append({"bar": i, "t": bar.clock, "kind": "open", "row": row})
+                twin = _twin(bar, trader)
+                row = twin and _open(twin.bot.name, tk, bar, db, entry=g.entry, stop=g.stop,
+                                     target=g.target, snap=twin.snapshot(snap), managed=managed,
+                                     entry_rvol=g.rvol, stake=twin.stake)
+                if row:
+                    events.append({"bar": i, "t": bar.clock, "kind": "open", "row": row})
 
     if bots.get("rev"):
         for dec in bar.bots.fired_reversals:
@@ -596,19 +624,23 @@ def apply_setups(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict
         return events
     from stockanalyzer import setup_bots
     for dec in bar.bots.fired_setups:
-        row = _open(dec.variant, sess.ticker, bar, db, entry=dec.entry, stop=dec.stop,
-                    target=dec.target, managed=setup_bots.is_managed(dec),
-                    snap={"setup": dec.setup, "reason": dec.reason,
-                          "fill_bar": bar.t.isoformat()})
+        snap = {"setup": dec.setup, "reason": dec.reason, "fill_bar": bar.t.isoformat()}
+        kw = dict(entry=dec.entry, stop=dec.stop, target=dec.target,
+                  managed=setup_bots.is_managed(dec))
+        row = _open(dec.variant, sess.ticker, bar, db, snap=snap, **kw)
         if not row:
             continue
-        events.append({"bar": i, "t": bar.clock, "kind": "open", "row": row})
-        if dec.filled_intrabar and bar.low <= dec.stop:
-            with book(db) as owner:
-                closed = virtualbook.close_position(row["id"], dec.stop, "stop_hit",
-                                                    now=bar.epoch, user_id=owner)
-            if closed:
-                events.append({"bar": i, "t": bar.clock, "kind": "mark", "row": closed})
+        twin = _twin(bar, dec.variant)
+        rows = [row, twin and _open(twin.bot.name, sess.ticker, bar, db, stake=twin.stake,
+                                    snap=twin.snapshot(snap), **kw)]
+        for row in filter(None, rows):
+            events.append({"bar": i, "t": bar.clock, "kind": "open", "row": row})
+            if dec.filled_intrabar and bar.low <= dec.stop:
+                with book(db) as owner:
+                    closed = virtualbook.close_position(row["id"], dec.stop, "stop_hit",
+                                                        now=bar.epoch, user_id=owner)
+                if closed:
+                    events.append({"bar": i, "t": bar.clock, "kind": "mark", "row": closed})
     return events
 
 
