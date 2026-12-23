@@ -51,7 +51,8 @@ SQLite syntax, over an in-memory copy. Run `schema` for the full column list.
   in the app, so `status = 'open'` does not mean the alert is still running.
 - `events`, `checks`, `signals` — per-trade detail, joined on `trade_id = trades.id`.
 
-`strategy` is the bot; `setup` is the pattern. `r` is the result in units of initial risk,
+`strategy` is the bot; `setup` is the pattern. `r` is the result in units of initial risk
+(like `pnl_*`, after the $5 fee for trades opened since the fee is booked, before it for older ones),
 the fairest way to rank trades with different stops. `mfe_pct` / `mae_pct` are the best and
 worst points reached. Times are New York time; `entry_time` is a 30-minute bucket.
 Anything else saved with a trade: `json_extract(snapshot, '$.key')`.

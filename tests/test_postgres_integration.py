@@ -223,7 +223,7 @@ def test_postgres_trade_query_sources(postgres_database):
     with postgres_database.connect() as conn:
         by_psql = conn.exec_driver_sql(select_sql.replace(":'uname'", "'query-owner'")).scalar_one()
     question = "SELECT ticker, strategy, setup, r, pnl_usd, hold_min FROM closed_trades"
-    expected = [("MU", "sb-mkt", "Silver bullet", 2.0, 40.0, 60)]
+    expected = [("MU", "sb-mkt", "Silver bullet", 1.75, 35.0, 60)]  # net of the $5 fee
     assert tq.build(by_url).execute(question).fetchall() == expected
     assert tq.build(by_psql).execute(question).fetchall() == expected
 
