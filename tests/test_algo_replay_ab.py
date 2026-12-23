@@ -69,12 +69,15 @@ def _cmp(base_trades, change_trades):
                       {("A", "d1"): _day("A", "d1", change_trades)})
 
 
-def test_a_new_losing_setup_fails_on_the_whole_book():
+def test_a_new_losing_setup_is_judged_on_its_own_not_against_the_book():
     cmp_ = _cmp([_trade(r=1.0)],
                 [_trade(r=1.0), _trade(trader="xfade", family="setups", r=-1.0)])
-    assert cmp_["regressions"] == ["whole-book net R fell +1.00 → +0.00"]
-    assert ab.exit_code(cmp_) == 3
-    assert "`xfade` **(added)**" in ab.render(cmp_, _CTX)
+    assert cmp_["regressions"] == [] and ab.exit_code(cmp_) == 1
+    assert cmp_["book"][1]["r"] == 1.0                     # the existing book
+    assert cmp_["added"]["xfade"]["r"] == -1.0
+    report = ab.render(cmp_, _CTX)
+    assert "`xfade` **(added)**" in report
+    assert "## Added bots and setups (judged on their own" in report
 
 
 def test_a_new_winning_setup_is_progress_not_a_regression():
@@ -83,10 +86,12 @@ def test_a_new_winning_setup_is_progress_not_a_regression():
     assert cmp_["regressions"] == [] and ab.exit_code(cmp_) == 1
 
 
-def test_an_existing_bot_losing_net_r_fails_even_if_the_book_grows():
+def test_an_existing_bot_losing_net_r_fails_even_if_an_added_setup_makes_up_for_it():
     cmp_ = _cmp([_trade(r=1.0, t_in="09:50")],
                 [_trade(r=0.5, t_in="10:00"), _trade(trader="new", family="setups", r=3.0)])
-    assert cmp_["regressions"] == ["`bot-gap-fixed` net R fell +1.00 → +0.50"]
+    book, bot = cmp_["regressions"]
+    assert book.startswith("existing-book net R fell +1.00 → +0.50")
+    assert bot.startswith("`bot-gap-fixed` net R fell +1.00 → +0.50")
 
 
 def test_win_pct_may_drop_up_to_five_points_but_not_more():
@@ -100,8 +105,8 @@ def test_win_pct_may_drop_up_to_five_points_but_not_more():
     assert regs == []                                                  # 90% → exactly −5 pts
     much_worse = wins[:15] + [_trade(t_in="11:30", r=20.0)] + [
         _trade(t_in="11:4" + str(i), r=-0.1) for i in range(4)]       # 80%
-    assert _cmp(base, much_worse)["regressions"] == [
-        "`bot-gap-fixed` win % fell 95% → 80% (more than 5 points)"]
+    [reg] = _cmp(base, much_worse)["regressions"]
+    assert reg.startswith("`bot-gap-fixed` win % fell 95% → 80% (more than 5 points)")
 
 
 def test_dropping_a_loser_is_progress_and_dropping_a_winner_fails_on_the_book():
@@ -109,7 +114,8 @@ def test_dropping_a_loser_is_progress_and_dropping_a_winner_fails_on_the_book():
     assert loser["regressions"] == [] and ab.exit_code(loser) == 1
     assert "`rev-a` **(removed)**" in ab.render(loser, _CTX)
     winner = _cmp([_trade(r=1.0), _trade(trader="rev-a", family="rev", r=2.0)], [_trade(r=1.0)])
-    assert winner["regressions"] == ["whole-book net R fell +3.00 → +1.00"]
+    [reg] = winner["regressions"]
+    assert reg.startswith("existing-book net R fell +3.00 → +1.00")
 
 
 def test_report_leads_with_regressions_and_lists_errors():
@@ -117,7 +123,7 @@ def test_report_leads_with_regressions_and_lists_errors():
     change = {("TSLA", "d1"): _day("TSLA", "d1", [_trade(r=-1.0)], error="no session bars")}
     report = ab.render(ab.compare(base, change), _CTX)
     assert report.startswith("# Replay A/B: **REGRESSION")
-    assert "## Regressions (net R + win % rule)" in report
+    assert "## Regressions (net R + win % rule, after the noise check)" in report
     assert "## Errors" in report and "**Whole book**" in report
 
 
@@ -220,3 +226,139 @@ def test_portfolio_step_frees_the_underlying_at_a_setups_exit_bar(tmp_path):
     refused = json.loads(out.read_text())["refused"]
     # 10:15 SNDQ is refused (SNXX held till 10:30); 11:00 SNDQ on the 21st is not
     assert [(t["day"], t["in"]) for t in refused] == [("2026-10-20", "10:15")]
+
+
+# --- noise: shock trades, exceptional days, paired exits -------------------- #
+def _days(per_day: dict, trader="bot-gap-fixed", family="orb", shock_days=()):
+    """{day: R} → rows with one trade a day; days in ``shock_days`` carry a shock."""
+    out = {}
+    for d, r in per_day.items():
+        t = _trade(trader=trader, family=family, r=r)
+        if d in shock_days:
+            t["shock"] = 6.0
+        out[("A", d)] = _day("A", d, [t])
+    return out
+
+
+def test_a_drop_from_one_exceptional_date_is_noise_not_a_regression():
+    base = _days({"d1": 1.0, "d2": 1.0, "d3": 1.0, "d4": 1.0})
+    change = _days({"d1": 1.1, "d2": 1.1, "d3": 1.1, "d4": -3.0})   # one awful day
+    cmp_ = ab.compare(base, change)
+    assert cmp_["regressions"] == [] and ab.exit_code(cmp_) == 1
+    assert any(n.startswith("`bot-gap-fixed` net R fell") and "worst date (d4" in n
+               for n in cmp_["noise"])
+    report = ab.render(cmp_, _CTX)
+    assert report.startswith("# Replay A/B: **TRADES DIFFER, no regression (a noise-driven")
+    assert "## Noise-driven drops (review, not a regression)" in report
+
+
+def test_a_drop_spread_over_many_dates_stays_a_regression():
+    base = _days({f"d{i}": 1.0 for i in range(6)})
+    change = _days({f"d{i}": 0.5 for i in range(6)})
+    cmp_ = ab.compare(base, change)
+    assert cmp_["regressions"] and ab.exit_code(cmp_) == 3
+    assert cmp_["noise"] == []
+
+
+def test_too_few_changed_dates_cannot_excuse_a_drop():
+    cmp_ = ab.compare(_days({"d1": 1.0, "d2": 1.0}), _days({"d1": 1.0, "d2": -2.0}))
+    assert cmp_["regressions"] and cmp_["noise"] == []
+    assert all("too few to call one exceptional" in r for r in cmp_["regressions"])
+
+
+def test_a_drop_made_only_by_a_shock_trade_is_noise():
+    base = _days({"d1": 1.0, "d2": 1.0})
+    change = _days({"d1": 1.0, "d2": -1.0}, shock_days={"d2"})      # flushed through stop
+    cmp_ = ab.compare(base, change)
+    assert cmp_["regressions"] == [] and cmp_["noise"]
+    [s] = cmp_["shocks"]
+    assert (s["day"], s["swing"], s["side"]) == ("d2", 6.0, "change")
+
+
+def _session(day, ranges, jump_at=None, jump=0.0):
+    import pandas as pd
+    idx = pd.date_range(f"{day} 09:30", periods=len(ranges), freq="5min",
+                        tz="America/New_York")
+    o = pd.Series(100.0, index=idx)
+    h = o + pd.Series(ranges, index=idx) / 2
+    lo = o - pd.Series(ranges, index=idx) / 2
+    if jump_at is not None:
+        lo.iloc[jump_at] -= jump
+    return pd.DataFrame({"open": o, "high": h, "low": lo, "close": o, "volume": 1.0})
+
+
+def test_shock_windows_need_both_the_size_and_the_surprise():
+    quiet = _session("2026-10-20", [0.5] * 20)
+    assert ab.shock_windows(quiet) == []
+    flush = _session("2026-10-20", [0.5] * 20, jump_at=6, jump=4.5)   # ~4.75 % in 10 min
+    wins = ab.shock_windows(flush)
+    assert [w[:2] for w in wins] == [("09:55", "10:00"), ("10:00", "10:05")]
+    assert all(w[2] >= ab.SHOCK_PCT for w in wins)
+    wild = _session("2026-10-20", [3.0] * 20, jump_at=6, jump=1.5)    # 4.5 % but 1.5× normal
+    assert ab.shock_windows(wild) == []
+
+
+def test_mark_shocks_flags_only_trades_that_held_through_the_window():
+    frame = _session("2026-10-20", [0.5] * 40, jump_at=10, jump=5.0)  # 10:20 flush
+    held = {**_trade(t_in="10:00"), "out": "10:40"}
+    before = {**_trade(t_in="09:35"), "out": "10:05"}
+    after = {**_trade(t_in="11:00"), "out": "11:30"}
+    rows = {("A", "2026-10-20"): _day("A", "2026-10-20", [held, before, after])}
+    assert ab.mark_shocks(rows, {"A": frame}) == 1
+    assert held["shock"] >= ab.SHOCK_PCT
+    assert "shock" not in before and "shock" not in after
+
+
+def _exit_rows(fixed, runner):
+    """Two variants on the same entries: {day: (fixed R, runner R)}."""
+    out = {}
+    for d in fixed:
+        t = dict(_trade(trader="xfade-dbl-bottom", family="setups", r=fixed[d]), stop=99.0)
+        u = dict(_trade(trader="xfade-run", family="setups", r=runner[d]), stop=99.0)
+        out[("A", d)] = _day("A", d, [t, u])
+    return out
+
+
+def test_paired_exit_compares_the_added_variant_with_its_control():
+    days = [f"2026-10-{i:02d}" for i in range(1, 21)]
+    base = {k: {**r, "trades": [t for t in r["trades"] if t["trader"] != "xfade-run"]}
+            for k, r in _exit_rows({d: 1.0 for d in days}, {d: 1.0 for d in days}).items()}
+    # one huge trend day, flat elsewhere: not a measured difference
+    one_day = _exit_rows({d: 1.0 for d in days}, {d: 9.0 if d == days[5] else 1.0
+                                                 for d in days})
+    [x] = ab.compare(base, one_day)["paired"]
+    assert (x["variant"], x["control"], x["pairs"], x["dates"]) == (
+        "xfade-run", "xfade-dbl-bottom", 20, 20)
+    assert x["delta"] == 8.0 and x["no_best"] == 0.0
+    assert x["reading"] == "no measured difference"
+    # better on every date
+    steady = _exit_rows({d: 1.0 for d in days},
+                        {d: 1.2 + 0.05 * (i % 3) for i, d in enumerate(days)})
+    [y] = ab.compare(base, steady)["paired"]
+    assert y["t"] > 2 and y["p"] < 0.05 and y["reading"] == "better"
+
+
+def test_paired_exit_uses_every_entry_before_the_linked_step():
+    days = [f"2026-10-{i:02d}" for i in range(1, 6)]
+    raw = _exit_rows({d: 1.0 for d in days}, {d: 2.0 for d in days})
+    linked = {k: {**r, "trades": [t for t in r["trades"]
+                                  if not (k[1] == days[0] and t["trader"] == "xfade-run")]}
+              for k, r in raw.items()}
+    base = {k: {**r, "trades": [t for t in r["trades"] if t["trader"] != "xfade-run"]}
+            for k, r in raw.items()}
+    [x] = ab.compare(base, linked, raw_change=raw)["paired"]
+    assert x["pairs"] == 5                                   # the refused one included
+    assert ab.compare(base, linked)["added"]["xfade-run"]["n"] == 4
+
+
+def test_a_swing_that_is_normal_for_its_clock_is_not_a_shock():
+    flush = _session("2026-10-20", [0.5] * 20, jump_at=1, jump=4.5)    # 09:35 churn
+    assert ab.shock_windows(flush)                                     # vs the session
+    usual = {"09:35": 4.0, "09:40": 4.0}                               # the open is like that
+    assert ab.shock_windows(flush, usual) == []
+    import pandas as pd
+    days = [_session(f"2026-10-{d:02d}", [0.5] * 20, jump_at=1, jump=4.5) for d in (14, 15, 16)]
+    frame = pd.concat(days + [flush])
+    t = {**_trade(t_in="09:35"), "out": "10:00"}
+    rows = {("A", "2026-10-20"): _day("A", "2026-10-20", [t])}
+    assert ab.mark_shocks(rows, {"A": frame}) == 0 and "shock" not in t
