@@ -519,6 +519,14 @@ def main() -> int:
                 algo_change = True
                 reasons.append("Real-history trades differ for existing bots/setups: "
                                + ", ".join(f"`{b}`" for b in moved) + ".")
+            if history.get("noise"):
+                reasons.append("Real-history drop that does not survive the noise check "
+                               "(review, not a regression): " + "; ".join(history["noise"]) + ".")
+            for x in history.get("paired") or []:
+                reasons.append(f"Added `{x['variant']}` vs `{x['control']}` on the same "
+                               f"entries: Δ {x['delta']:+.2f} R over {x['pairs']} pairs / "
+                               f"{x['dates']} dates (t {x['t']}, p {x['p']}): "
+                               f"{x['reading']}.")
 
         ctx = {"base": base, "merge_base": merge_base, "branch": git("branch", "--show-current", cwd=root)
                or "detached", "confirmed": args.confirmed_algo_change, "static": static,
