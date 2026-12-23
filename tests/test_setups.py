@@ -138,7 +138,8 @@ def test_silver_bullet_cancels_an_order_unfilled_by_10_30():
 
 
 def test_double_bottom_buys_the_neckline_break_with_a_1r_target():
-    [t] = harness.run_day(_hist(_db_session()), 1, _db())
+    # its 1.3% target is under the cost gate, so ask for the raw setup
+    [t] = harness.run_day(_hist(_db_session()), 1, _db(), cost_gate=False)
     assert t["t"] == "11:30"
     assert t["entry"] == pytest.approx(98.2)
     assert t["stop"] == pytest.approx(97.0 * (1 - STOP_BUFFER), abs=1e-4)
@@ -153,7 +154,7 @@ def test_future_bars_never_change_the_entry():
     """Garbage after the fire bar must not move when or where a setup fires; the
     daily row for today (unknown at the open) must not reach the bias either."""
     for session, variants in ((_sb_session(), _sb()), (_db_session(), _db())):
-        [base] = harness.run_day(_hist(session), 1, variants)
+        [base] = harness.run_day(_hist(session), 1, variants, cost_gate=False)
         j = list(session.index.strftime("%H:%M")).index(base["t"])
         noisy = session.copy()
         rng = np.random.default_rng(0)
@@ -161,7 +162,7 @@ def test_future_bars_never_change_the_entry():
         crash_today = pd.concat([_daily(), pd.DataFrame(
             {"open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0},
             index=[pd.Timestamp(DAY)])])
-        [other] = harness.run_day(_hist(noisy, crash_today), 1, variants)
+        [other] = harness.run_day(_hist(noisy, crash_today), 1, variants, cost_gate=False)
         for key in ("t", "entry", "stop", "target"):
             assert other[key] == base[key]
 
@@ -175,9 +176,14 @@ def test_a_resting_order_stopped_on_its_fill_bar_is_a_full_loss():
     assert out["status"] == "stop" and out["gross_r"] == -1.0
 
 
+def test_the_cost_gate_passes_over_a_target_the_fee_eats():
+    """The double bottom's 1.3% target pays $13 on $1,000, $8 after the $5 fee."""
+    assert harness.run_day(_hist(_db_session()), 1, _db()) == []
+
+
 def test_random_entry_null_is_seeded_and_keeps_the_geometry():
     hist = _hist(_db_session())
-    trades = pd.DataFrame(harness.run_day(hist, 1, _db(), ticker="X"))
+    trades = pd.DataFrame(harness.run_day(hist, 1, _db(), ticker="X", cost_gate=False))
     a = harness.random_entry_null({"X": hist}, trades, reps=5)
     b = harness.random_entry_null({"X": hist}, trades, reps=5)
     assert len(a) == 5 and (a == b).all()

@@ -112,6 +112,7 @@ again without materially more data:**
 | H18 | **Reversal stops sit inside the noise; a volatility stop plus a morning-only window turns the family**. | 2026-11-10, in-sample: median stop 0.6 of a 5-min bar range; entries before 11:00 +23.4 R (18) vs −7.3 R after (19) for `rev-strong-touch`. | **Collecting**: `rev-trend-vol`, `rev-strong-vol` in `REVERSAL_VARIANTS`, live bots since 2026-11-25. | Sessions after 2026-10-30: > 0 net of cost at ≥ 30 dates each. Kill a twin that is ≤ 0 there; its original (`rev-trend-confirm` / `rev-strong-touch`) is the control. Distinct from the fixed 0.5% / 1.0% stops in Ruled out. |
 | H19 | **Gap-fill reclaim (`gfr-2r`)**: after a ≥ +2% gap, a fill that holds the prior close and reclaims VWAP is support (Murphy ch. 4, role reversal). | 2026-11-29 screen, 18 tech tickers: latest 40 sessions +0.45 R (26 trades / 12 days, both halves > 0, null p < 0.005) but < 0 on ARM, LRCX, NBIS; holdout (20 before) −0.12 R (9 / 7). 11-27 alone is +10.7 R of +10.5 R over 60 sessions. **Failed its rule.** | **Backtest-only** (not in `LIVE_VARIANTS`). | Harness on sessions after 2026-11-27 only: keep if > 0 at ≥ 30 distinct dates and still > 0 without the best date; kill if ≤ 0 there. A sector-breadth filter (≥ 4 names firing the same morning) is a new variant, pre-registered before it is run. |
 | H20 | **Fading a 52-week (or all-time) high/low that sits at a round number works intraday**: entry 0.2% before the zone with no confirmation, stop 2% beyond it, breakeven at +1R, then trail beyond each broken support/resistance + 0.3% (`52w-s2-broken`). | 2026-12-20: last month ANT/SNDK/NVDA 10 trades / 9 days, +0.44 R net, 70% win; 10 large caps × 60 sessions 17 / 16 days, +0.22 R; both beat a same-day random-entry null (p ≤ 0.015). Small n; the shorts had a falling market behind them; 10 of the 17 large-cap trades are AAPL. | **Collecting live**: setup `level_fade`, bot `lvl-52w-s2` (paper, `LIVE_VARIANTS`) since 2026-12-21; screen in `algolab/screens/level_fade_2026_12_20/`. |  Sessions after 2026-12-18 only, rules unchanged: keep if > 0 at ≥ 30 distinct days, > 0 without the best day, null p < 0.05; check long and short apart. Kill if ≤ 0. |
+| H21 | **Sizing a day trade by an entry score with the sector's push in it beats a flat $1,000** (`bot-gap-score`, `xfade-score`: weak = skip, medium $1,000, strong $2,000). | 2026-12-23 first look, 60 sessions, six tickers: no support. `xfade`: strong −0.16 R (32) vs weak −0.17 (42), p 0.38; gap: strong −0.30 (9) vs weak +0.11 (5), p 0.90, 10 days. | Open: collecting on paper from 2026-12-23. | Live entries after 2026-12-23, against the original on the same entries, in R and in $ per $1,000 invested. After 43 sessions: keep only if strong beats weak by a day-clustered interval clear of 0; drop if strong ≤ weak on ≥ 30 distinct days. |
 
 (H7 is reserved for the `rev-gapfill` proposal in `docs/plans/2026-10-21-sndk-snapshot-review.md`.)
 
@@ -1035,3 +1036,79 @@ line for bots that no longer trade.
 by its switch history, a bot that was switched off for part of the period simply has
 fewer sessions; it is not penalised. The full history, retired bots included, is
 still what `algolab/analyze.py` reports, so old learnings can be re-checked.
+
+### 2026-12-23 — two scored twins with a sector signal: `bot-gap-score`, `xfade-score` (`[ALGO]`)
+
+**What:** a scored copy beside `bot-gap-mgd` and `xfade-dbl-bottom`: same entry, stop, target
+and exit, judged once when the original opens. Weak score = no trade, medium = $1,000,
+strong = $2,000. Score = the swing score's market checks (`scored_bots.conditions_at`) plus
+the sector's push, −8 to +8 points (`sectors.read`: SOXX for NVDA/AMD/MU/INTC/SNDK,
+CRWV + IREN for NBIS; ETFs through their link, sign flipped for inverse funds). No other bot,
+the swing score or the radar signals change. Missing sector data = 0 points.
+
+**Why:** the owner's idea: a sector pushing the trade's way should count about as much as
+ADX, more when the push is stronger.
+
+**Evidence (`algolab/screens/sector_weight_2026_12_23/ab.py`):** none in favour yet, see H21.
+Cut-offs came from how scores are spread, before any result was seen; do not refit them on
+these 60 sessions.
+
+**Traps found on the way:**
+- The app's swing score is capped at 40 when the swing target is under 3%. That is about half
+  of all day-trade entries, so it can't size a day trade as it is.
+- A resting order fills inside a bar. Scoring that bar, or the 30-minute bar around it, sizes
+  trades on their own first move. Only bars closed before the entry count.
+
+**How we'll know:** H21's row. Compare in R and per $1,000 invested; total dollars mix the
+score's skill with the doubled stake.
+
+---
+
+### 2026-12-23 — a bot enters only when the target pays for the $5 fee; P&L net of the fee (ALGORITHM CHANGE)
+
+**What:** the owner pays $2.50 per order, $5 per round trip, whatever the size, and wants
+no trade whose profit at target is not meaningful after it. `costs.entry_check`: the
+profit at target minus $5 must be at least 2× the fee (`MIN_NET_TO_FEE`), i.e. ≥ $15
+gross / $10 net, a target ≥ 1.5% away on the $1,000 stake. Enforced for every bot in
+`virtualbook.open_position` (app, radar worker, replay); a refusal does not use up the
+bot's one entry of the day. The setups harness (`--no-cost-gate` for the raw edge),
+`daytrade_backtest.py`'s reversal sweep and the broker router (on the real order's
+size) apply it too. Manual buys are warned, never refused. `trades.fee_usd` (Alembic
+`20261223_01`) records the fee and booked P&L ($ and %) is net of it; rows opened before
+keep fee 0 and their gross P&L. `ACCOUNT_FEE` goes from $3 to $5.
+
+**The 2× was set before any result was seen**, not tuned. Minimums on the same data
+(setups harness, 12 tickers, ~60 sessions to 2026-12-22, $1,000 stake, after the fee;
+no linked-ticker rule):
+
+| Minimum net / fee | Trades | Total $ | $ / trade |
+|---|---|---|---|
+| no gate | 380 | −1,579 | −4.16 |
+| 0× | 337 | −1,326 | −3.94 |
+| 1× | 238 | −846 | −3.56 |
+| **2×** | **171** | **−631** | **−3.69** |
+| 3× | 124 | −540 | −4.36 |
+| 4× | 98 | −322 | −3.28 |
+
+**Read this honestly:** the gate loses less mostly by trading less. The average trade
+barely moves, so it is a cost filter, not an edge. After a $5 fee every setup but the
+backtest-only `gfr-2r` (22 trades, +$5.12 each) loses money on that sample.
+
+**Real-history A/B** (algo-gate `fast`: SNXX SNDQ NBIZ NBIS, 2026-09-30 → 12-22): 144 →
+113 trades, whole book −13.58 → −9.22 R. Only the double bottom changes, because its 1R
+target is often under 1.5%: `xfade-dbl-bottom` 77 → 51 trades, −1.60 → +3.42 R;
+`xfade-chop` 21 → 16 trades, **+0.61 → −0.05 R, a regression under the owner's per-bot
+rule** (5 trades). R there leaves the $5 out; with it, `xfade-chop` goes −$110 → −$87.
+Frozen probes and the walk-forward backtest: identical.
+
+**For the loop:** H8 and H15 now collect only double bottoms with a ≥ 1.5% target; judge
+them on sessions after this change apart from earlier ones. Never pool `pnl_usd` /
+`pnl_pct` of rows with `fee_usd` 0 and 5 without putting them on one basis.
+
+**Not changed:** exits. The +1R "breakeven" stop still covers only the $0.02 spread, so
+a breakeven exit now books about −$5. `level_fade` has a nominal 10R target (its trail
+exits), so the gate never binds there.
+
+**How we'll know:** on sessions after 2026-12-23, `$ / trade` of the bots' net P&L beats
+the harness's `--no-cost-gate` run of the same sessions at ≥ 100 distinct ideas. If the
+refused trades would have made money after the fee there, lower or drop the minimum.

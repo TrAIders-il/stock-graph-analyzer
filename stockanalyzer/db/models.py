@@ -319,6 +319,8 @@ class Trade(Base):
     managed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     entry_rvol: Mapped[float | None] = mapped_column(Float)
     hold_weekend: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Round-trip broker fee charged to this trade's P&L; 0 = opened before fees were booked.
+    fee_usd: Mapped[float] = mapped_column(Float, default=0, server_default="0", nullable=False)
 
 
 class TradeEvent(Base):
