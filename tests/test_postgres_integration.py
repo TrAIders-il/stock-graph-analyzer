@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 
 import pandas as pd
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from scripts import archive_bars
 from stockanalyzer.auth import AuthError, AuthService
 from stockanalyzer.db.models import Base
+from stockanalyzer.db.repositories.bar_archive import BarArchiveRepository
 from stockanalyzer.db.repositories.ohlcv import OhlcvRepository
 from stockanalyzer.db.repositories.rate_limits import RateLimitRepository
 from stockanalyzer.db.repositories.trades import TradeRepository
@@ -56,6 +59,24 @@ def test_postgres_concurrent_failed_logins_lock_account(postgres_database):
         list(pool.map(fail_login, range(5)))
     with pytest.raises(AuthError):
         service.authenticate("lock-owner", "correct horse battery staple")
+
+
+def test_postgres_bar_archive_saves_exports_and_imports(postgres_database, tmp_path):
+    repo = BarArchiveRepository()
+    index = pd.date_range("2026-03-02 14:30", periods=1500, freq="5min", tz="UTC")
+    bars = pd.DataFrame({c: 100 / 3 for c in ("open", "high", "low", "close", "volume")},
+                        index=index)
+    through = date(2026, 3, 7)
+    for _ in range(2):                          # the second save updates, not duplicates
+        repo.save("SNDK", bars, first_available=index[0].date(), covered_through=through)
+    assert repo.totals() == {"SNDK": 1500}
+    archive_bars.export(repo, tmp_path)
+    repo.save("SNDK", bars.iloc[:10] * 8, first_available=index[0].date(),
+              covered_through=date(2026, 3, 2), replace=True)
+    assert archive_bars.import_(repo, tmp_path)
+    pd.testing.assert_frame_equal(repo.load("SNDK"), bars, check_freq=False,
+                                  check_index_type=False)
+    assert repo.states()["SNDK"]["covered_through"] == through
 
 
 def test_postgres_prevents_duplicate_active_positions(postgres_database):

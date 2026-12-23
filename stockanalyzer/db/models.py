@@ -164,6 +164,34 @@ class OhlcvBar(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class ArchivedBar(Base):
+    """One finished intraday bar, kept for good (research and backtests only).
+
+    ``ohlcv_bars`` is a rolling cache that drops bars as they age; this table is the
+    long history. Prices are split-adjusted; the app and the bots never read it."""
+    __tablename__ = "archived_bars"
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ticker: Mapped[str] = mapped_column(String(32), primary_key=True)
+    interval: Mapped[str] = mapped_column(String(8), primary_key=True)
+    bar_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    open: Mapped[float] = mapped_column(Float, nullable=False)
+    high: Mapped[float] = mapped_column(Float, nullable=False)
+    low: Mapped[float] = mapped_column(Float, nullable=False)
+    close: Mapped[float] = mapped_column(Float, nullable=False)
+    volume: Mapped[float] = mapped_column(Float, default=0, nullable=False)
+
+
+class BarArchiveState(Base):
+    """How far one ticker's archive has got, so a saved range is never requested again."""
+    __tablename__ = "bar_archive_state"
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ticker: Mapped[str] = mapped_column(String(32), primary_key=True)
+    interval: Mapped[str] = mapped_column(String(8), primary_key=True)
+    first_available: Mapped[date] = mapped_column(Date, nullable=False)
+    covered_through: Mapped[date | None] = mapped_column(Date)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
 class ApiCacheEntry(Base):
     __tablename__ = "api_cache_entries"
     cache_key: Mapped[str] = mapped_column(String(255), primary_key=True)

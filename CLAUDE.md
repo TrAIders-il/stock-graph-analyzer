@@ -9,6 +9,8 @@ call is scoped by a keyword-only `user_id`. Indicators are hand-rolled in
 `stockanalyzer/analysis/indicators.py`.
 Intraday setups live one per file in `stockanalyzer/setups/`; to add one from an
 idea, use the `setup-lab` skill (`.claude/skills/setup-lab/SKILL.md`).
+Years of 5-minute bars for research live in a separate archive database: skill
+`bar-archive` (`.claude/skills/bar-archive/SKILL.md`). The app and bots never read it.
 
 ## Brokers
 
