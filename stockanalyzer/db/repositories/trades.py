@@ -61,7 +61,7 @@ def _dict(row: Trade) -> dict:
         "init_stop": row.init_stop, "mfe_pct": row.mfe_pct,
         "mae_pct": row.mae_pct, "stop_moves": row.stop_moves,
         "managed": row.managed, "entry_rvol": row.entry_rvol,
-        "hold_weekend": row.hold_weekend,
+        "hold_weekend": row.hold_weekend, "fee_usd": row.fee_usd,
     }
 
 
@@ -167,6 +167,7 @@ class TradeRepository:
                 managed=bool(trade.get("managed", False)),
                 entry_rvol=trade.get("entry_rvol"),
                 hold_weekend=bool(trade.get("hold_weekend", False)),
+                fee_usd=float(trade.get("fee_usd", 0.0) or 0.0),
             )
             session.add(row)
             for timeframe, info in (snapshot.get("timeframes") or {}).items():
@@ -214,13 +215,17 @@ class TradeRepository:
     @staticmethod
     def _finish(row: Trade, exit_price: float | None, reason: str, now: float,
                 spread: float = 0.0) -> None:
+        """Close ``row``. ``exit_price`` stays the fill price; P&L ($ and %) is net of
+        the row's round-trip fee (0 on rows opened before fees were booked)."""
         row.status = "closed"; row.close_reason = reason; row.closed_ts = now
         row.closed = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
         if exit_price is not None:
             adjusted = float(exit_price) - spread
             row.exit_price = round(adjusted, 4)
-            row.pnl_pct = round((adjusted / row.entry - 1) * 100, 2)
-            row.pnl_usd = round((adjusted - row.entry) * row.shares, 2)
+            fee = row.fee_usd or 0.0
+            fee_pct = fee / row.stake * 100 if row.stake else 0.0
+            row.pnl_pct = round((adjusted / row.entry - 1) * 100 - fee_pct, 2)
+            row.pnl_usd = round((adjusted - row.entry) * row.shares - fee, 2)
 
     def mark(self, user_id: str, ticker: str, price: float,
              now: float | None = None) -> list[dict]:

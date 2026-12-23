@@ -20,8 +20,8 @@ from typing import Callable, Iterator, Protocol
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from stockanalyzer import (session as market_session, setup_bots, swingwatch,
-                           virtualbook, workerstatus)
+from stockanalyzer import (scored_bots, session as market_session, setup_bots,
+                           swingwatch, virtualbook, workerstatus)
 from stockanalyzer.setups import orb, reversal
 from stockanalyzer.analysis.daycard import _intraday_frame, build_day_card
 from stockanalyzer.data.schema import Timeframe
@@ -368,6 +368,26 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
                 )
                 if trade is not None:
                     opened.append(trade)
+            twin = (scored_bots.live_verdict("bot-gap-mgd", ticker, reports, user_id, asof)
+                    if opened else None)
+            if twin is not None:
+                trade = _open_position(
+                    user_id,
+                    ticker=ticker,
+                    trader=twin.bot.name,
+                    entry=decision.entry,
+                    stop=decision.stop,
+                    target=decision.target,
+                    kind="immediate",
+                    horizon_days=1,
+                    stake=twin.stake,
+                    managed=True,
+                    entry_rvol=decision.rvol,
+                    init_stop=decision.stop,
+                    snapshot=twin.snapshot(_gap_snapshot(orange, decision)),
+                )
+                if trade is not None:
+                    opened.append(trade)
 
     if not getattr(plan, "actionable", True) or _is_extended(plan):
         return opened
@@ -489,6 +509,29 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
             horizon_days=1,
             managed=setup_bots.is_managed(decision),
             snapshot=setup_bots.snapshot(decision, ctx.asof),
+        )
+        if trade is None:
+            continue
+        opened.append(trade)
+        if setup_bots.stopped_on_fill(decision, ctx):
+            virtualbook.close_position(trade["id"], decision.stop, "stop_hit",
+                                       user_id=user_id)
+        # ctx.asof is the fill bar's start: score only what was known before the fill
+        twin = scored_bots.live_verdict(decision.variant, ticker, reports, user_id, ctx.asof)
+        if twin is None:
+            continue
+        trade = _open_position(
+            user_id,
+            ticker=ticker,
+            trader=twin.bot.name,
+            entry=decision.entry,
+            stop=decision.stop,
+            target=decision.target,
+            kind="immediate",
+            horizon_days=1,
+            stake=twin.stake,
+            managed=setup_bots.is_managed(decision),
+            snapshot=twin.snapshot(setup_bots.snapshot(decision, ctx.asof)),
         )
         if trade is None:
             continue
@@ -628,7 +671,13 @@ def main(argv: list[str] | None = None) -> int:
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    return run_forever()
+    # Read-only broker status for the Broker page, on its own thread beside the radar
+    # loop: it never touches the book, and a slow or unreachable gateway never delays
+    # a radar cycle. It stops when run_forever returns.
+    from stockanalyzer.brokers.poller import poller_thread
+
+    with poller_thread(threading.Event()):
+        return run_forever()
 
 
 if __name__ == "__main__":

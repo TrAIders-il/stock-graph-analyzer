@@ -24,9 +24,10 @@ def _no_etf_name_lookup(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_setup_bot_network(monkeypatch):
     """The live setup bots read QQQ and fund names from the network; tests never do."""
-    from stockanalyzer import setup_bots
+    from stockanalyzer import sectors, setup_bots
     monkeypatch.setattr(setup_bots, "market_frame", lambda *a, **k: None)
     monkeypatch.setattr(setup_bots, "market_sign", lambda ticker: 1)
+    monkeypatch.setattr(sectors, "_frames", lambda *a, **k: None)
 
 
 @pytest.fixture()

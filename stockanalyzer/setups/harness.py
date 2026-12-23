@@ -23,7 +23,7 @@ import argparse
 import numpy as np
 import pandas as pd
 
-from stockanalyzer import replay
+from stockanalyzer import costs, replay
 from stockanalyzer.analysis import asof
 from stockanalyzer.data.market_session import regular_bars, regular_slots
 from stockanalyzer.data.schema import Timeframe
@@ -156,8 +156,10 @@ def _exit_time(rest: pd.DataFrame, stop: float, target: float) -> str | None:
 
 
 def run_day(hist: dict, i: int, variants: list[tuple], spread: float = SPREAD_PER_SHARE,
-            ticker: str = "") -> list[dict]:
-    """Step one session bar by bar; the first fire per (setup, variant) is a trade."""
+            ticker: str = "", cost_gate: bool = True) -> list[dict]:
+    """Step one session bar by bar; the first fire per (setup, variant) that is worth
+    its broker fee on the book's stake (``costs.entry_check``, as live) is a trade.
+    ``cost_gate=False`` takes every first fire: the setup's raw edge."""
     i5, days = hist["i5"], hist["days"]
     day = days[i]
     allbars = asof.day_bars(i5, day)
@@ -188,7 +190,8 @@ def run_day(hist: dict, i: int, variants: list[tuple], spread: float = SPREAD_PE
                                "ref_daily": ref[1], "ref_leverage": ref[2]}))
         for mod, cfg in list(pending):
             dec = mod.signal(ctx, cfg)
-            if dec.fired:
+            if dec.fired and (not cost_gate or costs.entry_check(
+                    dec.entry, dec.stop, dec.target).ok):
                 # a setup with its own exit (level_fade's trail) judges itself
                 outcome = (mod.judge_trade(dec, sess, j, cfg, spread)
                            if hasattr(mod, "judge_trade") else judge(dec, sess, j, spread))
@@ -201,14 +204,14 @@ def run_day(hist: dict, i: int, variants: list[tuple], spread: float = SPREAD_PE
 
 
 def run(histories: dict, variants: list[tuple], days: int = 40, offset: int = 0,
-        spread: float = SPREAD_PER_SHARE) -> pd.DataFrame:
+        spread: float = SPREAD_PER_SHARE, cost_gate: bool = True) -> pd.DataFrame:
     """Trades for the ``days`` sessions ending ``offset`` sessions before the latest."""
     rows = []
     for tk, hist in histories.items():
         n = len(hist["days"])
         hi = n - offset
         for i in range(max(0, hi - days), hi):
-            rows += run_day(hist, i, variants, spread, ticker=tk)
+            rows += run_day(hist, i, variants, spread, ticker=tk, cost_gate=cost_gate)
     return pd.DataFrame(rows)
 
 
@@ -285,6 +288,8 @@ def main(argv=None) -> None:
     ap.add_argument("--offset", type=int, default=0,
                     help="skip this many most recent sessions (holdout windows)")
     ap.add_argument("--spread", type=float, default=SPREAD_PER_SHARE)
+    ap.add_argument("--no-cost-gate", action="store_true",
+                    help="keep fires whose target doesn't pay for the broker fee")
     ap.add_argument("--trades", action="store_true", help="list every trade")
     ap.add_argument("--link", action="append", default=[], metavar="ETF=STOCK:LEV",
                     help="an ETF's underlying when its fund name doesn't say, e.g. "
@@ -324,7 +329,8 @@ def main(argv=None) -> None:
             continue
         histories[tk] = hist
 
-    trades = run(histories, variants, a.days, a.offset, a.spread)
+    trades = run(histories, variants, a.days, a.offset, a.spread,
+                 cost_gate=not a.no_cost_gate)
     if trades.empty:
         print("no trades")
         return

@@ -22,9 +22,10 @@ from __future__ import annotations
 import time
 import uuid
 
+from . import costs
 from .db.repositories.trades import TradeRepository, _agg, trade_stats
 
-STAKE_USD = 1000.0
+STAKE_USD = costs.STAKE_USD
 
 _REPOSITORY = TradeRepository()
 
@@ -78,8 +79,14 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
                   stake: float = STAKE_USD, snapshot: dict | None = None,
                   managed: bool = False, hold_weekend: bool = False,
                   entry_rvol: float | None = None, init_stop: float | None = None,
-                  now: float | None = None, user_id: str) -> dict:
+                  now: float | None = None, user_id: str) -> dict | None:
     """Open a virtual position (or a pending breakout order).
+
+    A bot's trade must be worth its fee: when the profit at target after the
+    round-trip fee is too small (``costs.entry_check``) nothing is opened and None is
+    returned. The bot is not used up for the day; a later, better entry may pass.
+    A person (``HUMAN_TRADERS``) is never refused. Every position carries the fee
+    (``fee_usd``), and its P&L is net of it.
 
     ``snapshot`` carries the full decision context — signals, indicators,
     verdict, swing checks, recommendation — stored in normalized DB tables
@@ -89,6 +96,9 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
     now = now or time.time()
     status = "pending" if (kind == "breakout_wait" and trigger) else "open"
     stake = float(stake) if stake and stake > 0 else STAKE_USD
+    if (trader not in HUMAN_TRADERS
+            and not costs.entry_check(entry, stop, target, stake).ok):
+        return None
     trade = dict(
         id=uuid.uuid4().hex[:10], ticker=ticker.upper(), trader=trader,
         status=status, kind=kind,
@@ -104,7 +114,7 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
         init_stop=round(float(init_stop if init_stop is not None else stop), 4),
         snapshot=snapshot or {},
         exit_price=None, close_reason=None, closed=None,
-        pnl_pct=0.0, pnl_usd=0.0,
+        pnl_pct=0.0, pnl_usd=0.0, fee_usd=costs.ACCOUNT_FEE,
     )
     _REPOSITORY.insert(_owner(user_id), trade, context=snapshot)
     return trade
@@ -168,6 +178,10 @@ TRADER_RULES = {
     "sb-mkt": "sb-am-bias, only with QQQ on the trade's side of its open",
     "xfade-dbl-bottom": "extension-fade double bottom, neckline break, 1R target",
     "xfade-chop": "xfade-dbl-bottom, only when 5-min ADX(14) < 20 (a range)",
+    "bot-gap-score": "bot-gap-mgd's entries, sized by the entry score with sector: weak = no "
+                     "trade, medium = $1,000, strong = $2,000",
+    "xfade-score": "xfade-dbl-bottom's entries, sized by the entry score with sector: weak = "
+                   "no trade, medium = $1,000, strong = $2,000",
     "lvl-52w-s2": "fade the stock's 52-week high/low at a round number (inverse ETF at "
                   "the high), stop 2% beyond, trail: breakeven at +1R, then broken levels",
 }
@@ -181,12 +195,14 @@ def _month(ts) -> str:
 
 
 def unrealized_usd(position: dict, price: float | None) -> float | None:
-    """Mark-to-market $ of an OPEN position; None when unpriced or not open.
+    """Mark-to-market $ of an OPEN position, after its round-trip fee; None when
+    unpriced or not open.
 
     Pending (armed) orders hold no shares yet, so they carry no unrealized P&L."""
     if position.get("status") != "open" or not price:
         return None
-    return round((price - position["entry"]) * position["shares"], 2)
+    return round((price - position["entry"]) * position["shares"]
+                 - (position.get("fee_usd") or 0.0), 2)
 
 
 def bot_report(positions: list[dict], prices: dict[str, float] | None = None) -> dict:

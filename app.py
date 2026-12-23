@@ -338,8 +338,8 @@ import plotly.graph_objects as go
 
 import replay_page
 import ui_common
-from stockanalyzer import (bot_switches, papertrade, replay, session, setup_bots,
-                           swingwatch, traders, virtualbook, watchlist)
+from stockanalyzer import (bot_switches, costs, papertrade, replay, scored_bots, session,
+                           setup_bots, swingwatch, traders, virtualbook, watchlist)
 from stockanalyzer.user_management import UserManagementService
 from stockanalyzer.db.repositories.analysis_history import AnalysisHistoryRepository
 from stockanalyzer.setups import reversal
@@ -361,6 +361,7 @@ from stockanalyzer.live_events import LiveState, diff_states
 from stockanalyzer.pipeline import analyze_ticker, prefetch
 from stockanalyzer.strategy import Strategy, SwingPace
 from stockanalyzer.ui.history import render_history
+from stockanalyzer.ui.broker import render_broker
 from stockanalyzer.ui.info import render_background, render_info, status_text
 from stockanalyzer.version import release as _release
 from stockanalyzer.verdict.aggregate import build_verdict
@@ -465,6 +466,7 @@ _NAV = [
     ("history", "History", "Every analysis you have run"),
     ("info", "Info", "Version, the background worker, every trader "
                      "(day trade / long term) and their on/off switches"),
+    ("broker", "Broker", "Connect a broker account (IBKR) and link bots to it"),
 ]
 _PAGES = {page for page, _, _ in _NAV} | {"users"}
 
@@ -591,6 +593,9 @@ def _page(mode, prefer, usecase, strategy, pace, uploaded, live_on, buy_price) -
     ss = st.session_state
     if ss.page == "info":
         render_info(st.session_state.auth_user_id)
+        return
+    if ss.page == "broker":
+        render_broker(ss.auth_user_id, is_admin=bool(ss.get("auth_is_admin")))
         return
     if ss.page == "movers":
         _movers_page()
@@ -900,6 +905,15 @@ def _virtual_buy_button(plan, ticker: str, key_suffix: str = "",
             st.caption(f"Aim **{rew:+.1f}%** (${amount * rew / 100:+,.0f}) · "
                        f"risk **{-risk:.1f}%** (${-amount * risk / 100:,.0f}) · "
                        f"R:R **{rr:.1f}:1**")
+            worth = costs.entry_check(entry, stop, target, amount)
+            after = (f"After the \\${worth.fee:.2f} round-trip fee: target "
+                     f"**\\${worth.net_target:+,.2f}**, stop "
+                     f"**\\${-worth.net_risk:+,.2f}**, R:R **{worth.net_rr:.1f}:1**.")
+            if worth.ok:
+                st.caption(after)
+            else:
+                st.warning(f"{after} Too little profit for the fee: the bots "
+                           "would skip this trade.")
         else:
             st.caption("Need stop < entry < target for a long trade.")
 
@@ -1034,18 +1048,31 @@ def _run_gap_bots(tk: str, reports, orange: dict | None, price: float | None) ->
         return
     entry, init_stop, target, rvol = dec.entry, dec.stop, dec.target, dec.rvol
     snap = _gap_snapshot(orange, rvol, entry, init_stop, target)
+    uid = st.session_state.auth_user_id
     for trader, managed in (("bot-gap-mgd", True),):
         try:
             if not virtualbook.has_open(
                     tk, trader, user_id=st.session_state.auth_user_id):
-                virtualbook.open_position(
+                row = virtualbook.open_position(
                     ticker=tk, trader=trader, entry=entry, stop=init_stop,
                     target=target, kind="immediate", horizon_days=1,
                     managed=managed, entry_rvol=rvol, init_stop=init_stop,
                     snapshot=snap, user_id=st.session_state.auth_user_id)
+                if row is None:            # the target doesn't pay for the fee
+                    continue
                 st.toast(f"{trader} opened Gap-and-Go {tk} at \\${entry:.2f} "
                          f"(stop \\${init_stop:.2f}, {(rvol or 0):.1f}× volume)",
                          icon=":material/rocket_launch:")
+                twin = scored_bots.live_verdict(trader, tk, reports, uid, session.now_et())
+                if twin is not None:
+                    virtualbook.open_position(
+                        ticker=tk, trader=twin.bot.name, entry=entry, stop=init_stop,
+                        target=target, kind="immediate", horizon_days=1,
+                        stake=twin.stake, managed=managed, entry_rvol=rvol,
+                        init_stop=init_stop, snapshot=twin.snapshot(snap), user_id=uid)
+                    st.toast(f"{twin.bot.name} opened Gap-and-Go {tk} at \\${entry:.2f} "
+                             f"({twin.tier} score, \\${twin.stake:,.0f})",
+                             icon=":material/rocket_launch:")
         except Exception:
             pass
 
@@ -1082,12 +1109,14 @@ def _run_bots(ticker: str, plan, reports=None, verdict=None, rec=None,
     for name, cond, _pending in _BOTS:
         try:
             if cond(plan) and not virtualbook.has_open(ticker, name, user_id=st.session_state.auth_user_id):
-                virtualbook.open_position(
+                row = virtualbook.open_position(
                     ticker=ticker, trader=name, entry=plan.entry, stop=plan.stop,
                     target=plan.target1, kind=plan.kind, trigger=plan.trigger,
                     horizon_days=3,
                     snapshot=_plan_snapshot(plan, reports, verdict, rec),
                     user_id=st.session_state.auth_user_id)
+                if row is None:            # the target doesn't pay for the fee
+                    continue
                 st.toast(f"{name} opened a virtual position in {ticker} "
                          f"(score {plan.score}%)", icon=":material/smart_toy:")
         except Exception:
@@ -1125,11 +1154,13 @@ def _run_reversal_bots(tk: str, res, price: float | None, phase=None) -> None:
                 try:
                     if not virtualbook.has_open(
                             tk, dec.variant, user_id=st.session_state.auth_user_id):
-                        virtualbook.open_position(
+                        row = virtualbook.open_position(
                             ticker=tk, trader=dec.variant, entry=dec.entry,
                             stop=dec.stop, target=dec.target, kind="immediate",
                             horizon_days=1, snapshot=_reversal_snapshot(dec),
                             user_id=st.session_state.auth_user_id)
+                        if row is None:    # the target doesn't pay for the fee
+                            continue
                         st.toast(f"{dec.variant} opened reversal {tk} "
                                  f"at \\${dec.entry:.2f} (stop \\${dec.stop:.2f}, "
                                  f"target \\${dec.target:.2f})", icon=":material/swap_vert:")
@@ -1186,11 +1217,25 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
                 target=dec.target, kind="immediate", horizon_days=1,
                 managed=setup_bots.is_managed(dec),
                 snapshot=setup_bots.snapshot(dec, ctx.asof), user_id=uid)
-            if row and setup_bots.stopped_on_fill(dec, ctx):
+            if row is None:                # the target doesn't pay for the fee
+                continue
+            if setup_bots.stopped_on_fill(dec, ctx):
                 virtualbook.close_position(row["id"], dec.stop, "stop_hit", user_id=uid)
             st.toast(f"{dec.variant} opened {dec.setup} {tk} at \\${dec.entry:.2f} "
                      f"(stop \\${dec.stop:.2f}, target \\${dec.target:.2f})",
                      icon=":material/adjust:")
+            # ctx.asof is the fill bar's start: score only what was known before the fill
+            twin = scored_bots.live_verdict(dec.variant, tk, reports, uid, ctx.asof)
+            if twin is not None:
+                row = virtualbook.open_position(
+                    ticker=tk, trader=twin.bot.name, entry=dec.entry, stop=dec.stop,
+                    target=dec.target, kind="immediate", horizon_days=1,
+                    stake=twin.stake, managed=setup_bots.is_managed(dec),
+                    snapshot=twin.snapshot(setup_bots.snapshot(dec, ctx.asof)), user_id=uid)
+                if row and setup_bots.stopped_on_fill(dec, ctx):
+                    virtualbook.close_position(row["id"], dec.stop, "stop_hit", user_id=uid)
+                st.toast(f"{twin.bot.name} opened {dec.setup} {tk} at \\${dec.entry:.2f} "
+                         f"({twin.tier} score, \\${twin.stake:,.0f})", icon=":material/adjust:")
         except Exception:
             pass
 
