@@ -13,7 +13,7 @@ SQLAlchemy repositories, i.e. the same PostgreSQL database the app uses):
   3. LOSERS       — common failed checks / signals among losing trades.
   4. MANAGED      — paired managed vs fixed Gap-and-Go exits (H5).
   5. COSTS        — every bot on one cost basis, and what a $300/$500/$1,000
-                    stake keeps per trade after the $3 round-trip fee.
+                    stake keeps per trade after the $5 round-trip fee.
 
 Usage (from anywhere):  DATABASE_URL=postgresql+psycopg://... python algolab/analyze.py
 On the NUC:             docker compose exec app python algolab/analyze.py --user admin

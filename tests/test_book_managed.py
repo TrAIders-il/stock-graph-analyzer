@@ -66,7 +66,8 @@ def test_weekend_flat_applies_spread(owner):
                         now=1_000_100.0, friday_flat=True, user_id=owner)
     assert changed and changed[0]["close_reason"] == "weekend_flat"
     row = {t["id"]: t for t in vb.load(user_id=owner)}[pos["id"]]
-    expected = round(((105.0 - 0.02) / 100.0 - 1) * 100, 2)   # flat $0.02/share haircut
+    # flat $0.02/share haircut, then the $5 round-trip fee on the $1,000 stake
+    expected = round(((105.0 - 0.02) / 100.0 - 1) * 100 - 0.5, 2)
     assert row["pnl_pct"] == expected
     assert "weekend_flat" in _event_kinds(pos["id"])
 
@@ -103,9 +104,10 @@ def test_a_managed_only_idea_counts_on_its_managed_trade(owner):
 
 def test_mark_trades_baseline_unchanged(owner):
     # Regression: a plain managed=False position still stops out at the stop with
-    # NO spread haircut (mark() closes with the default spread=0.0).
+    # NO spread haircut (mark() closes with the default spread=0.0), only the
+    # $5 round-trip fee on the $1,000 stake.
     vb.open_position(ticker="HHH", trader="me", entry=14.0, stop=13.3, target=14.8,
                      snapshot={"setup": "x"}, now=1_000_000.0, user_id=owner)
     changed = vb.mark("HHH", 13.2, now=1_000_100.0, user_id=owner)
     assert changed[0]["close_reason"] == "stop_hit"
-    assert changed[0]["pnl_pct"] == round((13.3 / 14.0 - 1) * 100, 2)
+    assert changed[0]["pnl_pct"] == round((13.3 / 14.0 - 1) * 100 - 0.5, 2)

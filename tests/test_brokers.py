@@ -170,6 +170,16 @@ def test_router_respects_cash_and_whole_shares():
     assert "settled cash" in r.on_open(_trade()).reason
 
 
+def test_router_skips_an_order_too_small_for_its_fee():
+    # +4% pays the $5 fee well on the virtual $1,000 but not on a $300 order ($12 gross).
+    r, b = _router()
+    res = r.on_open(_trade(target=31.2))
+    assert res.action == "skipped" and "not worth the fee" in res.reason
+    assert b.open_orders() == []
+    r, _ = _router(max_order_usd=600)
+    assert r.on_open(_trade(target=31.2)).action == "placed"
+
+
 def test_router_daily_loss_limit():
     r, b = _router(daily_loss_limit_usd=5)
     r.on_open(_trade(id="t1"))

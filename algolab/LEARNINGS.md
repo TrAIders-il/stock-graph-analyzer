@@ -1035,3 +1035,52 @@ line for bots that no longer trade.
 by its switch history, a bot that was switched off for part of the period simply has
 fewer sessions; it is not penalised. The full history, retired bots included, is
 still what `algolab/analyze.py` reports, so old learnings can be re-checked.
+
+### 2026-12-23 — a bot enters only when the target pays for the $5 fee; P&L net of the fee (ALGORITHM CHANGE)
+
+**What:** the owner pays $2.50 per order, $5 per round trip, whatever the size, and wants
+no trade whose profit at target is not meaningful after it. `costs.entry_check`: the
+profit at target minus $5 must be at least 2× the fee (`MIN_NET_TO_FEE`), i.e. ≥ $15
+gross / $10 net, a target ≥ 1.5% away on the $1,000 stake. Enforced for every bot in
+`virtualbook.open_position` (app, radar worker, replay); a refusal does not use up the
+bot's one entry of the day. The setups harness (`--no-cost-gate` for the raw edge),
+`daytrade_backtest.py`'s reversal sweep and the broker router (on the real order's
+size) apply it too. Manual buys are warned, never refused. `trades.fee_usd` (Alembic
+`20261223_01`) records the fee and booked P&L ($ and %) is net of it; rows opened before
+keep fee 0 and their gross P&L. `ACCOUNT_FEE` goes from $3 to $5.
+
+**The 2× was set before any result was seen**, not tuned. Minimums on the same data
+(setups harness, 12 tickers, ~60 sessions to 2026-12-22, $1,000 stake, after the fee;
+no linked-ticker rule):
+
+| Minimum net / fee | Trades | Total $ | $ / trade |
+|---|---|---|---|
+| no gate | 380 | −1,579 | −4.16 |
+| 0× | 337 | −1,326 | −3.94 |
+| 1× | 238 | −846 | −3.56 |
+| **2×** | **171** | **−631** | **−3.69** |
+| 3× | 124 | −540 | −4.36 |
+| 4× | 98 | −322 | −3.28 |
+
+**Read this honestly:** the gate loses less mostly by trading less. The average trade
+barely moves, so it is a cost filter, not an edge. After a $5 fee every setup but the
+backtest-only `gfr-2r` (22 trades, +$5.12 each) loses money on that sample.
+
+**Real-history A/B** (algo-gate `fast`: SNXX SNDQ NBIZ NBIS, 2026-09-30 → 12-22): 144 →
+113 trades, whole book −13.58 → −9.22 R. Only the double bottom changes, because its 1R
+target is often under 1.5%: `xfade-dbl-bottom` 77 → 51 trades, −1.60 → +3.42 R;
+`xfade-chop` 21 → 16 trades, **+0.61 → −0.05 R, a regression under the owner's per-bot
+rule** (5 trades). R there leaves the $5 out; with it, `xfade-chop` goes −$110 → −$87.
+Frozen probes and the walk-forward backtest: identical.
+
+**For the loop:** H8 and H15 now collect only double bottoms with a ≥ 1.5% target; judge
+them on sessions after this change apart from earlier ones. Never pool `pnl_usd` /
+`pnl_pct` of rows with `fee_usd` 0 and 5 without putting them on one basis.
+
+**Not changed:** exits. The +1R "breakeven" stop still covers only the $0.02 spread, so
+a breakeven exit now books about −$5. `level_fade` has a nominal 10R target (its trail
+exits), so the gate never binds there.
+
+**How we'll know:** on sessions after 2026-12-23, `$ / trade` of the bots' net P&L beats
+the harness's `--no-cost-gate` run of the same sessions at ≥ 100 distinct ideas. If the
+refused trades would have made money after the fee there, lower or drop the minimum.
