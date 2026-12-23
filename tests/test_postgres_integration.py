@@ -201,3 +201,38 @@ def test_postgres_virtual_book_lifecycle_and_analytics(postgres_database):
            "stop": 13.3, "target": 14.8}
     assert papertrade.record(rec, user_id=owner) is True
     assert papertrade.record(dict(rec), user_id=owner) is False
+
+
+def test_postgres_trade_query_sources(postgres_database):
+    """The connection-string and psql readers return the same trades, read-only."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    from scripts import trade_query as tq
+    from stockanalyzer import virtualbook
+
+    owner = AuthService().create_user("query-owner", "correct horse battery staple").id
+    position = virtualbook.open_position(
+        ticker="MU", trader="sb-mkt", entry=100.0, stop=98.0, target=106.0,
+        snapshot={"setup": "Silver bullet"}, now=1_790_000_000.0, user_id=owner)
+    virtualbook.close_position(position["id"], 104.0, reason="target_hit",
+                               now=1_790_003_600.0, user_id=owner)
+
+    by_url = tq.fetch_url(_POSTGRES_URL, None)
+    select_sql = tq.ssh_sql().split(";\n", 1)[1].rstrip().rstrip(";")
+    with postgres_database.connect() as conn:
+        by_psql = conn.exec_driver_sql(select_sql.replace(":'uname'", "'query-owner'")).scalar_one()
+    question = "SELECT ticker, strategy, setup, r, pnl_usd, hold_min FROM closed_trades"
+    expected = [("MU", "sb-mkt", "Silver bullet", 2.0, 40.0, 60)]
+    assert tq.build(by_url).execute(question).fetchall() == expected
+    assert tq.build(by_psql).execute(question).fetchall() == expected
+
+    original = tq.SOURCES["events"]
+    tq.SOURCES["events"] = "DELETE FROM trades WHERE user_id = {uid}"
+    try:
+        with pytest.raises(DBAPIError, match="read-only"):
+            tq.fetch_url(_POSTGRES_URL, None)
+    finally:
+        tq.SOURCES["events"] = original
+    with postgres_database.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM trades")).scalar_one() == 1
