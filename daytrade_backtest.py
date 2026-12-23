@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from stockanalyzer import replay
+from stockanalyzer import costs, replay
 from stockanalyzer.analysis import asof
 from stockanalyzer.setups import orb, reversal
 from stockanalyzer.analysis.daycard import build_day_card
@@ -331,8 +331,8 @@ def _reversal_trade(cfg, sess, contexts, prev_close) -> dict | None:
     """First bar where ``cfg`` fires wins; judge over the rest of the session."""
     for t, price, card, htrend, idf in contexts:
         dec = reversal.reversal_signal(card, idf, price, htrend, prev_close, t, cfg)
-        if not dec.fired:
-            continue
+        if not dec.fired or not costs.entry_check(dec.entry, dec.stop, dec.target).ok:
+            continue                       # like the live bots: skip what the fee eats
         rest = sess[sess.index > t]
         status, r = _judge_intraday(rest, dec.entry, dec.stop, dec.target, dec.rr)
         return {"t": t.strftime("%H:%M"), "entry": dec.entry, "stop": dec.stop,

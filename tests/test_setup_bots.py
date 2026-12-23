@@ -60,7 +60,7 @@ def test_a_new_setup_variant_is_not_live_until_listed(monkeypatch):
 def test_live_fires_on_the_same_bar_and_prices_as_the_harness(session, mod):
     hist = _hist(session())
     cfg = mod.VARIANTS[0]
-    [t] = harness.run_day(hist, 1, [(mod, cfg)])
+    [t] = harness.run_day(hist, 1, [(mod, cfg)], cost_gate=False)   # the raw signal
     assert _first_fire(hist, cfg.name) == (t["t"], t["entry"], t["stop"], t["target"])
 
 
@@ -158,7 +158,7 @@ def test_worker_closes_a_fill_bar_stop_at_once(owner, monkeypatch):
     ctx = setup_bots.live_context(*_live_inputs(hist), asof)
     low = float(ctx.session["low"].iloc[-1])
     dec = SetupDecision(True, "test", "double_bottom", "xfade-dbl-bottom", entry=low + 1,
-                        stop=low, target=low + 2, rr=1.0, filled_intrabar=True)
+                        stop=low, target=low + 4, rr=3.0, filled_intrabar=True)
     monkeypatch.setattr(worker.setup_bots, "decisions", lambda _ctx, **_: [dec])
 
     [opened] = worker.run_setup_bots(owner, "SNXX", _result(hist), asof)
