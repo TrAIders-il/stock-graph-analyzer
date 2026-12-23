@@ -361,6 +361,7 @@ from stockanalyzer.live_events import LiveState, diff_states
 from stockanalyzer.pipeline import analyze_ticker, prefetch
 from stockanalyzer.strategy import Strategy, SwingPace
 from stockanalyzer.ui.history import render_history
+from stockanalyzer.ui.broker import render_broker
 from stockanalyzer.ui.info import render_background, render_info, status_text
 from stockanalyzer.version import release as _release
 from stockanalyzer.verdict.aggregate import build_verdict
@@ -465,6 +466,7 @@ _NAV = [
     ("history", "History", "Every analysis you have run"),
     ("info", "Info", "Version, the background worker, every trader "
                      "(day trade / long term) and their on/off switches"),
+    ("broker", "Broker", "Connect a broker account (IBKR) and link bots to it"),
 ]
 _PAGES = {page for page, _, _ in _NAV} | {"users"}
 
@@ -591,6 +593,9 @@ def _page(mode, prefer, usecase, strategy, pace, uploaded, live_on, buy_price) -
     ss = st.session_state
     if ss.page == "info":
         render_info(st.session_state.auth_user_id)
+        return
+    if ss.page == "broker":
+        render_broker(ss.auth_user_id, is_admin=bool(ss.get("auth_is_admin")))
         return
     if ss.page == "movers":
         _movers_page()
