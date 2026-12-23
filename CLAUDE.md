@@ -9,6 +9,16 @@ call is scoped by a keyword-only `user_id`. Indicators are hand-rolled in
 `stockanalyzer/analysis/indicators.py`.
 Intraday setups live one per file in `stockanalyzer/setups/`; to add one from an
 idea, use the `setup-lab` skill (`.claude/skills/setup-lab/SKILL.md`).
+Years of 5-minute bars for research live in a separate archive database: skill
+`bar-archive` (`.claude/skills/bar-archive/SKILL.md`). The app and bots never read it.
+
+## Brokers
+
+Real execution goes only through `stockanalyzer/brokers/` (`Broker` protocol;
+`sim`, `ibkr`, `alpaca` connectors; `router.py` copies virtual-book trades).
+Switch with `BROKER=...`; never import `ib_async` / `alpaca` elsewhere. Why IBKR:
+`docs/decisions/2026-11-29-broker-choice.md`; how-to: `docs/brokers.md`. Calling the
+router from bot paths changes how bots execute, so that is an `[ALGO]` change.
 
 ## Before changing the trading algorithm — READ `algolab/LEARNINGS.md`
 
@@ -99,5 +109,9 @@ declaring a change done.
   runs upgrade → downgrade → upgrade → `alembic check` on PostgreSQL, so models
   and migrations must not drift.
 - Never add a SQLite-only code path; SQLite is for tests only.
+- Release number: `VERSION` holds `MAJOR.MINOR.PATCH` (it started at 1.0.0). Every push
+  raises PATCH by one: run `python scripts/bump_version.py` before committing. It shows
+  in the sidebar and on the Info tab; `APP_VERSION` (the git SHA) stays the exact build
+  identifier the deploy health check compares.
 - Everything committed is in English: code, comments, docs, skills, commit
   messages, PR titles/descriptions and GitHub comments.

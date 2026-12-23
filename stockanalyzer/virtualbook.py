@@ -57,10 +57,17 @@ def has_open(ticker: str, trader: str, *, user_id: str, now: float | None = None
     A bot trades a ticker at most once per session: after a stop-out it does not
     buy the same ticker again until the next day (owner's rule, 2026-11-02). Every
     bot entry path (live radar, radar worker, replay) checks this before opening.
-    ``now`` is the decision time (the replay passes its bar clock)."""
+    ``now`` is the decision time (the replay passes its bar clock).
+
+    A bot its owner switched off in the app (``bot_switches``) may not open
+    anything either; a person (``HUMAN_TRADERS``) is never switched off."""
     owner = _owner(user_id)
     if _REPOSITORY.has_open(owner, ticker, trader):
         return True
+    if trader not in HUMAN_TRADERS:
+        from . import bot_switches
+        if not bot_switches.is_enabled(trader, user_id=owner):
+            return True
     return (trader not in HUMAN_TRADERS
             and _REPOSITORY.entered_since(owner, ticker, trader, _et_day_start(now)))
 
@@ -148,13 +155,21 @@ TRADER_RULES = {
     "me": "manual 📒 Virtual BUY",
     "bot-GO": "swing plan, strict GO only",
     "bot-70": "swing plan, score ≥70 immediate (not GO)",
-    "bot-BRK": "swing plan, armed breakout_wait orders",
-    "bot-gap-fixed": "Gap-and-Go ORB, fixed stop/target",
+    "bot-BRK": "swing plan, armed breakout_wait orders (retired 2026-11-26)",
+    "bot-gap-fixed": "Gap-and-Go ORB, fixed stop/target (retired 2026-11-26)",
     "bot-gap-mgd": "Gap-and-Go ORB, managed exit",
     "rev-trend-touch": "reversal @ support, daily uptrend, first touch (retired 2026-11-02)",
     "rev-trend-confirm": "reversal @ support, daily uptrend, confirmed reclaim",
     "rev-strong-touch": "reversal @ strong support, any trend, first touch",
     "rev-strong-confirm": "reversal @ strong support, any trend, confirmed reclaim (retired 2026-11-02)",
+    "rev-trend-vol": "rev-trend-confirm with a volatility stop, R:R ≥ 1.5, no entry after 11:00",
+    "rev-strong-vol": "rev-strong-touch with a volatility stop, R:R ≥ 1.5, no entry after 11:00",
+    "sb-am-bias": "ICT Silver Bullet (long), 09:30–10:30 FVG, daily bias up",
+    "sb-mkt": "sb-am-bias, only with QQQ on the trade's side of its open",
+    "xfade-dbl-bottom": "extension-fade double bottom, neckline break, 1R target",
+    "xfade-chop": "xfade-dbl-bottom, only when 5-min ADX(14) < 20 (a range)",
+    "lvl-52w-s2": "fade the stock's 52-week high/low at a round number (inverse ETF at "
+                  "the high), stop 2% beyond, trail: breakeven at +1R, then broken levels",
 }
 
 
@@ -224,13 +239,16 @@ def bot_report(positions: list[dict], prices: dict[str, float] | None = None) ->
     return dict(rows=rows, months=months, unpriced=unpriced)
 
 
-def algorithm_correctness(*, user_id: str) -> dict:
+def algorithm_correctness(*, user_id: str, exclude: frozenset[str] = frozenset()) -> dict:
     """Idea-level report (deduped across bots) — judge the algorithm's calls.
 
     Collapses every trader that took one plan into a single idea (``cohort_id``),
     so the win rate reflects the engine's decisions rather than how many bots
-    copied them. Managed (exit-A/B) rows are excluded."""
-    return _REPOSITORY.algorithm_correctness(_owner(user_id))
+    copied them. An idea is judged on its fixed-exit trades; one with only managed
+    trades (Gap-and-Go since bot-gap-fixed retired) on those, flagged
+    ``managed_exit``. ``exclude``: traders to leave out (the app passes the retired
+    bots, so the idea view judges only the bots that exist now)."""
+    return _REPOSITORY.algorithm_correctness(_owner(user_id), exclude=exclude)
 
 
 def managed_vs_fixed(*, user_id: str) -> dict:

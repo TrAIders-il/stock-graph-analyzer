@@ -1,0 +1,4 @@
+# CADDY_AUTH=basic: an HTTP basic-auth prompt in front of the app (not used by the deploy workflow; for a host you configure by hand).
+basic_auth {
+	{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+}

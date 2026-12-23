@@ -48,7 +48,8 @@ LEGACY_SETUPS = ("stockanalyzer/analysis/orb.py", "stockanalyzer/analysis/revers
 CORE = ("stockanalyzer/analysis/", "stockanalyzer/explain/", "stockanalyzer/verdict/",
         "stockanalyzer/sentiment/", "stockanalyzer/strategy.py", SETUPS_DIR)
 INPUTS = ("stockanalyzer/data/", "stockanalyzer/pipeline.py", "stockanalyzer/session.py")
-EXECUTION = ("app.py", "stockanalyzer/radar_worker.py", "stockanalyzer/virtualbook.py",
+EXECUTION = ("app.py", "stockanalyzer/radar_worker.py", "stockanalyzer/setup_bots.py",
+             "stockanalyzer/virtualbook.py",
              "stockanalyzer/papertrade.py", "stockanalyzer/swingwatch.py",
              "stockanalyzer/manage.py", "stockanalyzer/db/repositories/swingwatch.py")
 SIMULATORS = ("stockanalyzer/replay.py", "backtest.py", "daytrade_backtest.py",
@@ -518,6 +519,14 @@ def main() -> int:
                 algo_change = True
                 reasons.append("Real-history trades differ for existing bots/setups: "
                                + ", ".join(f"`{b}`" for b in moved) + ".")
+            if history.get("noise"):
+                reasons.append("Real-history drop that does not survive the noise check "
+                               "(review, not a regression): " + "; ".join(history["noise"]) + ".")
+            for x in history.get("paired") or []:
+                reasons.append(f"Added `{x['variant']}` vs `{x['control']}` on the same "
+                               f"entries: Δ {x['delta']:+.2f} R over {x['pairs']} pairs / "
+                               f"{x['dates']} dates (t {x['t']}, p {x['p']}): "
+                               f"{x['reading']}.")
 
         ctx = {"base": base, "merge_base": merge_base, "branch": git("branch", "--show-current", cwd=root)
                or "detached", "confirmed": args.confirmed_algo_change, "static": static,

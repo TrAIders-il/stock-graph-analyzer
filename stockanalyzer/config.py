@@ -42,6 +42,7 @@ class Settings:
     auth_session_minutes: int = 60
     auth_max_failures: int = 5
     auth_lockout_minutes: int = 15
+    auth_remember_hours: int = 12
     finnhub_key: str = ""
     twelvedata_key: str = ""
     app_env: str = "development"
@@ -61,6 +62,7 @@ class Settings:
             auth_session_minutes=_positive_int("AUTH_SESSION_MINUTES", 60),
             auth_max_failures=_positive_int("AUTH_MAX_FAILURES", 5),
             auth_lockout_minutes=_positive_int("AUTH_LOCKOUT_MINUTES", 15),
+            auth_remember_hours=_positive_int("AUTH_REMEMBER_HOURS", 12),
             finnhub_key=os.getenv("FINNHUB_KEY", "").strip(),
             twelvedata_key=os.getenv("TWELVEDATA_KEY", "").strip(),
             app_env=app_env,
@@ -73,6 +75,7 @@ class Settings:
             f"auth_session_minutes={self.auth_session_minutes}, "
             f"auth_max_failures={self.auth_max_failures}, "
             f"auth_lockout_minutes={self.auth_lockout_minutes}, "
+            f"auth_remember_hours={self.auth_remember_hours}, "
             "finnhub_key='***', twelvedata_key='***', "
             f"app_env={self.app_env!r})"
         )

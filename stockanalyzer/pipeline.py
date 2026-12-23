@@ -104,6 +104,50 @@ def _fallback_quote(reports: dict[Timeframe, TimeframeReport]) -> Quote | None:
                  prev_close=prev_close, source="derived")
 
 
+PREFETCH_WORKERS = 8
+
+
+def prefetch(
+    tickers: list[str],
+    timeframes: list[Timeframe] | None = None,
+    prefer: str | None = None,
+    live_mode: bool = False,
+) -> int:
+    """Fill the bar cache for several tickers at once; returns how many frames
+    were requested from the network.
+
+    ``analyze_ticker`` fetches one ticker's missing timeframes concurrently, but a
+    caller looping over tickers still waits for each ticker in turn. After a
+    restart, or whenever the cache is cold, this fetches every missing
+    (ticker, timeframe) in one pool so the loop that follows finds them cached.
+    It goes through ``fetch_cached``, so the rate limiter, validation and the
+    stored rows are the ones a direct call would produce. Failures are left for
+    ``analyze_ticker`` to meet and report itself.
+    """
+    timeframes = timeframes or list(Timeframe)
+    provider = get_provider(prefer=prefer)
+    missing: list[tuple[str, Timeframe]] = []
+    for ticker in dict.fromkeys(tickers):
+        for tf in timeframes:
+            try:
+                if provider.cached(ticker, tf, live_mode=live_mode) is None:
+                    missing.append((ticker, tf))
+            except Exception:
+                missing.append((ticker, tf))
+    if not missing:
+        return 0
+
+    def _job(item: tuple[str, Timeframe]) -> None:
+        try:
+            provider.fetch_cached(item[0], item[1], live_mode=live_mode)
+        except Exception:
+            pass
+
+    with ThreadPoolExecutor(max_workers=min(PREFETCH_WORKERS, len(missing))) as pool:
+        list(pool.map(_job, missing))
+    return len(missing)
+
+
 def analyze_ticker(
     ticker: str,
     timeframes: list[Timeframe] | None = None,
@@ -119,12 +163,25 @@ def analyze_ticker(
     errors: dict[str, str] = {}
     notices: list[str] = []
 
-    # The timeframe fetches are independent network calls (~0.4-1.6s each) and
-    # so is the Finnhub enrichment batch — run them all concurrently. Cold-load
-    # wall time drops from the SUM of ~14 round trips to roughly the slowest one.
-    def _frame_job(tf: Timeframe) -> TimeframeReport:
-        df = provider.fetch_cached(ticker, tf, live_mode=live_mode, notices=notices)
-        return analyze_timeframe(df)
+    # Fresh cached frames are read here, on the calling thread: a cache read is
+    # a few ms, while handing it to a thread costs more than it saves. Only the
+    # timeframes that need a network round trip (~0.4-1.6s each) go to the pool,
+    # with the Finnhub enrichment batch, so a cold load still costs roughly the
+    # slowest call, not the sum.
+    frames: dict[Timeframe, object] = {}
+    missing: list[Timeframe] = []
+    for tf in timeframes:
+        try:
+            df = provider.cached(ticker, tf, live_mode=live_mode)
+        except Exception:  # an unreadable cache entry: let fetch_cached decide
+            df = None
+        if df is None:
+            missing.append(tf)
+        else:
+            frames[tf] = df
+
+    def _fetch_job(tf: Timeframe):
+        return provider.fetch_cached(ticker, tf, live_mode=live_mode, notices=notices)
 
     def _enrich_job():
         client = FinnhubClient()
@@ -135,25 +192,35 @@ def analyze_ticker(
         info = client.company_info(ticker, frm.strftime("%Y-%m-%d"), to.strftime("%Y-%m-%d"))
         return info, client.quote(ticker), client.next_earnings(ticker)
 
-    with ThreadPoolExecutor(max_workers=len(timeframes) + 1) as pool:
-        frame_futs = {tf: pool.submit(_frame_job, tf) for tf in timeframes}
-        enrich_fut = pool.submit(_enrich_job) if include_fundamentals else None
-        for tf, fut in frame_futs.items():
-            try:
-                reports[tf] = fut.result()
-            except (ProviderError, ValueError, Exception) as exc:  # keep going per-timeframe
-                errors[tf.value] = str(exc)
+    company: CompanyInfo | None = None
+    quote: Quote | None = None
+    earnings_date: str | None = None
+    if missing or include_fundamentals:
+        with ThreadPoolExecutor(max_workers=len(missing) + 1) as pool:
+            fetch_futs = {tf: pool.submit(_fetch_job, tf) for tf in missing}
+            enrich_fut = pool.submit(_enrich_job) if include_fundamentals else None
+            for tf, fut in fetch_futs.items():
+                try:
+                    frames[tf] = fut.result()
+                except (ProviderError, ValueError, Exception) as exc:  # keep going per-timeframe
+                    errors[tf.value] = str(exc)
+            if enrich_fut is not None:
+                try:
+                    enriched = enrich_fut.result()
+                    if enriched is not None:
+                        company, quote, earnings_date = enriched
+                except Exception as exc:  # never let enrichment break the core report
+                    errors["finnhub"] = str(exc)
 
-        company: CompanyInfo | None = None
-        quote: Quote | None = None
-        earnings_date: str | None = None
-        if enrich_fut is not None:
-            try:
-                enriched = enrich_fut.result()
-                if enriched is not None:
-                    company, quote, earnings_date = enriched
-            except Exception as exc:  # never let enrichment break the core report
-                errors["finnhub"] = str(exc)
+    # The indicator maths is pure CPU: threads only add GIL contention to it
+    # (measured 3x slower in the pool), so it runs here, in timeframe order.
+    for tf in timeframes:
+        if tf not in frames:
+            continue
+        try:
+            reports[tf] = analyze_timeframe(frames[tf])
+        except (ProviderError, ValueError, Exception) as exc:  # keep going per-timeframe
+            errors[tf.value] = str(exc)
 
     last_price = None
     if reports:

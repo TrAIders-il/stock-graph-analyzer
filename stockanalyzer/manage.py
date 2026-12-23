@@ -156,3 +156,59 @@ def assess_position(position: dict, price: float, reports, verdict,
             new_stop=breakeven_stop(entry), r_multiple=round(r_now, 2)))
 
     return out
+
+
+# ── setups with their own exit (``level_fade``'s trail) ──────────────────────── #
+
+def setup_trail_config(trader: str):
+    """The setup config whose module runs its own trail for this trader, or None."""
+    from .setups import SETUPS
+    for mod in SETUPS.values():
+        if getattr(mod, "MANAGED", False) and hasattr(mod, "trail_stop"):
+            for cfg in mod.VARIANTS:
+                if cfg.name == trader:
+                    return mod, cfg
+    return None
+
+
+def assess_setup_trail(position: dict, reports, now: float) -> list[ManageAction]:
+    """The trail of a setup that manages itself (``level_fade.trail_stop``), on the
+    position's own completed 5-minute bars of today. A bar labelled ``t`` counts once
+    ``t + 5 min <= now``; the fill bar is ``snapshot["fill_bar"]`` (else the bar
+    before the open time). Ratchet-only; nothing is ever sold here: the stop does it."""
+    import pandas as pd
+    from .analysis import asof as _asof
+    found = setup_trail_config(str(position.get("trader") or ""))
+    df = _intraday_frame(reports) if reports else None
+    if found is None or df is None or df.empty or not isinstance(df.index, pd.DatetimeIndex):
+        return []
+    mod, cfg = found
+    idx = df.index.tz_convert(_asof.ET) if df.index.tz is not None \
+        else df.index.tz_localize(_asof.ET)
+    bars = df.set_axis(idx)
+    clock = pd.Timestamp(now, unit="s", tz="UTC").tz_convert(_asof.ET)
+    bars = bars[bars.index + pd.Timedelta(minutes=5) <= clock]
+    session = bars[bars.index.normalize() == clock.normalize()].between_time(
+        _asof.REG_START, _asof.REG_END, inclusive="left")
+    if session.empty:
+        return []
+    snap = position.get("snapshot") or {}
+    try:
+        fill = pd.Timestamp(snap["fill_bar"])
+        fill = fill.tz_convert(_asof.ET) if fill.tzinfo else fill.tz_localize(_asof.ET)
+    except Exception:
+        opened = pd.Timestamp(float(position.get("opened_ts") or now), unit="s",
+                              tz="UTC").tz_convert(_asof.ET)
+        fill = opened.floor("5min") - pd.Timedelta(minutes=5)
+    entry = float(position["entry"])
+    init = float(position.get("init_stop") or position["stop"])
+    cur = float(position["stop"])
+    upd = mod.trail_stop(entry, init, cur, session[session.index >= fill], session, cfg)
+    if upd is None:
+        return []
+    new_stop, why = upd
+    kind = "move_stop_breakeven" if abs(new_stop - entry) < 1e-9 else "trail_stop"
+    r_now = (float(session["close"].iloc[-1]) - entry) / max(1e-9, entry - init)
+    return [ManageAction(kind, "good" if kind == "move_stop_breakeven" else "info",
+                         f"{cfg.name}: {why}.", new_stop=new_stop, r_multiple=round(r_now, 2))]
+

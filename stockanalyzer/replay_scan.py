@@ -33,6 +33,7 @@ import time
 import pandas as pd
 
 from stockanalyzer import replay
+from stockanalyzer.data.market_session import last_bar_clock
 from stockanalyzer.db import sandbox
 
 _PKG = Path(__file__).resolve().parent
@@ -198,7 +199,7 @@ def summarize(sess: replay.ReplaySession, db: Path) -> DayResult:
         block_reason=reason, block_bars=n_blocked,
         clocks=tuple(b.clock for b in sess.bars),
         closes=tuple(round(b.close, 4) for b in sess.bars),
-        complete=last.clock >= replay.REPLAY_END,
+        complete=last.clock >= min(replay.REPLAY_END, last_bar_clock(sess.day)),
     )
 
 
@@ -211,7 +212,9 @@ def scan_day(hist: dict, ticker: str, day) -> DayResult:
         return DayResult(ticker, f"{day:%Y-%m-%d}",
                          error="no 5-minute data for this session")
     sess = replay.precompute_day(hist["i5"], hist["i30"], hist["daily"], day,
-                                 hist["prev_close"].get(day), ticker=ticker)
+                                 hist["prev_close"].get(day), ticker=ticker,
+                                 market_i5=hist.get("market_i5"),
+                                 market_sign=int(hist.get("market_sign", 1)))
     with tempfile.TemporaryDirectory(prefix="replay-scan-") as tmp:
         db = Path(tmp) / "scan.db"
         try:

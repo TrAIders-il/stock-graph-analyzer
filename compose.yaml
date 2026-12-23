@@ -23,7 +23,9 @@ services:
       context: .
       args:
         APP_VERSION: ${APP_VERSION:-development}
-    image: stock-graph-analyzer:local
+    # The NUC builds this tag locally (scripts/update.sh). Cloud hosts set APP_IMAGE
+    # to the CI-built ghcr.io/...:<sha> image and never build (compose.cloud.yaml).
+    image: ${APP_IMAGE:-stock-graph-analyzer:local}
     restart: unless-stopped
     depends_on:
       db:
@@ -34,16 +36,24 @@ services:
       AUTH_SESSION_MINUTES: ${AUTH_SESSION_MINUTES:-60}
       AUTH_MAX_FAILURES: ${AUTH_MAX_FAILURES:-5}
       AUTH_LOCKOUT_MINUTES: ${AUTH_LOCKOUT_MINUTES:-15}
+      AUTH_REMEMBER_HOURS: ${AUTH_REMEMBER_HOURS:-12}
       FINNHUB_KEY: ${FINNHUB_KEY:-}
       TWELVEDATA_KEY: ${TWELVEDATA_KEY:-}
+      # The root filesystem is read-only: yfinance keeps its cache here.
+      XDG_CACHE_HOME: /tmp/.cache
     ports:
-      - "127.0.0.1:8501:8501"
+      - "127.0.0.1:${APP_PORT:-8501}:8501"
     volumes:
       - ./legacy:/legacy:ro
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=128m
       - /home/stockapp/.streamlit:rw,noexec,nosuid,size=4m
+      # The replay page records each practice attempt as a throwaway SQLite book
+      # under /app/.replay (stockanalyzer.replay.replay_db_path). The root
+      # filesystem is read-only, so it needs its own writable mount. Kept in memory:
+      # practice books and the scan cache are gone after a restart. Never real data.
+      - /app/.replay:rw,noexec,nosuid,size=64m
     cap_drop:
       - ALL
     security_opt:
@@ -53,7 +63,7 @@ services:
       - egress
 
   radar-worker:
-    image: stock-graph-analyzer:local
+    image: ${APP_IMAGE:-stock-graph-analyzer:local}
     restart: unless-stopped
     command: ["python", "-m", "stockanalyzer.radar_worker"]
     depends_on:
@@ -66,6 +76,8 @@ services:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       FINNHUB_KEY: ${FINNHUB_KEY:-}
       TWELVEDATA_KEY: ${TWELVEDATA_KEY:-}
+      # The root filesystem is read-only: yfinance keeps its cache here.
+      XDG_CACHE_HOME: /tmp/.cache
       RADAR_WORKER_INTERVAL_SECONDS: ${RADAR_WORKER_INTERVAL_SECONDS:-30}
       RADAR_WORKER_HEARTBEAT: /tmp/radar-worker-heartbeat
     volumes:

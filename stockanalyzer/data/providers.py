@@ -24,6 +24,14 @@ class BaseProvider:
     def fetch(self, ticker: str, timeframe: Timeframe) -> pd.DataFrame:  # pragma: no cover
         raise NotImplementedError
 
+    def cached(
+        self, ticker: str, timeframe: Timeframe, live_mode: bool = False
+    ) -> pd.DataFrame | None:
+        """The fresh cached frame ``fetch_cached`` would return, or None when it
+        would have to go to the network. Never fetches."""
+        key = f"{self.name}:{ticker.upper()}:{timeframe.value}"
+        return cache.load(key, cache.ttl_for(timeframe.value, live_mode=live_mode))
+
     def fetch_cached(
         self,
         ticker: str,

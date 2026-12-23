@@ -30,6 +30,7 @@ from stockanalyzer.analysis import asof
 from stockanalyzer.setups import SETUPS, orb, reversal
 from stockanalyzer.setups.base import SetupContext, SetupDecision
 from stockanalyzer.analysis.daycard import DayCard, build_day_card
+from stockanalyzer.data.market_session import regular_bars
 from stockanalyzer.data.schema import Timeframe, validate_ohlcv
 from stockanalyzer.db.sandbox import sandbox_book
 from stockanalyzer.explain import snapshot
@@ -52,20 +53,19 @@ _MEANREV_CHECKS = ("Bollinger", "overextended", "No chase", "Buying low",
 # Bot identities. Deliberately the *same* trader names the live radar uses
 # (app.py) — isolation comes from the sandbox book, so identical names make a
 # replay scorecard directly comparable, row for row, with the live one.
-GAP_BOTS = (("bot-gap-fixed", False), ("bot-gap-mgd", True))
+# bot-gap-fixed (the fixed-exit twin of bot-gap-mgd) retired 2026-11-26.
+GAP_BOTS = (("bot-gap-mgd", True),)
 
 # The swing family, mirroring app.py's `_BOTS` exactly — contrasting strategies so
-# the book shows which rules actually earn their place. `bot-BRK` is the only one
-# that arms a *pending* order: `open_position` sets status="pending" whenever the
-# kind is breakout_wait and a trigger exists, and `mark` then decides whether the
-# break confirms and pulls back far enough to fill.
+# the book shows which rules actually earn their place. bot-BRK (breakout_wait,
+# score ≥ 55, an armed *pending* order) retired 2026-11-26; `open_position` still
+# arms a pending order for any bot whose plan is breakout_wait with a trigger.
 SWING_BOTS = (
     ("bot-GO", lambda b: b.go),
     # bot-70 respects the engine's own guardrails: a high score on a with-trend
     # momentum name, NOT an extended blowoff it should never chase.
     ("bot-70", lambda b: b.score >= 70 and b.kind == "immediate" and not b.go
                and b.actionable and not b.extended),
-    ("bot-BRK", lambda b: b.kind == "breakout_wait" and b.score >= 55),
 )
 SWING_BOT = SWING_BOTS[0][0]        # kept for callers that only mean bot-GO
 
@@ -384,32 +384,40 @@ def live_bar(reports, price, now, orange: dict | None, prev_close, plan) -> Repl
     return _eval_bar(0, pd.Timestamp(now), row, reports, rng, prev_close, plan=plan)
 
 
-def _setup_reads(i5, daily_y1, day, prev_close, sess_full, bars: list) -> list:
+def _setup_reads(i5, daily_y1, day, prev_close, sess_full, bars: list,
+                 market_i5=None, market_sign: int = 1) -> list:
     """Every setups/ variant's read at each replay bar, built from the same as-of
     context the setups harness uses (session so far, the previous session, today's
-    pre-market, daily bars before today), so a replayed setup trade matches the
-    harness's. Live mode never calls this: no live bot trades a setup."""
-    from stockanalyzer.setups.harness import MIN_SESSION_BARS   # harness imports replay
-    if not SETUPS or not bars or len(sess_full) < MIN_SESSION_BARS:
+    pre-market, daily bars before today, the market proxy), so a replayed setup trade
+    matches the harness's. Live bots build the same context from the radar's frames
+    in ``stockanalyzer.setup_bots``."""
+    from stockanalyzer.setups.harness import (enough_bars,  # harness imports replay
+                                              history_before, market_day)
+    if not SETUPS or not bars or not enough_bars(sess_full, day):
         return bars
     variants = [(m, cfg) for m in SETUPS.values() for cfg in m.VARIANTS]
     allday = asof.day_bars(i5, day)
     pre = allday.between_time("04:00", asof.REG_START, inclusive="left")
-    prior = [d for d in asof.trading_days(i5) if d < day]
-    prev = (asof.day_bars(i5, prior[-1]).between_time(
-        asof.REG_START, asof.REG_END, inclusive="left") if prior else None)
+    tdays = asof.trading_days(i5)
+    prior = [d for d in tdays if d < day]
+    prev = regular_bars(asof.day_bars(i5, prior[-1])) if prior else None
     dly = (daily_y1[asof.naive_dates(daily_y1.index) < day]
            if daily_y1 is not None else None)
+    history = history_before(i5, tdays, tdays.index(day)) if day in tdays else None
+    mkt = market_day(market_i5, day)
     out = []
     for b in bars:
-        ctx = SetupContext(sess_full[sess_full.index <= b.t], prev, pre, prev_close, dly)
+        ctx = SetupContext(sess_full[sess_full.index <= b.t], prev, pre, prev_close, dly,
+                           history=history,
+                           market=None if mkt is None else mkt[mkt.index <= b.t],
+                           market_sign=market_sign)
         reads = tuple(m.signal(ctx, cfg) for m, cfg in variants)
         out.append(replace(b, bots=replace(b.bots, setups=reads)))
     return out
 
 
 def precompute_day(i5, i30, daily, day, prev_close, ticker: str = "",
-                   progress=None) -> ReplaySession:
+                   progress=None, market_i5=None, market_sign: int = 1) -> ReplaySession:
     """Walk 09:45 → 15:55 and freeze every bar's decision.
 
     ``progress`` is an optional ``callable(done, total)`` so a UI can show a bar;
@@ -418,8 +426,7 @@ def precompute_day(i5, i30, daily, day, prev_close, ticker: str = "",
     """
     day = pd.Timestamp(day).normalize()
     daily = daily_for_day(daily, day)
-    sess_full = asof.day_bars(i5, day).between_time(
-        asof.REG_START, asof.REG_END, inclusive="left")
+    sess_full = regular_bars(asof.day_bars(i5, day))
     if sess_full.empty:
         return ReplaySession(ticker, day, prev_close, None, (), sess_full)
 
@@ -442,7 +449,8 @@ def precompute_day(i5, i30, daily, day, prev_close, ticker: str = "",
         if progress is not None:
             progress(n + 1, total)
 
-    bars = _setup_reads(i5, daily.get(Timeframe.Y1), day, prev_close, sess_full, bars)
+    bars = _setup_reads(i5, daily.get(Timeframe.Y1), day, prev_close, sess_full, bars,
+                        market_i5=market_i5, market_sign=market_sign)
     fired = tuple(b.i for b in bars if b.bots.any_fired)
     return ReplaySession(ticker=ticker, day=day, prev_close=prev_close,
                          orange=orange, bars=tuple(bars), session_full=sess_full,
@@ -586,9 +594,12 @@ def apply_setups(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict
     bar, events = sess.bars[i], []
     if not bots.get("setups"):
         return events
+    from stockanalyzer import setup_bots
     for dec in bar.bots.fired_setups:
         row = _open(dec.variant, sess.ticker, bar, db, entry=dec.entry, stop=dec.stop,
-                    target=dec.target, snap={"setup": dec.setup, "reason": dec.reason})
+                    target=dec.target, managed=setup_bots.is_managed(dec),
+                    snap={"setup": dec.setup, "reason": dec.reason,
+                          "fill_bar": bar.t.isoformat()})
         if not row:
             continue
         events.append({"bar": i, "t": bar.clock, "kind": "open", "row": row})

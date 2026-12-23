@@ -35,13 +35,26 @@ def _fingerprint(node: ast.AST) -> str:
 @pytest.mark.parametrize("path,name,expected", [
     ('app.py', '_quiet_price', '8fe34cfb7a223205c8973e5137ce3f08bef25269db8be953b16c0d4e043a0f7d'),
     ('app.py', '_radar_panel', '88b031dc0e4afd862bd67f85596d9869fdd71a71889c6fec060d44d265f89503'),
-    ('app.py', '_radar_body', 'c35c1322445da2468d38562d12a9690fc660f9b0d332b8f03e1c599196b5477c'),
-    ('app.py', '_run_bots', 'cadd9e7c774794fae2ea0effcc83841a3c68ac02d739e0f231b610306a7f74a5'),
-    ('app.py', '_run_reversal_bots', 'babb608f42296ec7d11a52781c1e80a1e92ee051077cb0a4d597abaa2ad7706c'),
+    # _radar_body and process_analysis re-pinned 2026-11-25 by the [ALGO] PR that adds
+    # the live setup bots: each gained exactly one call (_run_setup_bots /
+    # run_setup_bots) after the reversal bots; nothing else in them changed.
+    # _radar_body, _run_bots, _run_reversal_bots, _sidebar and the _portfolio_panel
+    # mark loop re-pinned 2026-12-17 by the [ALGO] PR that cleans their labels: only
+    # string literals, ``icon=`` / ``format_func=`` arguments and one ``theme.md()``
+    # wrapper around a toast changed, and ``_sidebar`` lost its page buttons (the top
+    # bar replaces them). No call, condition or order that touches a position changed.
+    ('app.py', '_radar_body', '770d32ad13a2c2afae075bd6af21905a92f61eb87e41e3c3dbb18a2f4e94f4be'),
+    ('app.py', '_run_bots', '625226d8c3cc411371b18609b1e11c14bb85e702799a1b74f7b68ebec2a8076e'),
+    ('app.py', '_run_reversal_bots', '80aea0566c6817e9b17efb2a04f374dfe57e3867e93670567988aff09d192952'),
     ('app.py', '_radar_plan', '75dbd52c4a7fd38e22fa5d4bcb4b406eac827f837e2afa7904ecbf0e901a9038'),
-    ('app.py', '_sidebar', '04ff1e461014efc651e4b78f8f3044afc41cfe9dce9b5de6a55fd117052d6a40'),
+    # _sidebar re-pinned 2026-12-18 by the [ALGO] PR that rethinks the menus: it keeps
+    # the widgets behind its eight return values (same keys, options and defaults)
+    # and no longer holds the ticker box, the follow button or the radar's add and
+    # remove buttons. Those moved to _search_bar, _radar_add_row and _radar_card,
+    # with the same watchlist / swingwatch calls.
+    ('app.py', '_sidebar', '6d82a6842a3897efde268449a15ea12a13c0f387e07c13524701e5f07987c14f'),
     ('stockanalyzer/radar_worker.py', 'run_forever', '1d78ca2bf5681f7321e7fd492d6a594cb894c919431004cc32103d117252d1af'),
-    ('stockanalyzer/radar_worker.py', 'process_analysis', '5fd77ed36f903a34387accfbbd8edf3171489d2f0ee4b31ddd59c5121848b2b2'),
+    ('stockanalyzer/radar_worker.py', 'process_analysis', '95e41e27f458d8c66e3e9dfd7eb5acc73d03c5f0e4e2d241bd668eb8b29be622'),
     ('stockanalyzer/radar_worker.py', 'build_radar_plan', '29e2b2a05fef6ae8509d9cb4d6cdd7eb4201c363d34a3faabdb98b4bee8cf321'),
 ])
 def test_original_trading_execution_is_preserved(path, name, expected):
@@ -69,8 +82,8 @@ _PORTFOLIO_WRITES = [
 ]
 _TRADING_PREFIXES = ("virtualbook.", "papertrade.", "swingwatch.", "_run_", "_quiet_")
 # The marking loop (which positions, which price source, the mark call), hashed
-# from 8337e8d. Byte-identical on this branch.
-_MARK_LOOP = "653ebf41650e36760040a42a3ed5cdea87e4539d3fe53f05700bc0e3e522dc92"
+# from 8337e8d, then re-pinned 2026-12-17: only the toast's text and icon changed.
+_MARK_LOOP = "28188f2afc6ded1ede169e65c249b9d9afe51530a0d9a454821eb75198fe47b9"
 
 
 def _portfolio_panel() -> ast.FunctionDef:
