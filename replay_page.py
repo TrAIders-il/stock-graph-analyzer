@@ -82,7 +82,7 @@ def _load_session(ticker: str, day: pd.Timestamp, hist: dict) -> None:
 
     sess = replay.precompute_day(hist["i5"], hist["i30"], hist["daily"], day,
                                  hist["prev_close"].get(day), ticker=ticker,
-                                 progress=_tick)
+                                 progress=_tick, sector=hist.get("sector"))
     bar.empty()
     if not sess.bars:
         st.error(f"No usable session bars for {ticker} on {day:%Y-%m-%d}.")

@@ -25,6 +25,10 @@ Code map:
 | `bot-BRK` | Swing breakout | `kind=breakout_wait & score≥55` (armed, two-phase fill) | fixed | 3d | no |
 | `bot-gap-fixed` | Gap-and-Go (intraday ORB) | ORB breakout (see §3) | **fixed** stop/target (control) | 1d | no |
 | `bot-gap-mgd` | Gap-and-Go (intraday ORB) | **same entry as bot-gap-fixed** | **managed** (see §5) | 1d | yes |
+| `bot-gap-score` | Gap-and-Go, scored | `bot-gap-mgd` opened, entry score ≥ 36 ($1,000) or ≥ 45 ($2,000) | same as `bot-gap-mgd` | 1d | yes |
+| `xfade-score` | Double bottom, scored | `xfade-dbl-bottom` opened, entry score ≥ 43 ($1,000) or ≥ 59 ($2,000) | same as `xfade-dbl-bottom` | 1d | no |
+
+The scored pair is described in `stockanalyzer/scored_bots.py` (sector: `sectors.py`).
 
 `bot-gap-fixed` and `bot-gap-mgd` open the *identical* trade (same entry/stop/target/
 day ⇒ same `cohort_id`); they differ **only** in exit policy, so the pair is a clean

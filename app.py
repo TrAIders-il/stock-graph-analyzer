@@ -338,8 +338,8 @@ import plotly.graph_objects as go
 
 import replay_page
 import ui_common
-from stockanalyzer import (bot_switches, papertrade, replay, session, setup_bots,
-                           swingwatch, traders, virtualbook, watchlist)
+from stockanalyzer import (bot_switches, papertrade, replay, scored_bots, session,
+                           setup_bots, swingwatch, traders, virtualbook, watchlist)
 from stockanalyzer.user_management import UserManagementService
 from stockanalyzer.db.repositories.analysis_history import AnalysisHistoryRepository
 from stockanalyzer.setups import reversal
@@ -1034,6 +1034,7 @@ def _run_gap_bots(tk: str, reports, orange: dict | None, price: float | None) ->
         return
     entry, init_stop, target, rvol = dec.entry, dec.stop, dec.target, dec.rvol
     snap = _gap_snapshot(orange, rvol, entry, init_stop, target)
+    uid = st.session_state.auth_user_id
     for trader, managed in (("bot-gap-mgd", True),):
         try:
             if not virtualbook.has_open(
@@ -1046,6 +1047,16 @@ def _run_gap_bots(tk: str, reports, orange: dict | None, price: float | None) ->
                 st.toast(f"{trader} opened Gap-and-Go {tk} at \\${entry:.2f} "
                          f"(stop \\${init_stop:.2f}, {(rvol or 0):.1f}× volume)",
                          icon=":material/rocket_launch:")
+                twin = scored_bots.live_verdict(trader, tk, reports, uid, session.now_et())
+                if twin is not None:
+                    virtualbook.open_position(
+                        ticker=tk, trader=twin.bot.name, entry=entry, stop=init_stop,
+                        target=target, kind="immediate", horizon_days=1,
+                        stake=twin.stake, managed=managed, entry_rvol=rvol,
+                        init_stop=init_stop, snapshot=twin.snapshot(snap), user_id=uid)
+                    st.toast(f"{twin.bot.name} opened Gap-and-Go {tk} at \\${entry:.2f} "
+                             f"({twin.tier} score, \\${twin.stake:,.0f})",
+                             icon=":material/rocket_launch:")
         except Exception:
             pass
 
@@ -1191,6 +1202,18 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
             st.toast(f"{dec.variant} opened {dec.setup} {tk} at \\${dec.entry:.2f} "
                      f"(stop \\${dec.stop:.2f}, target \\${dec.target:.2f})",
                      icon=":material/adjust:")
+            # ctx.asof is the fill bar's start: score only what was known before the fill
+            twin = scored_bots.live_verdict(dec.variant, tk, reports, uid, ctx.asof)
+            if twin is not None:
+                row = virtualbook.open_position(
+                    ticker=tk, trader=twin.bot.name, entry=dec.entry, stop=dec.stop,
+                    target=dec.target, kind="immediate", horizon_days=1,
+                    stake=twin.stake, managed=setup_bots.is_managed(dec),
+                    snapshot=twin.snapshot(setup_bots.snapshot(dec, ctx.asof)), user_id=uid)
+                if row and setup_bots.stopped_on_fill(dec, ctx):
+                    virtualbook.close_position(row["id"], dec.stop, "stop_hit", user_id=uid)
+                st.toast(f"{twin.bot.name} opened {dec.setup} {tk} at \\${dec.entry:.2f} "
+                         f"({twin.tier} score, \\${twin.stake:,.0f})", icon=":material/adjust:")
         except Exception:
             pass
 

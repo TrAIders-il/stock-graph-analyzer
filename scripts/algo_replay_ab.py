@@ -116,11 +116,14 @@ def _bots_rows(replay, replay_scan, hist, ticker, day) -> dict:
     keep |= {cfg.name for cfg in (*replay.reversal.REVERSAL_VARIANTS,
                                   *getattr(replay.reversal, "REVERSAL_CANDIDATES", ()))}
     setup_names = {cfg.name for m in getattr(replay, "SETUPS", {}).values() for cfg in m.VARIANTS}
+    scored = {b.name for b in getattr(getattr(replay, "scored_bots", None), "BOTS", ())}
+    keep |= scored
     row = asdict(replay_scan.scan_day(hist, ticker, day))
     trades, replayed_setups = [], []
     for t in row.get("trades") or []:
         if t["trader"] in keep:
-            fam = "orb" if t["trader"].startswith("bot-gap") else "rev"
+            fam = ("scored" if t["trader"] in scored else
+                   "orb" if t["trader"].startswith("bot-gap") else "rev")
             trades.append({**t, "family": fam})
         elif t["trader"] in setup_names:
             replayed_setups.append(t)             # setups the tree's replay also ran
