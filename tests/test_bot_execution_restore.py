@@ -44,8 +44,11 @@ def _fingerprint(node: ast.AST) -> str:
     # wrapper around a toast changed, and ``_sidebar`` lost its page buttons (the top
     # bar replaces them). No call, condition or order that touches a position changed.
     ('app.py', '_radar_body', '770d32ad13a2c2afae075bd6af21905a92f61eb87e41e3c3dbb18a2f4e94f4be'),
-    ('app.py', '_run_bots', '625226d8c3cc411371b18609b1e11c14bb85e702799a1b74f7b68ebec2a8076e'),
-    ('app.py', '_run_reversal_bots', '80aea0566c6817e9b17efb2a04f374dfe57e3867e93670567988aff09d192952'),
+    # _run_bots and _run_reversal_bots re-pinned 2026-12-23 by the [ALGO] PR that adds
+    # the cost gate: open_position returns None for a trade not worth its fee, and the
+    # "opened" toast is then skipped. The gate itself is in virtualbook.open_position.
+    ('app.py', '_run_bots', '24060ddf920c0c29175ddb02caebef769113249e44ce124adca5212183475b1f'),
+    ('app.py', '_run_reversal_bots', 'adc0bd16e03622baffca13f9d8772ada13280da27ac623284646348517673b9a'),
     ('app.py', '_radar_plan', '75dbd52c4a7fd38e22fa5d4bcb4b406eac827f837e2afa7904ecbf0e901a9038'),
     # _sidebar re-pinned 2026-12-18 by the [ALGO] PR that rethinks the menus: it keeps
     # the widgets behind its eight return values (same keys, options and defaults)

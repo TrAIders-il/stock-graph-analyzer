@@ -35,6 +35,14 @@ A/B for "does active management beat a fixed exit?" (`managed_vs_fixed`).
 
 `rev-trend-touch` and `rev-strong-confirm` were retired on 2026-11-02 (LEARNINGS).
 
+**The trade must be worth its fee, every bot (2026-12-23).** A round trip costs a fixed
+$5 ($2.50 per order). A bot opens a trade only when the profit at its target, after
+that fee, is at least 2× the fee: ≥ $10 net on the $1,000 stake, a target ≥ 1.5% away.
+`virtualbook.open_position` enforces it (`costs.entry_check`) for the live radar, the
+radar worker and the replay; a refused bot may still enter later that day. The setups
+harness, `daytrade_backtest.py`'s reversal sweep and the broker router (on the real
+order's size) apply the same check. Booked P&L is net of the fee (`trades.fee_usd`).
+
 **One entry per ticker per day, every bot (2026-11-02).** A bot that already entered a
 ticker today (ET) does not enter it again that day, even after its trade closed;
 `virtualbook.has_open` enforces it on every entry path (live radar, radar worker,

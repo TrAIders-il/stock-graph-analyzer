@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 
 import pandas as pd
 
+from .. import costs
 from ..data.market_session import Session, classify
 from .base import (
     Broker, BracketRequest, BrokerError, Fill, OrderNotFound, OrderRequest, OrderStatus, leg_id,
@@ -107,6 +108,10 @@ class Router:
                        self.settings.max_order_usd)
         if qty < 1:
             return self._skip(f"max order ${self.settings.max_order_usd:.0f} buys no whole share")
+        # The fee is fixed, so an order smaller than the virtual stake needs a further target.
+        worth = costs.entry_check(entry, stop, target, qty * entry)
+        if not worth.ok:
+            return self._skip(f"not worth the fee: {worth.reason}")
         try:
             today = self.broker.fills(_et_day_start(now))
             loss = realized_today(today)

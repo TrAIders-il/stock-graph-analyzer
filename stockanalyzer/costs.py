@@ -1,27 +1,68 @@
-"""Trading-cost arithmetic for reports: one cost basis for bots and setups.
+"""Trading costs: the entry gate every bot obeys, and one cost basis for reports.
 
-Measurement only. Nothing here is read by a decision, a gate or a bot; the replay
-A/B report and ``algolab/analyze.py`` use it to put every bot and setup on the same
-footing (see ``docs/plans/2026-11-10-daytrade-optimization-plan.md``, F3 and F6).
+**The gate** (``entry_check``) decides trades. A round trip costs a fixed $5 ($2.50 to
+buy, $2.50 to sell) whatever the stake, so a bot enters only when the profit at its
+target, after that fee, is at least ``MIN_NET_TO_FEE`` times the fee. On the book's
+$1,000 stake that is $15 gross / $10 net, a target at least 1.5% away.
+``virtualbook.open_position`` applies it, so the app, the radar worker and the replay
+share it; the backtests and the broker router call it too.
 
-Two views:
+**The reports** (the replay A/B, ``algolab/analyze.py``) put every bot and setup on the
+same footing (``docs/plans/2026-11-10-daytrade-optimization-plan.md``, F3 and F6), in
+two views:
 - **R basis.** A round trip costs ``max($0.02/share, 10 bps of price)``. The flat
   $0.02 is what the book and the setups harness already charge; the 10 bps floor
   covers spread and slippage on the higher-priced names, where $0.02 is close to
   nothing. Expressed in R it is ``cost / (entry - stop)``.
 - **Account basis.** The user's own trades are a fixed dollar stake with a fixed
-  dollar fee ($1.50 + $1.50). What a setup earns per trade is its average gross %
+  dollar fee ($2.50 + $2.50). What a setup earns per trade is its average gross %
   move times the stake, minus the fee.
 """
 from __future__ import annotations
 
 import math
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 PER_SHARE = 0.02          # flat round-trip $/share (the book's _SPREAD_PER_SHARE)
 BPS = 10.0                # round-trip floor in basis points of price
-ACCOUNT_FEE = 3.0         # the user's broker fee per round trip, $
+ORDER_FEE = 2.5           # the user's broker fee per order (one buy or one sell), $
+ACCOUNT_FEE = 2 * ORDER_FEE        # per round trip, $
 ACCOUNT_STAKES = (300.0, 500.0, 1000.0)
+STAKE_USD = 1000.0        # the book's default stake per trade
+MIN_NET_TO_FEE = 2.0      # profit at target, after the fee, must be >= this x the fee
+
+
+@dataclass(frozen=True)
+class EntryCheck:
+    """What a trade is worth in dollars once the round-trip fee is paid."""
+    ok: bool              # the net profit at target is meaningful
+    fee: float            # round-trip fee, $
+    net_target: float     # $ kept if the target is hit
+    net_risk: float       # $ lost if the stop is hit, fee included
+    reason: str
+
+    @property
+    def net_rr(self) -> float | None:
+        """Reward : risk after the fee, or None when there is no risk."""
+        return self.net_target / self.net_risk if self.net_risk > 0 else None
+
+
+def entry_check(entry: float, stop: float, target: float,
+                stake: float = STAKE_USD) -> EntryCheck:
+    """Is a long of ``stake`` dollars worth its fee? Yes when what the target pays,
+    minus the round-trip fee, is at least ``MIN_NET_TO_FEE`` times the fee."""
+    entry, stop, target, stake = (float(x) for x in (entry, stop, target, stake))
+    if not entry > 0:
+        return EntryCheck(False, ACCOUNT_FEE, -ACCOUNT_FEE, ACCOUNT_FEE, "no entry price")
+    gross = stake * (target / entry - 1)
+    net = gross - ACCOUNT_FEE
+    need = MIN_NET_TO_FEE * ACCOUNT_FEE
+    ok = net >= need - 1e-9
+    return EntryCheck(
+        ok, ACCOUNT_FEE, net, stake * (1 - stop / entry) + ACCOUNT_FEE,
+        f"target pays ${gross:.2f}, ${net:.2f} after the ${ACCOUNT_FEE:.2f} fee "
+        f"({'at least' if ok else 'under'} the ${need:.2f} minimum)")
 
 
 def round_trip_cost(entry: float) -> float:

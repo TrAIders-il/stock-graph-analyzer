@@ -128,12 +128,13 @@ def test_report_leads_with_regressions_and_lists_errors():
 
 
 # --- the worker's pieces ---------------------------------------------------- #
-def test_setup_trades_come_from_the_harness_with_net_r():
+def test_setup_trades_come_from_the_harness_with_net_r(monkeypatch):
     from stockanalyzer import setups
     from stockanalyzer.data.schema import Timeframe
     from stockanalyzer.setups import harness
     from tests import test_setups as fx
 
+    monkeypatch.setattr(harness.costs, "MIN_NET_TO_FEE", 0.0)   # the fixture aims at 1.3%
     h = fx._hist(fx._db_session())
     hist = {"i5": h["i5"], "daily": {Timeframe.Y1: h["daily"]}, "days": h["days"]}
     [t] = [t for t in ab._setup_trades((setups, harness), hist, 1, "X", Timeframe)
