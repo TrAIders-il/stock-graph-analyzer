@@ -37,6 +37,17 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
 
+class BrowserSession(Base):
+    """A remembered sign-in: the browser holds the token, we hold only its hash."""
+    __tablename__ = "browser_sessions"
+    id: Mapped[int] = mapped_column(ID, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    session_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+
 class AdminAuditEvent(Base):
     __tablename__ = "admin_audit_events"
     id: Mapped[int] = mapped_column(ID, primary_key=True, autoincrement=True)
@@ -88,6 +99,32 @@ class EtfLink(Base):
     leverage: Mapped[float] = mapped_column(Float, nullable=False)
     source: Mapped[str] = mapped_column(String(8), default="user", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class BotSwitch(Base):
+    """A bot the user switched off (or back on) in the app, so it opens no new trade.
+
+    No row means on: every bot trades until its owner turns it off. A switched-off
+    bot's open positions are still managed and closed; only new entries stop
+    (``virtualbook.has_open``)."""
+    __tablename__ = "bot_switches"
+    __table_args__ = (UniqueConstraint("user_id", "trader"),)
+    id: Mapped[int] = mapped_column(ID, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    trader: Mapped[str] = mapped_column(String(64), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class BotSwitchEvent(Base):
+    """One flip of a bot switch: who, which bot, on or off, when. Append-only, so the
+    app can show when each bot was active."""
+    __tablename__ = "bot_switch_events"
+    id: Mapped[int] = mapped_column(ID, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    trader: Mapped[str] = mapped_column(String(64), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class WorkerStatus(Base):
@@ -162,6 +199,34 @@ class OhlcvBar(Base):
     close: Mapped[float] = mapped_column(Float, nullable=False)
     volume: Mapped[float] = mapped_column(Float, default=0, nullable=False)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ArchivedBar(Base):
+    """One finished intraday bar, kept for good (research and backtests only).
+
+    ``ohlcv_bars`` is a rolling cache that drops bars as they age; this table is the
+    long history. Prices are split-adjusted; the app and the bots never read it."""
+    __tablename__ = "archived_bars"
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ticker: Mapped[str] = mapped_column(String(32), primary_key=True)
+    interval: Mapped[str] = mapped_column(String(8), primary_key=True)
+    bar_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    open: Mapped[float] = mapped_column(Float, nullable=False)
+    high: Mapped[float] = mapped_column(Float, nullable=False)
+    low: Mapped[float] = mapped_column(Float, nullable=False)
+    close: Mapped[float] = mapped_column(Float, nullable=False)
+    volume: Mapped[float] = mapped_column(Float, default=0, nullable=False)
+
+
+class BarArchiveState(Base):
+    """How far one ticker's archive has got, so a saved range is never requested again."""
+    __tablename__ = "bar_archive_state"
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ticker: Mapped[str] = mapped_column(String(32), primary_key=True)
+    interval: Mapped[str] = mapped_column(String(8), primary_key=True)
+    first_available: Mapped[date] = mapped_column(Date, nullable=False)
+    covered_through: Mapped[date | None] = mapped_column(Date)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
 
 class ApiCacheEntry(Base):

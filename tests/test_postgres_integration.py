@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 
+import pandas as pd
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from scripts import archive_bars
 from stockanalyzer.auth import AuthError, AuthService
 from stockanalyzer.db.models import Base
+from stockanalyzer.db.repositories.bar_archive import BarArchiveRepository
+from stockanalyzer.db.repositories.ohlcv import OhlcvRepository
 from stockanalyzer.db.repositories.rate_limits import RateLimitRepository
 from stockanalyzer.db.repositories.trades import TradeRepository
 from stockanalyzer.db.repositories.watchlist import WatchlistRepository
@@ -55,6 +61,24 @@ def test_postgres_concurrent_failed_logins_lock_account(postgres_database):
         service.authenticate("lock-owner", "correct horse battery staple")
 
 
+def test_postgres_bar_archive_saves_exports_and_imports(postgres_database, tmp_path):
+    repo = BarArchiveRepository()
+    index = pd.date_range("2026-03-02 14:30", periods=1500, freq="5min", tz="UTC")
+    bars = pd.DataFrame({c: 100 / 3 for c in ("open", "high", "low", "close", "volume")},
+                        index=index)
+    through = date(2026, 3, 7)
+    for _ in range(2):                          # the second save updates, not duplicates
+        repo.save("SNDK", bars, first_available=index[0].date(), covered_through=through)
+    assert repo.totals() == {"SNDK": 1500}
+    archive_bars.export(repo, tmp_path)
+    repo.save("SNDK", bars.iloc[:10] * 8, first_available=index[0].date(),
+              covered_through=date(2026, 3, 2), replace=True)
+    assert archive_bars.import_(repo, tmp_path)
+    pd.testing.assert_frame_equal(repo.load("SNDK"), bars, check_freq=False,
+                                  check_index_type=False)
+    assert repo.states()["SNDK"]["covered_through"] == through
+
+
 def test_postgres_prevents_duplicate_active_positions(postgres_database):
     owner = AuthService().create_user("trade-lock-owner", "correct horse battery staple")
     repository = TradeRepository()
@@ -86,6 +110,40 @@ def test_postgres_daily_counter_is_atomic(postgres_database):
     consumed = sorted(value for value in values if value is not None)
     assert consumed == list(range(1, 21))
     assert repository.remaining("finnhub", limit=20) == 0
+
+
+def _ohlcv_frame(start: int, count: int) -> pd.DataFrame:
+    values = [float(minute) for minute in range(start, start + count)]
+    return pd.DataFrame(
+        {"open": values, "high": values, "low": values, "close": values, "volume": values},
+        index=pd.Timestamp("2026-07-20T10:00:00Z") + pd.to_timedelta(values, unit="min"),
+    )
+
+
+def test_postgres_ohlcv_store_does_not_rewrite_unchanged_bars(postgres_database):
+    repository = OhlcvRepository()
+
+    def row_versions():
+        with postgres_database.connect() as connection:
+            return dict(connection.execute(
+                text("SELECT bar_time, ctid::text FROM ohlcv_bars")).all())
+
+    repository.store("yfinance:MSFT:1D", _ohlcv_frame(0, 50))
+    before = row_versions()
+    repository.store("yfinance:MSFT:1D", _ohlcv_frame(0, 50))
+    after = row_versions()
+
+    assert before.keys() == after.keys()
+    assert [bar for bar in before if before[bar] != after[bar]] == [max(before)]
+
+
+def test_postgres_concurrent_ohlcv_stores_leave_one_snapshot(postgres_database):
+    repository = OhlcvRepository()
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(lambda start: repository.store("yfinance:MSFT:1D", _ohlcv_frame(start, 50)),
+                      list(range(6)) * 5))
+    closes = repository.load_stale("yfinance:MSFT:1D")["close"].tolist()
+    assert closes == [closes[0] + offset for offset in range(50)]
 
 
 def test_postgres_concurrent_admin_disables_cannot_remove_all_admins(postgres_database):
@@ -143,3 +201,38 @@ def test_postgres_virtual_book_lifecycle_and_analytics(postgres_database):
            "stop": 13.3, "target": 14.8}
     assert papertrade.record(rec, user_id=owner) is True
     assert papertrade.record(dict(rec), user_id=owner) is False
+
+
+def test_postgres_trade_query_sources(postgres_database):
+    """The connection-string and psql readers return the same trades, read-only."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    from scripts import trade_query as tq
+    from stockanalyzer import virtualbook
+
+    owner = AuthService().create_user("query-owner", "correct horse battery staple").id
+    position = virtualbook.open_position(
+        ticker="MU", trader="sb-mkt", entry=100.0, stop=98.0, target=106.0,
+        snapshot={"setup": "Silver bullet"}, now=1_790_000_000.0, user_id=owner)
+    virtualbook.close_position(position["id"], 104.0, reason="target_hit",
+                               now=1_790_003_600.0, user_id=owner)
+
+    by_url = tq.fetch_url(_POSTGRES_URL, None)
+    select_sql = tq.ssh_sql().split(";\n", 1)[1].rstrip().rstrip(";")
+    with postgres_database.connect() as conn:
+        by_psql = conn.exec_driver_sql(select_sql.replace(":'uname'", "'query-owner'")).scalar_one()
+    question = "SELECT ticker, strategy, setup, r, pnl_usd, hold_min FROM closed_trades"
+    expected = [("MU", "sb-mkt", "Silver bullet", 2.0, 40.0, 60)]
+    assert tq.build(by_url).execute(question).fetchall() == expected
+    assert tq.build(by_psql).execute(question).fetchall() == expected
+
+    original = tq.SOURCES["events"]
+    tq.SOURCES["events"] = "DELETE FROM trades WHERE user_id = {uid}"
+    try:
+        with pytest.raises(DBAPIError, match="read-only"):
+            tq.fetch_url(_POSTGRES_URL, None)
+    finally:
+        tq.SOURCES["events"] = original
+    with postgres_database.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM trades")).scalar_one() == 1

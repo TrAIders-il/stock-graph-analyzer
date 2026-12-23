@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 import pytest
+from sqlalchemy import select, update
 
 from stockanalyzer import swingwatch
 from stockanalyzer.auth import AuthError, AuthService
-from stockanalyzer.db.models import Base, TradeEvent
+from stockanalyzer.db.models import Base, OhlcvBar, TradeEvent
 from stockanalyzer.db.repositories.analysis_history import AnalysisHistoryRepository
 from stockanalyzer.db.repositories.api_cache import ApiCacheRepository
 from stockanalyzer.db.repositories.ohlcv import OhlcvRepository
@@ -135,6 +136,74 @@ def test_ohlcv_cache_roundtrip_and_freshness(db):
     assert loaded is not None
     assert loaded["close"].tolist() == [1.5, 2.5]
     assert repo.load("yfinance:MSFT:1D", ttl=60) is not None
+
+
+def _bars(closes: dict[str, float]) -> pd.DataFrame:
+    values = list(closes.values())
+    return pd.DataFrame(
+        {"open": values, "high": values, "low": values, "close": values,
+         "volume": [10.0] * len(values)},
+        index=pd.to_datetime([f"2026-07-20T{minute}:00Z" for minute in closes]),
+    )
+
+
+def _age_bars(key: str, by: timedelta, *, keep_newest: bool = False) -> datetime:
+    _, ticker, timeframe = key.split(":")
+    old = datetime.now(timezone.utc) - by
+    with session_scope() as session:
+        query = update(OhlcvBar).where(OhlcvBar.ticker == ticker,
+                                       OhlcvBar.timeframe == timeframe)
+        if keep_newest:
+            newest = session.scalar(
+                select(OhlcvBar.bar_time)
+                .where(OhlcvBar.ticker == ticker, OhlcvBar.timeframe == timeframe)
+                .order_by(OhlcvBar.bar_time.desc()).limit(1))
+            query = query.where(OhlcvBar.bar_time < newest)
+        session.execute(query.values(fetched_at=old)
+                        .execution_options(synchronize_session=False))
+    return old
+
+
+def test_ohlcv_store_writes_only_changed_bars(db):
+    repo, key = OhlcvRepository(), "yfinance:MSFT:1D"
+    repo.store(key, _bars({"10:00": 1.0, "10:01": 2.0, "10:02": 3.0, "10:03": 4.0}))
+    old = _age_bars(key, timedelta(hours=1))
+
+    # 10:00 left the window, 10:02 was corrected, 10:04 is new.
+    repo.store(key, _bars({"10:01": 2.0, "10:02": 3.5, "10:03": 4.0, "10:04": 5.0}))
+
+    assert repo.load_stale(key)["close"].tolist() == [2.0, 3.5, 4.0, 5.0]
+    with session_scope() as session:
+        fetched = list(session.scalars(select(OhlcvBar.fetched_at).order_by(OhlcvBar.bar_time)))
+    untouched = [value.replace(tzinfo=timezone.utc) == old for value in fetched]
+    assert untouched == [True, False, True, False]
+
+
+def test_ohlcv_store_of_identical_bars_refreshes_the_snapshot(db):
+    repo, key = OhlcvRepository(), "yfinance:MSFT:1D"
+    frame = _bars({"10:00": 1.0, "10:01": 2.0})
+    repo.store(key, frame)
+    _age_bars(key, timedelta(hours=1))
+    assert repo.load(key, ttl=60) is None
+
+    repo.store(key, frame)
+
+    assert repo.load(key, ttl=60)["close"].tolist() == [1.0, 2.0]
+
+
+def test_prune_removes_whole_expired_snapshots_only(db):
+    from scripts.prune_history import prune
+
+    repo, frame = OhlcvRepository(), _bars({"10:00": 1.0, "10:01": 2.0})
+    active, expired, long_range = "yfinance:AAA:5D", "yfinance:BBB:5D", "yfinance:BBB:1Y"
+    for key in (active, expired, long_range):
+        repo.store(key, frame)
+        _age_bars(key, timedelta(days=40), keep_newest=key == active)
+
+    assert prune(intraday_days=30)["intraday_bars"] == 2
+    assert len(repo.load_stale(active)) == 2
+    assert repo.load_stale(expired) is None
+    assert len(repo.load_stale(long_range)) == 2
 
 
 def test_api_cache_rejects_expired_payload(db):

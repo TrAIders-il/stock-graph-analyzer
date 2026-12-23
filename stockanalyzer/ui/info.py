@@ -1,8 +1,9 @@
 """The Info tab and the always-visible background-task panel.
 
-Pure helpers (``age_text``, ``worker_summary``, ``book_summary``, ``trader_rows``)
-hold the logic and are unit-tested; the ``render_*`` functions only draw them.
-Nothing here places a trade or writes to the book.
+Pure helpers (``age_text``, ``worker_summary``, ``book_summary``, ``trader_rows``,
+``switch_rows``, ``status_text``, ``switch_history_rows``) hold the logic and are unit-tested; the ``render_*`` functions only
+draw them. Nothing here places a trade or writes to the book; the bot switches write
+only ``bot_switches`` (which bots may open new trades).
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from datetime import datetime, timezone
 import pandas as pd
 import streamlit as st
 
-from stockanalyzer import traders, virtualbook, workerstatus
+from stockanalyzer import bot_switches, traders, virtualbook, workerstatus
 from stockanalyzer.version import release
 
 _PHASE_LABELS = {
@@ -85,7 +86,35 @@ def _et_clock(ts: float) -> str:
     return moment.strftime("%a %H:%M ET")
 
 
-def trader_rows(category: str, *, live: bool, report_rows: list[dict]) -> list[dict]:
+def _day(at) -> str:
+    return at.strftime("%Y-%m-%d") if hasattr(at, "strftime") else str(at)[:10]
+
+
+def status_text(trader: str, switched: dict[str, dict]) -> str:
+    """A trader's state for a table: manual, retired (date), or on/off and since when.
+    ``switched`` is ``bot_switches.since``; a bot never switched is simply "on"."""
+    if trader not in virtualbook.TRADER_RULES:
+        return "unknown"
+    if trader in traders.RETIRED:
+        return f"retired {traders.retired_on(trader) or ''}".strip()
+    if traders.category_of(trader) == traders.MANUAL:
+        return "manual"
+    flip = switched.get(trader)
+    if flip is None:
+        return "on"
+    return f"{'on' if flip['enabled'] else 'off'} since {_day(flip['at'])}"
+
+
+def switch_history_rows(events: list[dict]) -> list[dict]:
+    """Switch flips for a table, newest first."""
+    return [{"when (UTC)": (e["at"].strftime("%Y-%m-%d %H:%M")
+                            if hasattr(e["at"], "strftime") else str(e["at"])),
+             "bot": e["trader"], "switched": "on" if e["enabled"] else "off"}
+            for e in events]
+
+
+def trader_rows(category: str, *, live: bool, report_rows: list[dict],
+                switched: dict[str, dict] | None = None) -> list[dict]:
     """One row per registered trader of ``category`` — including bots with no trade yet."""
     by_name = {row["trader"]: row for row in report_rows}
     out = []
@@ -94,6 +123,8 @@ def trader_rows(category: str, *, live: bool, report_rows: list[dict]) -> list[d
         closed = row.get("closed", 0)
         out.append({
             "trader": trader.name,
+            "status": status_text(trader.name, switched or {}),
+            "added": trader.added,
             "closed trades": closed,
             "win %": row.get("win_rate") if closed else None,
             "realized $": row.get("realized_usd", 0.0),
@@ -102,6 +133,52 @@ def trader_rows(category: str, *, live: bool, report_rows: list[dict]) -> list[d
             "rule": trader.rule,          # last: it is the long column
         })
     return out
+
+
+def switch_rows(disabled: set[str]) -> dict[str, list[dict]]:
+    """The bots that can be switched on/off, by category (live bots only: a retired
+    bot opens nothing anyway, and the manual trader is a person)."""
+    out: dict[str, list[dict]] = {}
+    for category in (traders.DAY, traders.LONG):
+        rows = [{"trader": t.name, "rule": t.rule, "added": t.added,
+                 "on": t.name not in disabled}
+                for t in traders.by_category(category, live=True)]
+        if rows:
+            out[category] = rows
+    return out
+
+
+def _flip(name: str, user_id: str) -> None:
+    on = bool(st.session_state.get(f"botsw_{name}"))
+    bot_switches.set_enabled(name, on, user_id=user_id)
+    st.toast(f"{name} {'on: it can open new trades' if on else 'off: no new trades'}",
+             icon=":material/toggle_on:" if on else ":material/toggle_off:")
+
+
+def render_switches(user_id: str) -> None:
+    """One toggle per live bot. A switch takes effect at the next radar cycle in the
+    app and in the radar worker; no redeploy. Open positions are still managed."""
+    st.subheader("Bots on / off")
+    st.caption("Switch a bot off and it opens no new trade from the next radar cycle "
+               "(app and radar worker). Its open positions are still managed and closed. "
+               "Every bot is on until you switch it off.")
+    groups = switch_rows(bot_switches.disabled(user_id=user_id))
+    cols = st.columns(len(groups) or 1)
+    for col, (category, rows) in zip(cols, groups.items()):
+        with col:
+            st.markdown(f"**{traders.CATEGORY_LABELS[category]}**")
+            for row in rows:
+                st.toggle(row["trader"], value=row["on"], key=f"botsw_{row['trader']}",
+                          help=f"{row['rule']} · added {row['added']}", on_change=_flip,
+                          args=(row["trader"], user_id))
+    events = bot_switches.history(user_id=user_id, limit=200)
+    with st.expander(f"Switch history ({len(events)})", icon=":material/history:"):
+        if events:
+            st.dataframe(pd.DataFrame(switch_history_rows(events)), hide_index=True,
+                         use_container_width=True,
+                         height=min(400, 40 + 36 * len(events)))
+        else:
+            st.caption("No bot switched yet: every bot has been on since it was added.")
 
 
 def _frame(rows: list[dict]) -> pd.DataFrame:
@@ -115,8 +192,19 @@ def _frame(rows: list[dict]) -> pd.DataFrame:
 def _version_line(status: dict | None) -> str:
     text = f"Release **{release()}**"
     if status is not None and status["release"] != release():
-        text += f" · ⚠ worker still runs {status['release']} (restart pending)"
+        text += f" — :orange[worker still runs {status['release']} (restart pending)]"
     return text
+
+
+# worker_summary's icon is its data contract (tests pin it); on the page the state
+# is the colour of the headline instead.
+_STATE_COLOR = {"🟢": "green", "🔴": "red"}
+
+
+def _worker_line(summary: dict) -> str:
+    color = _STATE_COLOR.get(summary["icon"])
+    headline = f":{color}[{summary['headline']}]" if color else summary["headline"]
+    return f"**Radar worker** — {headline}"
 
 
 def render_background(user_id: str) -> None:
@@ -125,7 +213,7 @@ def render_background(user_id: str) -> None:
     @st.fragment(run_every=_REFRESH)
     def _panel() -> None:
         summary = worker_summary(workerstatus.current())
-        st.markdown(f"{summary['icon']} **Radar worker** — {summary['headline']}")
+        st.markdown(_worker_line(summary))
         for line in summary["lines"]:
             st.caption(line)
         try:
@@ -148,14 +236,14 @@ def render_background(user_id: str) -> None:
         else:
             st.caption("No bot has entered a trade yet.")
 
-    st.markdown("### 🛰 Background tasks")
+    st.subheader("Background tasks")
     _panel()
-    st.caption("Details and every bot: **ℹ️ Info** (top right).")
+    st.caption("Details and every bot on the **Info** page.")
 
 
 def render_info(user_id: str) -> None:
     """The Info page: version, the background worker, and every trader by kind."""
-    st.header("ℹ️ Info")
+    st.header("Info")
     status = workerstatus.current()
     st.markdown(_version_line(status))
     st.caption(f"Build {os.environ.get('APP_VERSION', 'development')[:12]} · "
@@ -163,21 +251,26 @@ def render_info(user_id: str) -> None:
 
     st.subheader("Background worker")
     summary = worker_summary(status)
-    st.markdown(f"{summary['icon']} **Radar worker** — {summary['headline']}")
+    st.markdown(_worker_line(summary))
     for line in summary["lines"]:
         st.caption(line)
     if status is not None:
         st.caption(f"Started {age_text((datetime.now(timezone.utc) - status['started_at']).total_seconds())}"
                    f" · worker release {status['release']}")
 
+    render_switches(user_id)
+
     book = virtualbook.load(user_id=user_id)
     report_rows = virtualbook.bot_report(book)["rows"]
+    switched = bot_switches.since(user_id=user_id)
     st.caption("Bots are listed even before their first trade. Results are the virtual book's "
                "closed trades; ‘open’ is positions held right now.")
 
     for category in (traders.DAY, traders.LONG, traders.MANUAL):
-        live_rows = trader_rows(category, live=True, report_rows=report_rows)
-        retired_rows = trader_rows(category, live=False, report_rows=report_rows)
+        live_rows = trader_rows(category, live=True, report_rows=report_rows,
+                                switched=switched)
+        retired_rows = trader_rows(category, live=False, report_rows=report_rows,
+                                   switched=switched)
         if not live_rows and not retired_rows:
             continue
         st.subheader(traders.CATEGORY_LABELS[category])

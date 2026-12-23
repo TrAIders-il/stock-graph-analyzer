@@ -40,6 +40,14 @@ class SetupContext:
     history: pd.DataFrame | None = None   # regular bars of up to 14 prior sessions (unused since orb-sip failed its screen)
     market: pd.DataFrame | None = None    # QQQ's regular bars today, up to the as-of bar
     market_sign: int = 1                  # -1 for an inverse ETF (the market works against it)
+    # The underlying a leveraged / inverse ETF tracks (added 2026-12-20 for
+    # ``level_fade``, which reads its levels on the stock, never on the ETF): its
+    # regular bars today on the same clock, its daily bars before today, and this
+    # ticker's signed leverage to it. None = no reference; setups that don't read
+    # it are unaffected.
+    ref_session: pd.DataFrame | None = None
+    ref_daily: pd.DataFrame | None = None
+    ref_leverage: float | None = None
 
     @property
     def asof(self) -> pd.Timestamp:

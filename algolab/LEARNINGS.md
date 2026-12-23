@@ -111,6 +111,7 @@ again without materially more data:**
 | H16 | **Momentum entries need the market on their side**: Silver Bullet when QQQ is on the trade's side of its open. | 2026-11-10, in-sample split on the median of 8 peers: `sb-am-bias` +0.87 R (21) vs +0.18 R (26); `bot-gap-fixed` +0.14 vs −0.09. QQQ replaces the peer median in the variant (spec set before the first run). | **Collecting**: variant `sb-mkt`, live bot since 2026-11-25. | Sessions after 2026-10-30: > 0 at ≥ 50 dates (H9's rule). |
 | H18 | **Reversal stops sit inside the noise; a volatility stop plus a morning-only window turns the family**. | 2026-11-10, in-sample: median stop 0.6 of a 5-min bar range; entries before 11:00 +23.4 R (18) vs −7.3 R after (19) for `rev-strong-touch`. | **Collecting**: `rev-trend-vol`, `rev-strong-vol` in `REVERSAL_VARIANTS`, live bots since 2026-11-25. | Sessions after 2026-10-30: > 0 net of cost at ≥ 30 dates each. Kill a twin that is ≤ 0 there; its original (`rev-trend-confirm` / `rev-strong-touch`) is the control. Distinct from the fixed 0.5% / 1.0% stops in Ruled out. |
 | H19 | **Gap-fill reclaim (`gfr-2r`)**: after a ≥ +2% gap, a fill that holds the prior close and reclaims VWAP is support (Murphy ch. 4, role reversal). | 2026-11-29 screen, 18 tech tickers: latest 40 sessions +0.45 R (26 trades / 12 days, both halves > 0, null p < 0.005) but < 0 on ARM, LRCX, NBIS; holdout (20 before) −0.12 R (9 / 7). 11-27 alone is +10.7 R of +10.5 R over 60 sessions. **Failed its rule.** | **Backtest-only** (not in `LIVE_VARIANTS`). | Harness on sessions after 2026-11-27 only: keep if > 0 at ≥ 30 distinct dates and still > 0 without the best date; kill if ≤ 0 there. A sector-breadth filter (≥ 4 names firing the same morning) is a new variant, pre-registered before it is run. |
+| H20 | **Fading a 52-week (or all-time) high/low that sits at a round number works intraday**: entry 0.2% before the zone with no confirmation, stop 2% beyond it, breakeven at +1R, then trail beyond each broken support/resistance + 0.3% (`52w-s2-broken`). | 2026-12-20: last month ANT/SNDK/NVDA 10 trades / 9 days, +0.44 R net, 70% win; 10 large caps × 60 sessions 17 / 16 days, +0.22 R; both beat a same-day random-entry null (p ≤ 0.015). Small n; the shorts had a falling market behind them; 10 of the 17 large-cap trades are AAPL. | **Collecting live**: setup `level_fade`, bot `lvl-52w-s2` (paper, `LIVE_VARIANTS`) since 2026-12-21; screen in `algolab/screens/level_fade_2026_12_20/`. |  Sessions after 2026-12-18 only, rules unchanged: keep if > 0 at ≥ 30 distinct days, > 0 without the best day, null p < 0.05; check long and short apart. Kill if ≤ 0. |
 
 (H7 is reserved for the `rev-gapfill` proposal in `docs/plans/2026-10-21-sndk-snapshot-review.md`.)
 
@@ -755,3 +756,282 @@ gate and stretching its window to 12:00 (−0.23 R per trade, 261 trades / 34 da
 a QQQ-above-its-VWAP filter on the gap-fill entry (no improvement).
 
 **How we'll know:** the H19 row. Judge on sessions after 2026-11-27 only.
+
+---
+
+### 2026-12-17 — labels and icons inside the bot-execution functions (no decision change; `[ALGO]` because the pinned functions are edited)
+
+**What changed:** presentation only, in `app.py`, inside eleven functions that
+place, manage or mark positions: `_sidebar`, `_radar_body`, `_run_bots`,
+`_run_reversal_bots`, `_run_gap_bots`, `_run_setup_bots`, `_virtual_buy_button`,
+`_portfolio_panel`, `_live_dashboard`, `_live_mid_frame`, `_polling_section`.
+Emoji in labels, headings and toasts are replaced by plain words and Material
+icons (`icon=`), dollar signs in toasts are escaped so they stop rendering as
+LaTeX, the strategy radios display their label through `theme.plain`, and
+`_sidebar` loses its Analyzer / History / Users buttons (the top bar from the UI
+redesign replaces them). `tests/test_bot_execution_restore.py` is re-pinned for
+`_radar_body`, `_run_bots`, `_run_reversal_bots`, `_sidebar` and the
+`_portfolio_panel` mark loop.
+
+**Why it is safe:** for each of the eleven functions, the AST on `main` and the
+AST after this change are equal once string literals, `icon=` / `format_func=`
+keyword arguments and `theme.md()` / `theme.plain()` wrappers are stripped (and,
+for `_sidebar`, the four removed navigation statements). No call, argument,
+condition, cadence or statement order that reaches `virtualbook`, `papertrade`
+or `swingwatch` differs. `_quiet_price`, `_radar_panel`, `_radar_plan` and
+`radar_worker.py` are untouched.
+
+**Gate:** `scripts/algo_gate.py --base claude/busy-fermat-lke713
+--confirmed-algo-change` → **PASS: confirmed algorithm change, no regression**.
+Static layer flags the eleven functions, as intended. Frozen probes: swing plans
+200/200, `_BOTS` table 24/24, replay bars 68/68, walk-forward 200/200, 0 changed.
+Full suite 638 passed on both sides. Real-history A/B (`fast`: SNXX, SNDQ, NBIZ,
+NBIS, 2026-09-25 to 2026-12-16, 232 ticker-days): 145 → 145 trades, 46% → 46% win,
+−10.24 → −10.24 net R, no day differs.
+
+**What it means for the loop:** nothing to measure. No score, gate, threshold,
+setup, input or execution rule changed, so there is no baseline reset and no new
+hypothesis. If trade counts move after this ships, look elsewhere.
+
+---
+
+### 2026-12-18 — menus rethought: search row, radar managed on the page (no decision change; `[ALGO]` because `_sidebar` is pinned)
+
+**What changed:** where the controls are, in `app.py`.
+- `_sidebar` keeps only what shapes the analysis and still returns the same eight
+  values from the same widgets (same keys, options, defaults): situation, buy
+  price, strategy, pace, live mode, and source / data provider / frame timings
+  inside a closed "Settings" expander (widgets in a closed expander still run).
+- The ticker box, Analyze and Follow moved to a search row on every page
+  (`_search_bar`). Enter in the box analyzes; followed tickers are chips there.
+- The radar's add box sits above the radar (`_radar_add_row`, a form that clears
+  itself) and each radar card has its own remove button (`_radar_card`).
+- `tests/test_bot_execution_restore.py` is re-pinned for `_sidebar` only.
+
+**What could differ for the bots, and does not:** `watchlist.toggle`,
+`swingwatch.add` and `swingwatch.remove` are called with the same arguments as
+before, from new places. `_radar_panel`, `_radar_body`, every `_run_*` function and
+`radar_worker.py` are untouched, so which tickers are scanned, when, and what the
+bots do with them is unchanged. Two user-visible timing details: removing a ticker
+from its card reruns the app from inside the radar fragment, which ends that scan
+tick early (the next one runs 5 seconds later, as after any click); and Enter or
+leaving the search box now starts an analysis, where it used to need the button.
+
+**Gate:** `scripts/algo_gate.py --base origin/devel --confirmed-algo-change` →
+**PASS: confirmed algorithm change, no regression**. Static layer flags `_sidebar`
+only. Frozen probes: 0 changed. Full suite 652 passed (648 on the base; the four
+new tests are this PR's). Real-history A/B (`fast`: SNXX, SNDQ, NBIZ, NBIS,
+2026-09-25 to 2026-12-17, 236 ticker-days): 146 → 146 trades, 45% → 45% win,
+−11.76 → −11.76 net R, no day differs.
+
+**What it means for the loop:** nothing to measure; no score, gate, threshold,
+setup, input or execution rule changed.
+
+### 2026-12-18 — `analyze_ticker` analyses on the calling thread (no decision change; `[ALGO]` because `pipeline.py` and `data/providers.py` are inputs)
+
+**What changed:** how `pipeline.analyze_ticker` schedules its work, not what it
+computes.
+- Before: every timeframe ran `provider.fetch_cached` + `analyze_timeframe` in an
+  eight-thread pool, whether or not the bars were already cached.
+- After: fresh cached frames are read on the calling thread
+  (`BaseProvider.cached`, new: the same key and TTL as the first step of
+  `fetch_cached`, never fetches); only the timeframes that need the network go to
+  the pool, still through `fetch_cached` and still with the Finnhub batch; then
+  `analyze_timeframe` runs on the calling thread, in timeframe order. No pool is
+  created when everything is cached and fundamentals are off (the radar's case).
+
+**Why:** the indicator maths is pure CPU, so the pool only added GIL contention.
+Measured on five tickers with warm cached bars: 0.47–0.51 s → 0.16 s per ticker
+(2.44 s → 0.87 s for the five). The seven timeframes cost 0.17 s sequentially and
+0.47–0.55 s in the pool. A cold load still costs about the slowest network call.
+
+**What could differ for the bots, and does not:** the frames come from the same
+cache rows or the same `fetch_cached` call; `reports` keeps timeframe order (the
+"current price" and `_fallback_quote` read it in order); a failed fetch or a failed
+analysis still lands in `errors[timeframe]` with the same text; stale-cache notices
+are still written by `fetch_cached`. Checked by comparing all 4,067 values of the
+`AnalysisResult` (frames, meta, levels, verdict, quote) for NVDA, AAPL, MSFT, AMD
+and TSLA before and after on the same stored bars: identical.
+`tests/test_pipeline_fetch_split.py` pins the behaviour (cached route never
+fetches, only misses reach the network, reports equal on both routes, a failed
+fetch is reported and the rest analysed).
+
+**Gate:** `scripts/algo_gate.py --base origin/devel --confirmed-algo-change` →
+**PASS: confirmed algorithm change, no regression**. Static layer flags
+`analyze_ticker` and `BaseProvider`. Frozen probes: 0 changed (200 swing plans, 24
+bot rules, 68 replay bars, 200 backtest points). Full suite 659 passed (652 on the
+base; the seven new tests are this PR's). Real-history A/B (`fast`: SNXX, SNDQ,
+NBIZ, NBIS, 2026-09-25 to 2026-12-17, 236 ticker-days): 146 → 146 trades, 45% →
+45% win, −11.76 → −11.76 net R, no day differs. The probes and the replay feed
+bars to the engine directly, so they do not go through `analyze_ticker`; the
+evidence for that function is the value-by-value comparison above and the new
+tests.
+
+**Not done on purpose:** `add_indicators` calls `atr` 42 times per ticker; caching
+it would save well under 0.1 s and touches the indicator code itself, so it stays.
+The first radar paint after a process start also pays one fund-name lookup per
+ticker (`setup_bots.market_sign`, ~0.7 s each, then cached for the process) and the
+network fetches when the cache is cold; neither is changed here.
+
+**What it means for the loop:** nothing to measure; no score, gate, threshold,
+setup, input value or execution rule changed. If a later change makes
+`analyze_timeframe` release the GIL (e.g. numba), re-measure before putting it
+back in a pool.
+
+### 2026-12-18 — first radar scan of a session warms bars and fund signs side by side (no decision change; `[ALGO]` because `pipeline.py`, `setup_bots.py` and the radar path are touched)
+
+**What changed:** before a browser session's first radar scan only (`_page`, the
+branch that shows "Scanning your radar…"), `app._radar_prewarm` runs two things
+at the same time:
+- `pipeline.prefetch(tracked)` (new): every (ticker, timeframe) whose bars are not
+  fresh in the cache is fetched in one pool of at most 8 threads, through
+  `fetch_cached` (same rate limiter, validation and stored rows);
+- `setup_bots.prewarm_signs(tracked)` (new): the per-process `market_sign`
+  lookups (one fund-name read per ticker, ~0.7 s) run in a pool.
+
+`_radar_panel`, `_radar_body`, every `_run_*` function, `analyze_ticker`,
+`market_sign` and `radar_worker.py` are unchanged. The scan that follows reads the
+cache rows and the `lru_cache` entries it would otherwise have filled itself, one
+ticker after the other.
+
+**Why:** after a restart the scan waited for each ticker's network calls in turn.
+Measured on five tickers, fresh process, long timeframes cached in the database
+and 1D / 5D expired (the usual state after a deploy): 7.1–8.0 s → 5.0–5.5 s for
+the first radar run. About 2.7 s of what is left is Python imports paid by the
+first visitor after a start (scipy.signal alone is 0.7 s); not changed.
+
+**Measured and not improved:** with the bar cache completely empty the first scan
+is 17.5–17.9 s before and after: 36 fetches against the 30-per-minute yfinance
+bucket, so the rate limiter decides, not the scheduling. Do not try to "fix" that
+by raising the cap without evidence that yfinance tolerates it.
+
+**What could differ for the bots, and does not:** the bars are fetched a second
+or two earlier than the scan would have fetched them, by the same call. A fetch
+that fails in the warm-up is swallowed and tried again by `analyze_ticker`, which
+reports it as before (one extra limiter token in that case). `market_sign` values
+are the function's own. Noted, not changed: `fund_sign` returns 1 when the lookup
+fails and `market_sign` keeps that for the process, so an inverse ETF met during
+a network failure is treated as a normal fund until the next restart (this was
+already the case).
+
+**Gate:** `scripts/algo_gate.py --base origin/devel --confirmed-algo-change` →
+**PASS: confirmed algorithm change, no regression**. Static layer flags `_page`
+(changed), `_radar_prewarm`, `prefetch` and `prewarm_signs` (added). Frozen
+probes: 0 changed (200 swing plans, 24 bot rules, 68 replay bars, 200 backtest
+points). Full suite 663 passed (659 on the base; the four new tests are this
+PR's). Real-history A/B (`fast`: SNXX, SNDQ, NBIZ, NBIS, 2026-09-25 to 2026-12-17,
+236 ticker-days): 146 → 146 trades, 45% → 45% win, −11.76 → −11.76 net R, no day
+differs. The probes and the replay do not go through the app's first-scan path;
+for it the evidence is that the scan code is untouched and the new tests.
+
+**What it means for the loop:** nothing to measure; no score, gate, threshold,
+setup, input value or execution rule changed.
+
+### 2026-12-20 — 52-week edge + round number fade, trailed: setup `level_fade` live as a paper bot (ALGORITHM CHANGE)
+
+**Idea (the user's):** a stock at its 52-week / all-time high (or low) that also sits at
+a round number ($5 steps for $10–1000, $1 for $5–10, $0.50 for $1–5) pulls back.
+Fade it at the level with no confirmation, stop 1–2% beyond, breakeven at +1R, then trail
+at support/resistance checkpoints with padding. Worked case: ANT 2026-12-17, prior
+all-time high 134.57 + $135, opened 134.45, low 129.97 by 10:20.
+
+**Spec and run:** `algolab/screens/level_fade_2026_12_20/level_fade.py` (docstring =
+pre-registration), plan and full tables in `docs/plans/2026-12-20-level-fade-plan.md`.
+12 variants: 52w vs 20-session levels × stop 1% / 2% × trail be / pivot / broken.
+The underlying is traded both ways (short = inverse ETF in practice), 5-min bars,
+$0.02/share, day trade.
+
+**Numbers (52w-s2-broken):** last month (11-19 → 12-18) ANT/SNDK/NVDA 10 trades / 9
+days, 70% win, +0.44 R net, halves +0.87 / +0.02, without the best day +0.26, random
+null −0.26 (p 0.000). The 12-17 ANT trade replays to +1.08 R with a 1% stop and the
+broken-support trail (+0.63 R with 2%). SNDK: 0 trades (67–98 all month, 52w range
+27.62–294.30). Holdouts with the rules frozen: SNDK+NVDA before 11-19, 2 trades;
+10 large caps × 60 sessions, 17 trades / 16 days, +0.22 R (52w-s1-pivot +0.37 R), null
+p 0.000. The 20-session levels lose on SNDK/NVDA (−0.13 to −0.22 R, 17 trades) and win
+small on the large caps (+0.09 to +0.12 R, 111 trades / 53 days, shorts +0.29 / longs
+−0.09).
+
+**Disclosed fix after the first run:** the pre-registered "opened beyond the STOP = no
+trade" filled gaps already through the level with the stop cents away (NVDA 11-20, −2 R
+from cost). Changed to "opened beyond the ZONE". With the original rule, the month is −0.31
+to +0.18 R (`--open-rule stop`). The holdouts were run only with the fixed rule.
+
+**Verdict:** promising timing (beats random entry everywhere it has n), far too few
+independent days to act on. 2% beats 1% (the 1% stop sits in the noise, as with the
+reversal stops in H18). Most winners end at the close; the broken-support trail is the
+one that books pullbacks. Tracked as **H20**. Related to H14 (crowding at textbook
+levels): this says the crowded round-number level is worth *fading*, not avoiding.
+
+**Made live (same day, the user's call: "a new setup to run under test"):**
+`stockanalyzer/setups/level_fade.py`, one variant `lvl-52w-s2` (2% stop, the pick), in
+`setup_bots.LIVE_VARIANTS`. A 1% stop variant (`lvl-52w-s1`) was built and dropped
+before the PR (below). What it needed outside the module:
+- `SetupContext.ref_session / ref_daily / ref_leverage`: the underlying an ETF tracks.
+  Live, `setup_bots.reference` takes it from the user's ETF links (auto-detected from
+  the fund name, or typed in: ANTZ "Tradr 2X Short Anthropic" names no ticker, so it
+  needs a user link ANTZ → ANT, −2). A plain stock is its own reference and can only
+  take the low-bounce side (the book is long-only); the high fade trades the
+  inverse ETF.
+- The opening range: setups stay frozen until 09:45 except those marked
+  `OPENING_RANGE_OK` (only this one). Most of its fills are in the first minutes.
+- The exit: rows open `managed`; `TradeRepository.manage` runs
+  `manage.assess_setup_trail` → `level_fade.trail_stop` on the row's completed 5-min
+  bars (fill bar from `snapshot["fill_bar"]`), never the gap bot's rules. The harness
+  judges with `level_fade.judge_trade`, the same function bar by bar; replay opens the
+  rows managed too (it starts at 09:45, so it can't see the earlier fills).
+- Harness: `--link ETF=STOCK:LEV` and fund-name detection give ETFs their underlying.
+
+Harness, last 21 sessions, ANT NVDA SNDK + ANTZ NVD SNDQ ANTT NVDL SNXX (links as live):
+`lvl-52w-s2` 15 trades / 9 days, +0.17 R net, 60% win, halves +0.15 / +0.19, without the
+best day +0.07, random null −0.24 (p 0.010); `lvl-52w-s1` −0.21 R (p 0.30). Thursday
+on ANTZ: +0.70 R (s2) / +1.20 R (s1).
+
+**How we'll know:** H20's row: live and replayed sessions after 2026-12-18 only, ≥ 30
+distinct days, per side (stock low-bounce vs inverse-ETF high-fade).
+
+**`lvl-52w-s1` dropped (the user's call, after the gate):** the gate's real-history A/B
+(12 tickers, 2026-09-28 → 12-18) gave it 4 NVDA trades, −0.79 R, which made the
+whole book fall +15.35 → +14.72 R (a regression under the owner's rule); `lvl-52w-s2`
+on the same 4 days +0.16 R. A 1% stop sits in the noise here, as the reversal stops
+did (H18). Don't bring it back without a materially different spec.
+
+### 2026-12-20 — bot on/off switches in the app (no algorithm change: algo-gate PASS, full suite + full A/B identical)
+
+**What:** the owner can switch any live bot off (and back on) on the Info page, without a
+redeploy. Table `bot_switches` (no row = on; Alembic `20261220_01`), module
+`stockanalyzer/bot_switches.py`, and one check in `virtualbook.has_open`: a switched-off
+bot "may not open", the same gate every entry path already calls (app radar, radar
+worker, replay). A person (`me`) is never switched off. Open positions of a switched-off
+bot are still managed, marked and closed. The replay's sandbox owner has no switches, so
+replays and A/B runs always see every bot.
+
+**Why:** the user wants to pick the active bots live ("allow me to manage and pick active
+bots and switch off") instead of editing `LIVE_VARIANTS` / `RETIRED` and redeploying.
+
+**What it means for the loop:** with every switch on, nothing changes (gate: 0 probe
+flips, A/B identical). A switch is a data-collection decision, not evidence: a bot
+switched off stops adding sessions to its hypothesis row (H8–H20), so its keep/kill rule
+takes longer to reach. Retiring a bot for good is still a code change (`traders.RETIRED`
+and removing it from the live lists) in its own `[ALGO]` PR.
+
+### 2026-12-20 — app balance and statistics count only the bots that exist now; bot switch history and added dates (`[ALGO]` by the gate's rule; no decision change)
+
+**What:** the app's portfolio balance and statistics (header line, bottom line,
+"Algorithm evidence", per-bot report card, month table, score-band and setup tables,
+the idea-level "Algorithm correctness" and the trade history) now count only current
+traders (`traders.is_current`:
+registered and not retired). Retired bots' trades are **not deleted**: they stay in the
+book, in exports and in `algolab/analyze.py`, and the app shows them apart under
+"Retired bots" (added and retired dates, their results, their closed trades, and the managed-vs-fixed
+Gap-and-Go A/B that needs `bot-gap-fixed`). Each bot now has an added date
+(`traders.ADDED`), and every on/off flip is logged in `bot_switch_events` (Alembic
+`20261220_02`), shown as a status ("off since …") and a switch history on the Info page.
+
+**Why:** the owner wants the headline numbers to judge the bots that run today:
+retired `bot-gap-fixed` / `bot-BRK` (−$843 together) were dragging the "All traders"
+line for bots that no longer trade.
+
+**For the loop:** nothing changes in what bots do (algo-gate PASS). When judging a bot
+by its switch history, a bot that was switched off for part of the period simply has
+fewer sessions; it is not penalised. The full history, retired bots included, is
+still what `algolab/analyze.py` reports, so old learnings can be re-checked.

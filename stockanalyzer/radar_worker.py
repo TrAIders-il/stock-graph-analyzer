@@ -458,10 +458,10 @@ def run_reversal_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
 
 
 def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
-    """Run every ``setups/`` variant (Silver Bullet, Double Bottom) as its own bot,
-    on completed 5-minute bars (``stockanalyzer.setup_bots``)."""
-    if market_session.market_phase(asof) == "opening_range":
-        return []
+    """Run every ``setups/`` variant (Silver Bullet, Double Bottom, Level fade) as its
+    own bot, on completed 5-minute bars (``stockanalyzer.setup_bots``). In the opening
+    range only the setups marked ``OPENING_RANGE_OK`` read."""
+    opening_range = market_session.market_phase(asof) == "opening_range"
     if result is None or not getattr(result, "reports", None):
         return []
     reports = result.reports
@@ -472,9 +472,10 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
     ctx = setup_bots.live_context(
         d1.df, y1.df if y1 is not None else None,
         getattr(quote, "prev_close", None), asof,
-        market=setup_bots.market_frame(), market_sign=setup_bots.market_sign(ticker))
+        market=setup_bots.market_frame(), market_sign=setup_bots.market_sign(ticker),
+        **setup_bots.reference(ticker, user_id))
     opened = []
-    for decision in setup_bots.decisions(ctx):
+    for decision in setup_bots.decisions(ctx, opening_range=opening_range):
         if not decision.fired:
             continue
         trade = _open_position(
@@ -486,7 +487,8 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
             target=decision.target,
             kind="immediate",
             horizon_days=1,
-            snapshot=setup_bots.snapshot(decision),
+            managed=setup_bots.is_managed(decision),
+            snapshot=setup_bots.snapshot(decision, ctx.asof),
         )
         if trade is None:
             continue

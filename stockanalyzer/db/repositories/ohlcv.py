@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pandas as pd
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -24,7 +24,7 @@ def _aware(value):
 
 class OhlcvRepository:
     def store(self, key: str, frame: pd.DataFrame) -> None:
-        """Bulk-upsert a complete fetched frame in one transaction."""
+        """Make the cached snapshot equal to ``frame``, writing only what changed."""
         if frame.empty:
             return
         provider, ticker, timeframe = _parts(key)
@@ -53,16 +53,23 @@ class OhlcvRepository:
             )
         with session_scope() as session:
             table = OhlcvBar.__table__
-            # Each cache key represents one rolling provider snapshot. Replacing
-            # it atomically prevents stale bars from accumulating forever.
+            dialect = session.get_bind().dialect.name
+            if dialect == "postgresql":
+                # The app and the radar worker can store the same key at once.
+                session.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                    {"key": f"ohlcv:{provider}:{ticker}:{timeframe}"},
+                )
+            # Each cache key is one rolling provider snapshot: drop the bars that
+            # left it. Rewriting every bar on every fetch bloated the table.
             session.execute(
                 delete(table).where(
                     table.c.provider == provider,
                     table.c.ticker == ticker,
                     table.c.timeframe == timeframe,
+                    table.c.bar_time.not_in([row["bar_time"] for row in rows]),
                 )
             )
-            dialect = session.get_bind().dialect.name
             insert = pg_insert(table) if dialect == "postgresql" else sqlite_insert(table)
             excluded = insert.excluded
             statement = insert.values(rows).on_conflict_do_update(
@@ -75,6 +82,15 @@ class OhlcvRepository:
                     "volume": excluded.volume,
                     "fetched_at": excluded.fetched_at,
                 },
+                # The newest bar is always written: load() and prune() read the
+                # age of the snapshot from its most recent fetched_at.
+                where=or_(
+                    excluded.bar_time == max(row["bar_time"] for row in rows),
+                    *(
+                        table.c[name].is_distinct_from(excluded[name])
+                        for name in ("open", "high", "low", "close", "volume")
+                    ),
+                ),
             )
             session.execute(statement)
 
@@ -121,11 +137,18 @@ class OhlcvRepository:
         return self.load_stale(key)
 
     def prune(self, before: datetime, timeframes=("1D", "5D")) -> int:
+        """Delete whole snapshots last fetched before ``before``."""
+        snapshot = (OhlcvBar.provider, OhlcvBar.ticker, OhlcvBar.timeframe)
+        expired = (
+            select(*snapshot)
+            .where(OhlcvBar.timeframe.in_(timeframes))
+            .group_by(*snapshot)
+            .having(func.max(OhlcvBar.fetched_at) < before)
+        )
         with session_scope() as session:
             result = session.execute(
-                delete(OhlcvBar).where(
-                    OhlcvBar.fetched_at < before,
-                    OhlcvBar.timeframe.in_(timeframes),
-                )
+                delete(OhlcvBar)
+                .where(tuple_(*snapshot).in_(expired))
+                .execution_options(synchronize_session=False)
             )
             return result.rowcount or 0

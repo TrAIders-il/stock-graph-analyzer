@@ -49,7 +49,8 @@ MIN_COVERAGE = 60 / 78
 # The setup variants that trade live, by name. A setup or variant added to
 # ``SETUPS`` later stays backtest/replay-only until it is listed here (its own
 # [ALGO] PR), so adding a research module never starts a bot by itself.
-LIVE_VARIANTS = ("sb-am-bias", "sb-mkt", "xfade-dbl-bottom", "xfade-chop")
+LIVE_VARIANTS = ("sb-am-bias", "sb-mkt", "xfade-dbl-bottom", "xfade-chop",
+                 "lvl-52w-s2")
 
 
 def variants() -> list[tuple]:
@@ -88,9 +89,13 @@ def _regular(df: pd.DataFrame) -> pd.DataFrame:
 
 def live_context(frame: pd.DataFrame | None, daily: pd.DataFrame | None,
                  prev_close: float | None, now, market: pd.DataFrame | None = None,
-                 market_sign: int = 1) -> SetupContext | None:
+                 market_sign: int = 1, ref_frame: pd.DataFrame | None = None,
+                 ref_daily: pd.DataFrame | None = None,
+                 ref_leverage: float | None = None) -> SetupContext | None:
     """The as-of ``SetupContext`` for ``now`` from live frames, or None when there is
-    no completed regular bar today or the tape is too thin (``MIN_COVERAGE``)."""
+    no completed regular bar today or the tape is too thin (``MIN_COVERAGE``).
+    ``ref_*``: the linked underlying's live frame and daily bars, and this ticker's
+    signed leverage to it (``reference``); left out, there is no reference."""
     now = _now_et(now)
     bars = _et(frame)
     if bars is None:
@@ -116,17 +121,30 @@ def live_context(frame: pd.DataFrame | None, daily: pd.DataFrame | None,
         mkt = _regular(_completed(mkt, now))
         mkt = mkt[_asof.naive_dates(mkt.index) == today]
         mkt = mkt if len(mkt) else None
+    ref = {}
+    rbars = _et(ref_frame)
+    if rbars is not None and ref_leverage is not None and ref_daily is not None:
+        rbars = _completed(rbars, now)
+        rsess = _regular(rbars[_asof.naive_dates(rbars.index) == today])
+        rdly = ref_daily[_asof.naive_dates(pd.DatetimeIndex(ref_daily.index)) < today]
+        if len(rsess) and len(rdly):
+            ref = {"ref_session": rsess, "ref_daily": rdly,
+                   "ref_leverage": float(ref_leverage)}
     return SetupContext(session, prev if prev is not None and len(prev) else None,
                         pre if len(pre) else None, prev_close, dly,
-                        market=mkt, market_sign=market_sign)
+                        market=mkt, market_sign=market_sign, **ref)
 
 
-def decisions(ctx: SetupContext | None) -> list[SetupDecision]:
-    """Every live setup bot's read on ``ctx``; a variant that raises stands aside."""
+def decisions(ctx: SetupContext | None, opening_range: bool = False) -> list[SetupDecision]:
+    """Every live setup bot's read on ``ctx``; a variant that raises stands aside.
+    In the opening range (the ORB's first 15 minutes) only setups that say
+    ``OPENING_RANGE_OK`` read; the others wait for 09:45 as before."""
     if ctx is None:
         return []
     out = []
     for mod, cfg in variants():
+        if opening_range and not getattr(mod, "OPENING_RANGE_OK", False):
+            continue
         try:
             out.append(mod.signal(ctx, cfg))
         except Exception:                      # one bad read must not stop the others
@@ -140,11 +158,65 @@ def stopped_on_fill(dec: SetupDecision, ctx: SetupContext) -> bool:
     return bool(dec.filled_intrabar and float(ctx.session["low"].iloc[-1]) <= dec.stop)
 
 
-def snapshot(dec: SetupDecision) -> dict:
-    """The book snapshot of a setup trade (replay.apply_setups stores setup + reason)."""
-    return {"setup": dec.setup, "reason": dec.reason, "kind": "immediate",
+def snapshot(dec: SetupDecision, asof=None) -> dict:
+    """The book snapshot of a setup trade (replay.apply_setups stores setup + reason).
+    ``asof``: the fill bar's start, which a managed exit counts its bars from."""
+    snap = {"setup": dec.setup, "reason": dec.reason, "kind": "immediate",
             "score": None, "label": f"{dec.setup} ({dec.variant})", "rr": dec.rr,
             "guidance": dec.reason}
+    if asof is not None:
+        snap["fill_bar"] = pd.Timestamp(asof).isoformat()
+    return snap
+
+
+def is_managed(dec: SetupDecision) -> bool:
+    """Is this setup's position managed (its own exit, ``manage.assess_setup_trail``)?"""
+    mod = SETUPS.get(dec.setup)
+    return bool(getattr(mod, "MANAGED", False))
+
+
+def needs_reference() -> bool:
+    """Does any live variant read the linked underlying (``ctx.ref_*``)?"""
+    return any(getattr(m, "NAME", "") == "level_fade" for m, _ in variants())
+
+
+_REF_MEMO: dict = {}
+REF_REFRESH_S = 30.0        # one underlying read per radar cycle, not one per call
+
+
+def reference(ticker: str, user_id: str, provider=None, clock=None) -> dict:
+    """``live_context`` keywords for ``ticker``'s underlying: ``{ref_frame,
+    ref_daily, ref_leverage}`` when the user's ETF links name one (an auto-detected
+    or typed-in link, ``etf_links``), else ``{}`` (the ticker is its own reference).
+    The underlying's frames are re-read at most every ``REF_REFRESH_S`` seconds."""
+    import time
+    if not needs_reference():
+        return {}
+    try:
+        from . import etf_links
+        link = next((x for x in etf_links.load(user_id=user_id)
+                     if x.etf == ticker.upper()), None)
+    except Exception:
+        log.warning("no ETF links for %s; it is its own reference", ticker)
+        return {}
+    if link is None or link.underlying == ticker.upper():
+        return {}
+    now = (clock or time.monotonic)()
+    memo = _REF_MEMO.get(link.underlying)
+    if memo is None or now - memo[0] >= REF_REFRESH_S:
+        from .data.providers import get_provider
+        from .data.schema import Timeframe
+        try:
+            prov = provider or get_provider()
+            frame = prov.fetch_cached(link.underlying, Timeframe.D1, live_mode=True)
+            daily = prov.fetch_cached(link.underlying, Timeframe.Y1)
+        except Exception:
+            log.warning("no frames for %s (the underlying of %s); level setups stand aside",
+                        link.underlying, ticker)
+            return {}
+        memo = (now, frame, daily)
+        _REF_MEMO[link.underlying] = memo
+    return {"ref_frame": memo[1], "ref_daily": memo[2], "ref_leverage": link.leverage}
 
 
 @functools.lru_cache(maxsize=256)
@@ -152,6 +224,18 @@ def market_sign(ticker: str) -> int:
     """−1 for an inverse ETF (from its fund name, the harness's rule), else 1."""
     from .setups.harness import fund_sign
     return fund_sign(ticker)
+
+
+def prewarm_signs(tickers) -> None:
+    """Look up ``market_sign`` for several tickers at once. Each lookup is a
+    network read of the fund name (~0.7 s) that is then kept for the process, so
+    the first scan after a start pays them side by side instead of in a row."""
+    from concurrent.futures import ThreadPoolExecutor
+    todo = list(dict.fromkeys(tickers))
+    if len(todo) < 2:
+        return
+    with ThreadPoolExecutor(max_workers=min(8, len(todo))) as pool:
+        list(pool.map(market_sign, todo))
 
 
 _MARKET_MEMO: dict = {"at": 0.0, "df": None}

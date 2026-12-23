@@ -44,7 +44,8 @@ def _first_fire(hist, variant) -> tuple | None:
 def test_live_variants_are_real_setup_variants():
     names = {cfg.name for m in SETUPS.values() for cfg in m.VARIANTS}
     assert set(setup_bots.LIVE_VARIANTS) <= names
-    assert setup_bots.bot_names() == ["sb-am-bias", "sb-mkt", "xfade-dbl-bottom", "xfade-chop"]
+    assert setup_bots.bot_names() == ["sb-am-bias", "sb-mkt", "xfade-dbl-bottom", "xfade-chop",
+                                      "lvl-52w-s2"]
     assert all(name in virtualbook.TRADER_RULES for name in setup_bots.bot_names())
 
 
@@ -158,7 +159,7 @@ def test_worker_closes_a_fill_bar_stop_at_once(owner, monkeypatch):
     low = float(ctx.session["low"].iloc[-1])
     dec = SetupDecision(True, "test", "double_bottom", "xfade-dbl-bottom", entry=low + 1,
                         stop=low, target=low + 2, rr=1.0, filled_intrabar=True)
-    monkeypatch.setattr(worker.setup_bots, "decisions", lambda _ctx: [dec])
+    monkeypatch.setattr(worker.setup_bots, "decisions", lambda _ctx, **_: [dec])
 
     [opened] = worker.run_setup_bots(owner, "SNXX", _result(hist), asof)
     [row] = [r for r in virtualbook.load(user_id=owner) if r["id"] == opened["id"]]
@@ -172,3 +173,22 @@ def test_worker_skips_the_opening_range_and_missing_frames(owner):
     assert worker.run_setup_bots(owner, "SNXX", _result(hist), early) == []
     assert worker.run_setup_bots(owner, "SNXX", NS(reports={}, quote=None),
                                  _done("10:10").to_pydatetime()) == []
+
+
+def test_prewarm_signs_looks_each_ticker_up_once(monkeypatch):
+    """The first radar scan after a start warms the per-process fund-sign lookups
+    side by side; the values are the ones ``market_sign`` returns."""
+    import functools
+    seen: list[str] = []
+
+    @functools.lru_cache(maxsize=None)
+    def _sign(ticker: str) -> int:
+        seen.append(ticker)
+        return -1 if ticker == "SQQQ" else 1
+
+    monkeypatch.setattr(setup_bots, "market_sign", _sign)
+    setup_bots.prewarm_signs(["NVDA", "SQQQ", "NVDA", "AAPL"])
+    assert sorted(seen) == ["AAPL", "NVDA", "SQQQ"]
+    assert setup_bots.market_sign("SQQQ") == -1 and len(seen) == 3
+    setup_bots.prewarm_signs(["NVDA"])                 # a single ticker: nothing to pool
+    assert len(seen) == 3

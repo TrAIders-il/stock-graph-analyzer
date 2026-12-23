@@ -1,0 +1,6 @@
+# Tickers the daily archive run should cover, most wanted first. One or more per line.
+SNDK SOXL NVDA INTC          # first candidates (2026-12-22)
+QQQ                          # the market reference setups read
+SNXX SNDQ NBIZ NBIS          # the traded ETF pairs
+AMD MU TSLA PLTR SMCI        # the bots' tickers
+SOXS SPY INTW AMDL           # other leveraged ETFs on watch, and the broad market

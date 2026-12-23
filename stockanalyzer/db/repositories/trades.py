@@ -281,7 +281,8 @@ class TradeRepository:
                 friday_flat = False
 
         from stockanalyzer.manage import (
-            _SPREAD_PER_SHARE, assess_position, intraday_readout,
+            _SPREAD_PER_SHARE, assess_position, assess_setup_trail, intraday_readout,
+            setup_trail_config,
         )
         ema8, intraday_close = intraday_readout(reports)
         changed: list[dict] = []
@@ -294,12 +295,17 @@ class TradeRepository:
                 excursion = round((price / row.entry - 1) * 100, 2)
                 row.mfe_pct = max(row.mfe_pct or 0.0, excursion)
                 row.mae_pct = min(row.mae_pct or 0.0, excursion)
-                actions = assess_position(
-                    _dict(row), price, reports, None, trend_change, now,
-                    ema8_5m=ema8, intraday_close=intraday_close,
-                    is_friday_flat=bool(friday_flat),
-                    hold_weekend=bool(row.hold_weekend),
-                )
+                if setup_trail_config(row.trader) is not None:
+                    # a setup with its own exit (level_fade): its trail only; a day
+                    # trade, so the Friday rule never applies (it is flat by the close)
+                    actions = assess_setup_trail(_dict(row), reports, now)
+                else:
+                    actions = assess_position(
+                        _dict(row), price, reports, None, trend_change, now,
+                        ema8_5m=ema8, intraday_close=intraday_close,
+                        is_friday_flat=bool(friday_flat),
+                        hold_weekend=bool(row.hold_weekend),
+                    )
                 for action in actions:
                     old_stop = row.stop
                     if action.kind == "weekend_flat":
@@ -379,13 +385,15 @@ class TradeRepository:
                                "avg_bias": mean("bias_score")},
         }
 
-    def algorithm_correctness(self, user_id: str) -> dict:
+    def algorithm_correctness(self, user_id: str, exclude: frozenset[str] = frozenset()) -> dict:
         # An idea is judged on its fixed-exit trades: a managed exit measures exit
         # management, not the call. A cohort with no fixed-exit trade at all (since
         # 2026-11-26, every Gap-and-Go idea: bot-gap-mgd trades it alone) is judged on
         # its managed trades instead, flagged ``managed_exit``, so it stays in view.
         cohorts: dict[str, list[dict]] = defaultdict(list)
         for trade in self.closed_trades(user_id):
+            if trade["trader"] in exclude:
+                continue
             cohorts[trade.get("cohort_id") or trade["id"]].append(trade)
         ideas = []
         for cohort_id, every in cohorts.items():

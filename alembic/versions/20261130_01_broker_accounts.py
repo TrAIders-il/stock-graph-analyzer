@@ -1,7 +1,7 @@
 """add broker_accounts and broker_status (connect a broker account in the app)
 
 Revision ID: 20261130_01
-Revises: 20261126_01
+Revises: 20261222_01
 Create Date: 2026-11-30
 """
 from typing import Sequence, Union
@@ -10,7 +10,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = "20261130_01"
-down_revision: Union[str, Sequence[str], None] = "20261126_01"
+down_revision: Union[str, Sequence[str], None] = "20261222_01"
 branch_labels = None
 depends_on = None
 

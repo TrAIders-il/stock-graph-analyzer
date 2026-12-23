@@ -16,52 +16,25 @@ import json
 import locale
 import os
 import re
+import sys
 import threading
 import time
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from enum import Enum
 
-import pandas as pd
-import plotly.graph_objects as go
 from dotenv import load_dotenv
 
 import streamlit as st
 
-import replay_page
-import ui_common
-from stockanalyzer import (papertrade, replay, session, setup_bots, swingwatch,
-                           virtualbook, watchlist)
 from stockanalyzer.auth import AuthError, AuthService, dev_login_username
-from stockanalyzer.user_management import UserManagementService
 from stockanalyzer.config import ConfigurationError, Settings
-from stockanalyzer.db.repositories.analysis_history import AnalysisHistoryRepository
 from stockanalyzer.db.session import configure_engine
-from stockanalyzer.setups import reversal
-from stockanalyzer.analysis.daycard import _intraday_frame, build_day_card
-from stockanalyzer.analysis.engine import CATEGORY_WEIGHTS, analyze_timeframe
-from stockanalyzer.explain.swing import (_MIN_RR, build_swing_plan,
-                                         is_extended as swing_is_extended)
-from stockanalyzer.manage import _SPREAD_PER_SHARE
-from stockanalyzer.analysis.signals import Direction
-from stockanalyzer.charting import candlestick_figure
-from stockanalyzer.data.realtime import RealtimeStream, summarize, ticks_to_candles
-from stockanalyzer.data.resample import available_intervals, resample_ohlcv
-from stockanalyzer.data.schema import Timeframe
-from stockanalyzer.explain import UseCase, build_recommendation, timeframe_caption
-from stockanalyzer.explain import snapshot
-from stockanalyzer.explain.glossary import explain_signal
-from stockanalyzer.live import assess, make_tick
-from stockanalyzer.live_events import LiveState, diff_states
-from stockanalyzer.pipeline import analyze_ticker
-from stockanalyzer.strategy import Strategy, SwingPace
-from stockanalyzer.ui.history import render_history
-from stockanalyzer.ui.broker import render_broker
-from stockanalyzer.ui.info import render_background, render_info
-from stockanalyzer.version import release as _release
-from stockanalyzer.verdict.aggregate import build_verdict
-# NOTE: stockanalyzer.vision imports OpenCV (cv2). It is imported lazily inside
-# _render_image_mode so a cv2 load failure on a server can never blank the app.
+from stockanalyzer.ui import theme
+# Only what the sign-in screen needs is imported up here. Everything else (the
+# engine, pandas, plotly, the pages) is imported after the sign-in gate below:
+# those imports take seconds in a fresh process, and the first visitor after a
+# restart was waiting for them just to see two text boxes.
 
 load_dotenv()
 
@@ -109,6 +82,87 @@ def _engineering_version() -> str:
     return "unknown"
 
 
+_SESSION_COOKIE = "sa_session"
+
+
+def _queue_js(code: str) -> None:
+    """Run ``code`` in the browser on the next flush (cookie, theme switch)."""
+    st.session_state.setdefault("_js", []).append(code)
+
+
+def _flush_js() -> None:
+    # A bare element at the end of its column, not a container: it has no size,
+    # and a container here would sit where another screen keeps a form.
+    pending = st.session_state.pop("_js", None)
+    if pending:
+        st.html("<script>" + ";".join(pending) + "</script>",
+                unsafe_allow_javascript=True)
+
+
+def _cookie_js(token: str, max_age_s: int) -> str:
+    # The token is URL-safe base64 from secrets.token_urlsafe, so it needs no
+    # escaping. Not HttpOnly: Streamlit offers no way to set a response cookie.
+    return (f"document.cookie='{_SESSION_COOKIE}={token}; Max-Age={max_age_s}; Path=/; "
+            "SameSite=Strict'+(location.protocol==='https:'?'; Secure':'')")
+
+
+def _cookie_token() -> str | None:
+    try:
+        return st.context.cookies.get(_SESSION_COOKIE)
+    except Exception:
+        return None
+
+
+def _remember_browser(user_id: str, session_revision: int, hours: int) -> None:
+    """Keep this browser signed in across reloads for ``hours``."""
+    token = AuthService().start_browser_session(user_id, session_revision, hours)
+    st.session_state["auth_token"] = token
+    _queue_js(_cookie_js(token, hours * 3600))
+
+
+def _set_theme(choice: str) -> None:
+    """Switch Streamlit's theme ('Light', 'Dark' or 'System') and reload.
+
+    Streamlit keeps the choice in localStorage under this key (front end 1.59,
+    cache version 2); it has no Python API for it.
+    """
+    _queue_js("localStorage.setItem('stActiveTheme-'+location.pathname+'-v2',"
+              f"JSON.stringify('{choice}'));location.reload()")
+
+
+def _showing() -> tuple:
+    """What the main area shows: the page, and the ticker once one is analyzed."""
+    ss = st.session_state
+    return (ss.get("page"), ss.get("ticker") if ss.get("submitted") else None)
+
+
+def _account_menu() -> None:
+    """Who is signed in, which build this is, and the way out."""
+    ss = st.session_state
+    with st.container(key="sa_account", width="content"):
+        with st.popover(ss.get("auth_username", "Account"),
+                        icon=":material/account_circle:"):
+            st.caption(f"Signed in as **{ss.get('auth_username', 'user')}**")
+            st.caption(f"Version **{_release()}**")
+            st.caption(f"Engineering version: {_engineering_version()}")
+            if ss.get("_dev_login_active"):
+                st.caption("Local development sign-in (no password)")
+            if st.button("Follow the system theme", use_container_width=True,
+                         icon=":material/contrast:",
+                         help="Light or dark, whichever your device is set to"):
+                _set_theme("System")
+                st.rerun()
+            if st.button("Log out", use_container_width=True, icon=":material/logout:"):
+                AuthService().end_browser_session(ss.get("auth_token") or _cookie_token())
+                _queue_js(_cookie_js("", 0))
+                for key in list(ss):
+                    if key.startswith("auth_"):
+                        del ss[key]
+                ss["_dev_login_off"] = True   # show the sign-in form
+                ss["_cookie_off"] = True      # and do not resume from the cookie
+                st.rerun()
+
+
 def _require_login() -> bool:
     """Render the only public UI and return True for an active DB session."""
     try:
@@ -117,6 +171,7 @@ def _require_login() -> bool:
             configure_engine(settings.database_url)
             st.session_state["_database_configured"] = True
     except (ConfigurationError, RuntimeError):
+        theme.apply(narrow=True)
         st.error("The application is not configured. Contact the administrator.")
         return False
 
@@ -145,26 +200,33 @@ def _require_login() -> bool:
         current_user = AuthService(
             settings.auth_max_failures, settings.auth_lockout_minutes
         ).browser_session_user(user_id, st.session_state.get("auth_session_revision"))
+    if current_user is None and not st.session_state.get("_cookie_off"):
+        # A reload starts a new Streamlit session: resume from the remembered
+        # sign-in if this browser still holds a valid one.
+        token = st.session_state.get("auth_token") or _cookie_token()
+        remembered = AuthService().resume_browser_session(token)
+        if remembered is not None:
+            current_user = remembered
+            user_id = remembered.id
+            st.session_state["auth_user_id"] = remembered.id
+            st.session_state["auth_username"] = remembered.username
+            st.session_state["auth_session_revision"] = remembered.session_revision
+            st.session_state["auth_token"] = token
     if current_user is not None:
         st.session_state["auth_last_activity"] = now
         st.session_state["auth_is_admin"] = bool(current_user.is_admin)
         st.session_state["auth_must_change_password"] = bool(current_user.must_change_password)
-        with st.sidebar:
-            st.caption(f"Signed in as **{st.session_state.get('auth_username', 'user')}**")
-            st.caption(f"Version **{_release()}**")
-            st.caption(f"Engineering version: {_engineering_version()}")
-            if dev_username:
-                st.caption("Local development sign-in (no password)")
-            if st.button("Log out", use_container_width=True):
-                for key in list(st.session_state):
-                    if key.startswith("auth_"):
-                        del st.session_state[key]
-                st.session_state["_dev_login_off"] = True   # show the sign-in form
-                st.rerun()
-            # Always visible, on every page: what the background worker is doing.
-            if not current_user.must_change_password:
-                render_background(user_id)
+        st.session_state["_dev_login_active"] = bool(dev_username)
+        # Streamlit keeps the previous screen's elements until the new run has
+        # drawn over them, so a slow page shows the old one (even the sign-in
+        # form) below it for seconds. While the page or the analyzed ticker is
+        # changing, hide whatever has not been redrawn yet; main() lifts it.
+        ss = st.session_state
+        ss["_changing"] = ("_pending_ticker" in ss
+                           or ss.get("_showing", "none") != _showing())
+        ss["_style_slot"] = theme.apply(hide_stale=ss["_changing"])
         if current_user.must_change_password:
+            _account_menu()
             st.title("Change your password")
             st.info("An administrator reset your password. Choose a new password to continue.")
             with st.form("forced_password_change"):
@@ -183,16 +245,21 @@ def _require_login() -> bool:
                     else:
                         st.session_state["auth_session_revision"] = changed.session_revision
                         st.session_state["auth_must_change_password"] = False
+                        # The new password moved the revision: remember afresh.
+                        _remember_browser(changed.id, changed.session_revision,
+                                          settings.auth_remember_hours)
                         st.rerun()
+            _flush_js()
             return False
         return True
     for key in list(st.session_state):
         if key.startswith("auth_"):
             st.session_state.pop(key, None)
 
-    st.title("📈 Stock Graph Analyzer")
+    theme.apply(narrow=True)
+    st.title("Stock Graph Analyzer")
     st.caption("Private access — sign in to continue.")
-    with st.form("login", clear_on_submit=False):
+    with st.form("login", clear_on_submit=False, border=False):
         username = st.text_input("Username", autocomplete="username")
         password = st.text_input("Password", type="password", autocomplete="current-password")
         submitted = st.form_submit_button("Sign in", type="primary", use_container_width=True)
@@ -210,11 +277,100 @@ def _require_login() -> bool:
             st.session_state["auth_session_revision"] = user.session_revision
             st.session_state["auth_is_admin"] = bool(user.is_admin)
             st.session_state["auth_must_change_password"] = bool(user.must_change_password)
+            st.session_state.pop("_cookie_off", None)
+            _remember_browser(user.id, user.session_revision, settings.auth_remember_hours)
             st.rerun()
+    _flush_js()
     return False
 
 
-_DIR_EMOJI = {Direction.BULL: "🟢", Direction.BEAR: "🔴", Direction.NEUTRAL: "⚪"}
+# --------------------------------------------------------------------------- #
+# Sign-in gate, before the heavy imports.
+# --------------------------------------------------------------------------- #
+_HEAVY_MODULES = ("pandas", "plotly.graph_objects", "stockanalyzer.pipeline",
+                  "stockanalyzer.virtualbook", "stockanalyzer.charting",
+                  "replay_page", "stockanalyzer.user_management")
+
+
+def _warm_heavy_imports() -> None:
+    """Import the engine in the background while the visitor types a password,
+    once per process. The import system serialises with the main thread, so the
+    imports below simply find the modules loaded (or wait for the rest)."""
+    if "replay_page" in sys.modules or getattr(sys, "_sa_warming", False):
+        return
+    sys._sa_warming = True
+
+    def _load() -> None:
+        import importlib
+        for name in _HEAVY_MODULES:
+            try:
+                importlib.import_module(name)
+            except Exception:
+                pass          # the real import below reports it
+
+    threading.Thread(target=_load, name="sa-warm-imports", daemon=True).start()
+
+
+def _can_only_sign_in() -> bool:
+    """True when this run cannot be a signed-in one: no session, no remembered
+    browser, no local auto-login. Then the sign-in screen needs none of the app."""
+    ss = st.session_state
+    if ss.get("auth_user_id") or os.environ.get("DEV_AUTO_LOGIN"):
+        return False
+    return ss.get("_cookie_off") or not _cookie_token()
+
+
+def _in_streamlit_run() -> bool:
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+        return get_script_run_ctx() is not None
+    except Exception:
+        return False
+
+
+if _in_streamlit_run() and _can_only_sign_in():
+    if not _require_login():
+        _warm_heavy_imports()          # after the form is sent, not competing with it
+        st.stop()
+
+import pandas as pd
+import plotly.graph_objects as go
+
+import replay_page
+import ui_common
+from stockanalyzer import (bot_switches, papertrade, replay, session, setup_bots,
+                           swingwatch, traders, virtualbook, watchlist)
+from stockanalyzer.user_management import UserManagementService
+from stockanalyzer.db.repositories.analysis_history import AnalysisHistoryRepository
+from stockanalyzer.setups import reversal
+from stockanalyzer.analysis.daycard import _intraday_frame, build_day_card
+from stockanalyzer.analysis.engine import CATEGORY_WEIGHTS, analyze_timeframe
+from stockanalyzer.explain.swing import (_MIN_RR, build_swing_plan,
+                                         is_extended as swing_is_extended)
+from stockanalyzer.manage import _SPREAD_PER_SHARE
+from stockanalyzer.analysis.signals import Direction
+from stockanalyzer.charting import candlestick_figure
+from stockanalyzer.data.realtime import RealtimeStream, summarize, ticks_to_candles
+from stockanalyzer.data.resample import available_intervals, resample_ohlcv
+from stockanalyzer.data.schema import Timeframe
+from stockanalyzer.explain import UseCase, build_recommendation, timeframe_caption
+from stockanalyzer.explain import snapshot
+from stockanalyzer.explain.glossary import explain_signal
+from stockanalyzer.live import assess, make_tick
+from stockanalyzer.live_events import LiveState, diff_states
+from stockanalyzer.pipeline import analyze_ticker, prefetch
+from stockanalyzer.strategy import Strategy, SwingPace
+from stockanalyzer.ui.history import render_history
+from stockanalyzer.ui.broker import render_broker
+from stockanalyzer.ui.info import render_background, render_info, status_text
+from stockanalyzer.version import release as _release
+from stockanalyzer.verdict.aggregate import build_verdict
+# NOTE: stockanalyzer.vision imports OpenCV (cv2). It is imported lazily inside
+# _render_image_mode so a cv2 load failure on a server can never blank the app.
+
+
+_DIR_MARK = {Direction.BULL: "▲", Direction.BEAR: "▼", Direction.NEUTRAL: "–"}
+_DIR_MD = {Direction.BULL: ":green[▲]", Direction.BEAR: ":red[▼]", Direction.NEUTRAL: "–"}
 # Presentation helpers shared with the replay page live in `ui_common` (a leaf
 # module, so app.py can import replay_page without a cycle).
 _PLOTLY_CFG = ui_common.PLOTLY_CFG
@@ -222,7 +378,6 @@ _apply_focus = ui_common.apply_focus
 _pnl_style = ui_common.pnl_style
 _timed = ui_common.Timed
 _perf_panel = ui_common.perf_panel
-_SEED_TICKERS = ["AAPL", "MSFT", "NVDA"]
 _USECASE_BY_LABEL = {uc.label: uc for uc in UseCase}
 _STRATEGY_BY_LABEL = {s.label: s for s in Strategy}
 _PACE_BY_LABEL = {p.label: p for p in SwingPace}
@@ -284,7 +439,7 @@ def _save_analysis_history(result, verdict, strategy, pace, usecase) -> None:
             notices=_jsonable(result.notices),
         )
     except Exception as exc:
-        st.caption(f"ℹ️ Analysis shown, but history could not be saved ({type(exc).__name__}).")
+        st.caption(f"Analysis shown, but history could not be saved ({type(exc).__name__}).")
 
 
 @st.cache_data(show_spinner=False, ttl=60)
@@ -300,14 +455,110 @@ def _run_fast(ticker: str, prefer: str | None):
 
 
 def _badge(direction: Direction) -> str:
-    return f"{_DIR_EMOJI[direction]} {direction.value}"
+    return theme.direction_md(direction)
+
+
+# (page key, label, tooltip) — the one navigation, in the top bar on every page.
+_NAV = [
+    ("analyze", "Analyzer", "Analyze a ticker; your radar and virtual portfolio"),
+    ("movers", "Top movers", "Today's 10 most-active stocks — suggested swing candidates"),
+    ("replay", "Replay", "Trade a past session bar by bar, with the future hidden"),
+    ("history", "History", "Every analysis you have run"),
+    ("info", "Info", "Version, the background worker, every trader "
+                     "(day trade / long term) and their on/off switches"),
+    ("broker", "Broker", "Connect a broker account (IBKR) and link bots to it"),
+]
+_PAGES = {page for page, _, _ in _NAV} | {"users"}
+
+
+def _top_bar() -> None:
+    ss = st.session_state
+    items = list(_NAV)
+    if ss.get("auth_is_admin"):
+        items.append(("users", "Users", "Create accounts and reset passwords"))
+    with st.container(horizontal=True, key="sa_topbar", vertical_alignment="center"):
+        st.html("<span class='sa-wordmark'>Stock Analyzer</span>", width="content")
+        with st.container(horizontal=True, key="sa_nav", gap=None,
+                          vertical_alignment="center"):
+            for page, label, tip in items:
+                active = ss.page == page
+                if st.button(label, key=f"nav_{page}", help=tip,
+                             type="primary" if active else "tertiary") and not active:
+                    ss.page = page
+                    st.rerun()
+        dark = theme.mode() == "dark"
+        with st.container(key="sa_theme", width="content"):
+            if st.button("", key="theme_toggle",
+                         icon=":material/light_mode:" if dark else ":material/dark_mode:",
+                         help="Switch to the light theme" if dark
+                         else "Switch to the dark theme", type="tertiary"):
+                _set_theme("Light" if dark else "Dark")
+                st.rerun()
+        _account_menu()
+
+
+def _submit_ticker() -> None:
+    """Enter in the search box: analyze what was typed, on the Analyzer page."""
+    ss = st.session_state
+    ss.submitted = True
+    ss.page = "analyze"
+
+
+def _search_bar() -> None:
+    """The main action, on every page: pick a stock and analyze it."""
+    ss = st.session_state
+    uid = ss.auth_user_id
+    with st.container(horizontal=True, key="sa_search", vertical_alignment="center"):
+        st.text_input("Ticker symbol", key="ticker", placeholder="Ticker, e.g. NVDA",
+                      label_visibility="collapsed", on_change=_submit_ticker, width=190)
+        if st.button("Analyze", key="analyze_btn", type="primary",
+                     icon=":material/search:"):
+            _submit_ticker()
+            st.rerun()
+        symbol = (ss.ticker or "").strip()
+        followed_now = bool(symbol) and watchlist.is_followed(symbol, user_id=uid)
+        if st.button("Following" if followed_now else "Follow", key="follow_btn",
+                     icon=":material/star:" if followed_now else ":material/star_border:",
+                     disabled=not symbol,
+                     help=(f"Stop following {symbol}" if followed_now
+                           else "Keep this ticker one click away")):
+            watchlist.toggle(symbol, user_id=uid)
+            st.rerun()
+        followed = watchlist.load(user_id=uid)
+        with st.container(horizontal=True, key="sa_following", gap=None,
+                          vertical_alignment="center"):
+            for sym in followed:
+                if st.button(sym, key=f"chip_{sym}", type="tertiary",
+                             help=f"Analyze {sym}"):
+                    ss._pending_ticker = sym    # applied at the top of main()
+                    st.rerun()
+
+
+def _radar_add_row(tracked: list[str]) -> None:
+    """Add a ticker to the radar, right above the radar itself."""
+    if not tracked:
+        st.subheader("Swing radar")
+        st.caption("Track tickers quietly for daily swings: you get a notification "
+                   "when a ticker's swing score passes 60%, 70% and 80%.")
+    with st.form("radar_add_form", clear_on_submit=True, border=False):
+        with st.container(horizontal=True, key="sa_radar_add",
+                          vertical_alignment="center"):
+            symbol = st.text_input("Track a ticker", key="radar_add",
+                                   placeholder="Track a ticker, e.g. NVDA",
+                                   label_visibility="collapsed", width=230)
+            add = st.form_submit_button("Track", icon=":material/add:")
+    if add and symbol.strip():
+        swingwatch.add(symbol, user_id=st.session_state.auth_user_id)
+        st.rerun()
 
 
 def main() -> None:
     ss = st.session_state
     ss.setdefault("ticker", "MSFT")
     ss.setdefault("submitted", False)
-    ss.setdefault("page", "analyze")
+    # The page lives in the URL so a reload (or the theme switch) lands on it.
+    wanted = st.query_params.get("page", "analyze")
+    ss.setdefault("page", wanted if wanted in _PAGES else "analyze")
 
     # An "Open" click (top-movers row or radar card) stashes the symbol here.
     # We apply it now — before _sidebar() instantiates the key="ticker" widget —
@@ -319,48 +570,32 @@ def main() -> None:
         ss.submitted = True
         ss.page = "analyze"
 
-    head_l, head_r = st.columns([4.2, 1])
-    with head_l:
-        st.title("📈 Stock Graph Analyzer")
-        st.caption("Plain-English technical analysis (rules from John Murphy's *Technical "
-                   "Analysis of the Financial Markets*). Rule-based, no AI. **Not financial advice.**")
-    with head_r:
-        # Mode switcher (top-right) — more modes will live here later.
-        if ss.page != "analyze":
-            if st.button("📊 Analyzer", use_container_width=True,
-                         help="Back to the full analyzer"):
-                ss.page = "analyze"
-                st.rerun()
-        else:
-            if st.button("🔥 Top movers", use_container_width=True,
-                         help="Today's 10 most-active stocks — suggested swing candidates"):
-                ss.page = "movers"
-                st.rerun()
-        if ss.page != "replay":
-            if st.button("🎬 Replay", use_container_width=True,
-                         help="Trade a past session bar by bar, with the future hidden"):
-                ss.page = "replay"
-                st.rerun()
-        if ss.page != "info":
-            if st.button("ℹ️ Info", use_container_width=True,
-                         help="Version, the background worker, and every trader "
-                              "(day trade / long term)"):
-                ss.page = "info"
-                st.rerun()
-        if ss.page != "broker":
-            if st.button("🏦 Broker", use_container_width=True,
-                         help="Connect a broker account (IBKR) and link bots to it"):
-                ss.page = "broker"
-                st.rerun()
+    _top_bar()
+    _search_bar()
+    if st.query_params.get("page") != ss.page:
+        st.query_params["page"] = ss.page
 
-    mode, prefer, usecase, strategy, pace, uploaded, live_on, buy_price = _sidebar()
+    controls = _sidebar()
+    with st.sidebar:
+        # Always visible, on every page: what the background worker is doing.
+        render_background(ss.auth_user_id)
+        st.caption("Rule-based technical analysis after John Murphy's *Technical "
+                   "Analysis of the Financial Markets*. No AI. **Not financial advice.**")
+        _flush_js()
 
+    _page(*controls)
+    if ss.get("_changing"):          # the new screen is drawn: show stale parts again
+        theme.apply(slot=ss["_style_slot"])
+    ss["_showing"] = _showing()
+
+
+def _page(mode, prefer, usecase, strategy, pace, uploaded, live_on, buy_price) -> None:
+    ss = st.session_state
     if ss.page == "info":
         render_info(st.session_state.auth_user_id)
         return
     if ss.page == "broker":
-        render_broker(st.session_state.auth_user_id,
-                      is_admin=bool(st.session_state.get("auth_is_admin")))
+        render_broker(ss.auth_user_id, is_admin=bool(ss.get("auth_is_admin")))
         return
     if ss.page == "movers":
         _movers_page()
@@ -380,23 +615,32 @@ def main() -> None:
 
     flash = ss.pop("vb_flash", None)
     if flash:
-        st.success(flash + " — see the **💼 Virtual portfolio** panel below.")
+        st.success(flash + " — see the **Virtual portfolio** panel below.")
 
     # Quiet swing radar — always visible while tickers are tracked.
     tracked = swingwatch.load(user_id=st.session_state.auth_user_id)
+    _radar_add_row(tracked)
     if tracked:
-        _radar_panel(tracked)
+        # The first scan of a session analyses every tracked ticker; say so
+        # instead of leaving the page blank.
+        if "radar_cache" in ss:
+            _radar_panel(tracked)
+        else:
+            with st.spinner(f"Scanning your radar ({len(tracked)} tickers)…"):
+                _radar_prewarm(tracked)
+                _radar_panel(tracked)
     _portfolio_panel()
 
     if mode == "Image fallback":
         if uploaded is None:
-            st.info("Upload a chart or info screenshot in the sidebar, then press Analyze.")
+            st.info("Upload a chart or info screenshot under **Settings** in the sidebar.")
         else:
             _render_image_mode(uploaded)
         return
 
     if not ss.submitted or not ss.ticker:
-        st.info("Pick a followed ticker or type one in the sidebar, then press **Analyze**.")
+        st.info("Type a ticker in the search box above and press **Analyze**, "
+                "or pick one you follow.")
         return
 
     ticker = ss.ticker
@@ -414,7 +658,7 @@ def main() -> None:
         return
 
     if prefer == "twelvedata" and fast.provider != "twelvedata":
-        st.info("ℹ️ TWELVEDATA_KEY isn't set — using free yfinance data instead. "
+        st.info("TWELVEDATA_KEY isn't set — using free yfinance data instead. "
                 "(Add the key to .env to use Twelve Data.)")
 
     _price_header(fast)
@@ -446,7 +690,7 @@ def main() -> None:
                 reports=result.reports, verdict=verdict)
 
     for n in result.notices:
-        st.caption(f"ℹ️ {n}")
+        st.caption(f"{n}")
 
     if live_on:   # requested but no FINNHUB_KEY / websocket → 60s polling fallback
         _live_section(ticker, prefer, usecase, rec, result)
@@ -455,7 +699,7 @@ def main() -> None:
     _signals_section(result)
     _render_tabs(ticker, result)
     st.divider()
-    st.caption("⚠️ Scenarios are rule-based projections from support/resistance levels — "
+    st.caption("Scenarios are rule-based projections from support/resistance levels — "
                "not predictions. This tool is educational and **not financial advice.**")
 
 
@@ -532,26 +776,31 @@ def _users_page() -> None:
 
 
 def _sidebar():
-    ss = st.session_state
+    """How to read the stock: your situation and strategy, then the settings.
+
+    Picking the stock is in the search row and the radar is managed on the
+    Analyzer page; this panel only shapes the analysis.
+    """
     with st.sidebar:
-        nav1, nav2 = st.columns(2)
-        if nav1.button("📊 Analyzer", use_container_width=True):
-            ss.page = "analyze"
-            st.rerun()
-        if nav2.button("🕘 History", use_container_width=True):
-            ss.page = "history"
-            st.rerun()
-        if st.session_state.get("auth_is_admin"):
-            if st.button("👥 Users", use_container_width=True):
-                ss.page = "users"
-                st.rerun()
-        st.header("What do you want to do?")
+        st.header("Your analysis")
         usecase = _USECASE_BY_LABEL[st.radio(
             "Your situation", [uc.label for uc in UseCase], key="usecase_label",
-            label_visibility="collapsed")]
+            format_func=theme.plain)]
+
+        # Buy-price input — only shown when "I Own" is selected.
+        buy_price: float | None = None
+        if usecase == UseCase.OWN:
+            bp = st.number_input(
+                "Your buy price (per share)",
+                min_value=0.0, value=0.0, step=0.01, format="%.2f",
+                key="buy_price",
+                help="What you paid — the app adjusts stop/target advice to show your "
+                     "real P&L (profit locked / still at loss / risk-free zone).")
+            buy_price = bp if bp > 0.0 else None
 
         strategy = _STRATEGY_BY_LABEL[st.radio(
             "Strategy", [s.label for s in Strategy], key="strategy_label",
+            format_func=theme.plain,
             help="Investor = long-term, breakout-confirmation guidance. "
                  "Swing = enter near reversals with a stop & target at reward:risk ≥ 2:1.")]
 
@@ -559,89 +808,34 @@ def _sidebar():
         if strategy == Strategy.SWING:
             pace = _PACE_BY_LABEL[st.radio(
                 "Swing pace", [p.label for p in SwingPace], key="pace_label",
-                horizontal=True,
+                horizontal=True, format_func=theme.plain,
                 help="Fast = 1–3 day moves on the 5D/1D charts, tighter stops & targets. "
                      "Standard = days-to-2-weeks on the 1-month chart.")]
 
-        st.divider()
-        st.subheader("Stock")
-
-        # Quick-pick chips for followed tickers, shown ABOVE the input.
-        followed = watchlist.load(user_id=st.session_state.auth_user_id)
-        if followed:
-            st.caption("⭐ Following — tap to analyze:")
-            cols = st.columns(min(4, len(followed)))
-            for i, sym in enumerate(followed):
-                if cols[i % len(cols)].button(sym, key=f"chip_{sym}", use_container_width=True):
-                    ss.ticker = sym
-                    ss.submitted = True
-                    st.rerun()
-        else:
-            st.caption(f"No followed tickers yet. Try: {', '.join(_SEED_TICKERS)}")
-
-        st.text_input("Ticker symbol", key="ticker", help="e.g. AAPL, MSFT, NVDA")
-        c1, c2 = st.columns([1, 1])
-        if c1.button("🔎 Analyze", type="primary", use_container_width=True):
-            ss.submitted = True
-            st.rerun()
-        followed_now = watchlist.is_followed(ss.ticker, user_id=st.session_state.auth_user_id)
-        if c2.button("★ Unfollow" if followed_now else "☆ Follow", use_container_width=True):
-            watchlist.toggle(ss.ticker, user_id=st.session_state.auth_user_id)
-            st.rerun()
-
-        # --- Swing radar: quiet tracking + escalating alerts ---
-        st.divider()
-        st.subheader("📡 Swing radar")
-        st.caption("Track tickers quietly for **daily (fast) swings** — you get a toast "
-                   "when the swing score climbs past **60% → 70% → 80%**.")
-        tracked_now = swingwatch.load(user_id=st.session_state.auth_user_id)
-        r1c, r2c = st.columns([2, 1])
-        radar_add = r1c.text_input("Add to radar", key="radar_add",
-                                   placeholder="e.g. NVDA", label_visibility="collapsed")
-        if r2c.button("➕ Track", use_container_width=True) and radar_add.strip():
-            swingwatch.add(radar_add, user_id=st.session_state.auth_user_id)
-            st.rerun()
-        if tracked_now:
-            cols = st.columns(min(3, len(tracked_now)))
-            for i, sym in enumerate(tracked_now):
-                if cols[i % len(cols)].button(f"✕ {sym}", key=f"radar_rm_{sym}",
-                                              use_container_width=True,
-                                              help=f"Stop tracking {sym}"):
-                    swingwatch.remove(sym, user_id=st.session_state.auth_user_id)
-                    st.rerun()
-
-        # Buy-price input — only shown when "I Own" is selected.
-        buy_price: float | None = None
-        if usecase == UseCase.OWN:
-            bp = st.number_input(
-                "📌 Your buy price (per share)",
-                min_value=0.0, value=0.0, step=0.01, format="%.2f",
-                key="buy_price",
-                help="What you paid — the app adjusts stop/target advice to show your "
-                     "real P&L (profit locked / still at loss / risk-free zone).")
-            buy_price = bp if bp > 0.0 else None
-
-        st.divider()
-        st.subheader("Options")
-        mode = st.radio("Source", ["Ticker (API)", "Image fallback"],
-                        help="API is exact. Image-reading a screenshot is approximate.")
-        prefer = st.selectbox("Data provider", ["auto", "yfinance", "twelvedata"],
-                              help="auto uses Twelve Data if TWELVEDATA_KEY is set, else "
-                                   "yfinance. Pre-market/after-hours data comes from "
-                                   "yfinance (free); Twelve Data needs a paid plan for it.")
-        live_on = st.toggle("🔴 Live mode (real-time)", value=True,
+        live_on = st.toggle("Live mode (real-time)", value=True,
                             help="Turns the page into a real-time dashboard: tick-by-tick "
                                  "price, plan/stop/target & P&L recomputed every second, "
                                  "signals re-run ~45s, with flip alerts. Needs FINNHUB_KEY. "
                                  "Turn off for the full static multi-timeframe view.")
-        st.toggle("⏱ Show frame timings", value=False, key="show_perf",
-                  help="Measure how long each live-mode redraw takes (p50/p95 per "
-                       "fragment). Use it to tune the refresh cadences: any "
-                       "fragment whose p95 exceeds its interval is the reason the "
-                       "UI feels stuck.")
-        uploaded = None
-        if mode == "Image fallback":
-            uploaded = st.file_uploader("Screenshot", type=["png", "jpg", "jpeg"])
+
+        # Rarely touched. The widgets inside a closed expander still run, so
+        # their values hold whether it is open or not.
+        with st.expander("Settings", icon=":material/tune:"):
+            mode = st.radio("Source", ["Ticker (API)", "Image fallback"],
+                            help="API is exact. Image-reading a screenshot is approximate.")
+            uploaded = None
+            if mode == "Image fallback":
+                uploaded = st.file_uploader("Screenshot", type=["png", "jpg", "jpeg"])
+            prefer = st.selectbox("Data provider", ["auto", "yfinance", "twelvedata"],
+                                  help="auto uses Twelve Data if TWELVEDATA_KEY is set, else "
+                                       "yfinance. Pre-market/after-hours data comes from "
+                                       "yfinance (free); Twelve Data needs a paid plan for it.")
+            st.toggle("Show frame timings", value=False, key="show_perf",
+                      help="Measure how long each live-mode redraw takes (p50/p95 per "
+                           "fragment). Use it to tune the refresh cadences: any "
+                           "fragment whose p95 exceeds its interval is the reason the "
+                           "UI feels stuck.")
+        st.divider()
     return mode, prefer, usecase, strategy, pace, uploaded, live_on, buy_price
 
 
@@ -687,7 +881,7 @@ def _virtual_buy_button(plan, ticker: str, key_suffix: str = "",
     k = f"{ticker}_{key_suffix}"
 
     if virtualbook.has_open(ticker, "me", user_id=st.session_state.auth_user_id):
-        st.success(f"💼 You already hold a virtual position in {ticker} — see the "
+        st.success(f"You already hold a virtual position in {ticker} — see the "
                    "**Virtual portfolio** panel at the top to manage it.")
         return
 
@@ -696,7 +890,7 @@ def _virtual_buy_button(plan, ticker: str, key_suffix: str = "",
         format="%.0f", key=f"vb_amt_{k}",
         help="Your simulated stake — P&L is computed in these dollars so you can "
              "track real ratios and trend over time.")
-    with st.expander("✎ Adjust stop / target (optional)"):
+    with st.expander("Adjust stop / target (optional)"):
         c1, c2, c3 = st.columns(3)
         entry = c1.number_input("Entry / trigger", value=float(plan.entry),
                                 step=0.01, format="%.2f", key=f"vb_entry_{k}")
@@ -712,11 +906,12 @@ def _virtual_buy_button(plan, ticker: str, key_suffix: str = "",
                        f"risk **{-risk:.1f}%** (${-amount * risk / 100:,.0f}) · "
                        f"R:R **{rr:.1f}:1**")
         else:
-            st.caption("⚠️ Need stop < entry < target for a long trade.")
+            st.caption("Need stop < entry < target for a long trade.")
 
-    label = ("📒 Arm virtual breakout order" if pending
-             else "📒 Virtual BUY — simulate this trade")
-    if st.button(label, key=f"vbuy_{k}", use_container_width=True, type="primary"):
+    label = ("Arm virtual breakout order" if pending
+             else "Virtual BUY — simulate this trade")
+    if st.button(label, key=f"vbuy_{k}", use_container_width=True, type="primary",
+                 icon=":material/receipt_long:"):
         if not (stop < entry < target):
             st.warning("Set stop < entry < target first.")
             return
@@ -729,13 +924,13 @@ def _virtual_buy_button(plan, ticker: str, key_suffix: str = "",
             kind=plan.kind, trigger=(entry if pending else plan.trigger),
             horizon_days=3 if "1–3" in plan.horizon else 10, stake=amount,
             snapshot=snap, user_id=st.session_state.auth_user_id)
-        msg = (f"Armed: fills if {ticker} crosses ${entry:.2f}" if pending
-               else f"Bought {ticker} at ${entry:.2f} "
-                    f"(stop ${stop:.2f} / target ${target:.2f})")
-        st.toast(f"💼 {msg} — ${amount:,.0f} stake", icon="📒")
-        st.session_state["vb_flash"] = f"💼 Virtual position opened in {ticker}."
+        msg = (f"Armed: fills if {ticker} crosses \\${entry:.2f}" if pending
+               else f"Bought {ticker} at \\${entry:.2f} "
+                    f"(stop \\${stop:.2f}, target \\${target:.2f})")
+        st.toast(f"{msg}, \\${amount:,.0f} stake", icon=":material/receipt_long:")
+        st.session_state["vb_flash"] = f"Virtual position opened in {ticker}."
         st.rerun()
-    st.caption("Auto-closes at stop/target · tracked in the **💼 Virtual portfolio** "
+    st.caption("Auto-closes at stop/target · tracked in the **Virtual portfolio** "
                "panel at the top with your stake and P&L.")
 
 
@@ -853,8 +1048,9 @@ def _run_gap_bots(tk: str, reports, orange: dict | None, price: float | None) ->
                     target=target, kind="immediate", horizon_days=1,
                     managed=managed, entry_rvol=rvol, init_stop=init_stop,
                     snapshot=snap, user_id=st.session_state.auth_user_id)
-                st.toast(f"🚀 {trader} opened Gap-and-Go {tk} @ ${entry:.2f} "
-                         f"(stop ${init_stop:.2f}, {(rvol or 0):.1f}×vol)", icon="🚀")
+                st.toast(f"{trader} opened Gap-and-Go {tk} at \\${entry:.2f} "
+                         f"(stop \\${init_stop:.2f}, {(rvol or 0):.1f}× volume)",
+                         icon=":material/rocket_launch:")
         except Exception:
             pass
 
@@ -897,8 +1093,8 @@ def _run_bots(ticker: str, plan, reports=None, verdict=None, rec=None,
                     horizon_days=3,
                     snapshot=_plan_snapshot(plan, reports, verdict, rec),
                     user_id=st.session_state.auth_user_id)
-                st.toast(f"🤖 {name} opened a virtual position in {ticker} "
-                         f"(score {plan.score}%)", icon="🤖")
+                st.toast(f"{name} opened a virtual position in {ticker} "
+                         f"(score {plan.score}%)", icon=":material/smart_toy:")
         except Exception:
             pass
 
@@ -939,34 +1135,52 @@ def _run_reversal_bots(tk: str, res, price: float | None, phase=None) -> None:
                             stop=dec.stop, target=dec.target, kind="immediate",
                             horizon_days=1, snapshot=_reversal_snapshot(dec),
                             user_id=st.session_state.auth_user_id)
-                        st.toast(f"🔄 {dec.variant} opened reversal {tk} "
-                                 f"@ ${dec.entry:.2f} (stop ${dec.stop:.2f}, "
-                                 f"tgt ${dec.target:.2f})", icon="🔄")
+                        st.toast(f"{dec.variant} opened reversal {tk} "
+                                 f"at \\${dec.entry:.2f} (stop \\${dec.stop:.2f}, "
+                                 f"target \\${dec.target:.2f})", icon=":material/swap_vert:")
                 except Exception:
                     pass
     st.session_state.setdefault("radar_reversals", {})[tk] = fired
 
 
+def _radar_prewarm(tracked: list[str]) -> None:
+    """Before a session's first radar scan: fetch the bars that are not cached and
+    the fund-name lookups for every tracked ticker side by side. The scan itself
+    walks the tickers one by one; after a restart that meant waiting for each
+    ticker's network calls in turn. Nothing here decides anything: the scan reads
+    the same cache rows and the same per-process lookups it would have filled."""
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:      # both are network waits
+            jobs = [pool.submit(prefetch, tracked),
+                    pool.submit(setup_bots.prewarm_signs, tracked)]
+            for job in jobs:
+                job.result()
+    except Exception:
+        pass          # the scan fetches whatever is still missing
+
+
 def _run_setup_bots(tk: str, res, phase=None) -> None:
-    """The setups/ bots (Silver Bullet, Double Bottom): each variant is its own bot,
-    deciding on completed 5-minute bars (``stockanalyzer.setup_bots``, the same code
-    the radar worker runs). Shares the ORB freeze: no entries in the first 15 min."""
-    if phase == "opening_range" or res is None or not getattr(res, "reports", None):
+    """The setups/ bots (Silver Bullet, Double Bottom, Level fade): each variant is its
+    own bot, deciding on completed 5-minute bars (``stockanalyzer.setup_bots``, the
+    same code the radar worker runs). Shares the ORB freeze (no entries in the first
+    15 min) except for setups marked ``OPENING_RANGE_OK``."""
+    if res is None or not getattr(res, "reports", None):
         return
     reports = res.reports
     d1, y1 = reports.get(Timeframe.D1), reports.get(Timeframe.Y1)
     if d1 is None or d1.df is None or not len(d1.df):
         return
     prev_close = res.quote.prev_close if (res.quote and res.quote.prev_close) else None
+    uid = st.session_state.auth_user_id
     try:
         ctx = setup_bots.live_context(
             d1.df, y1.df if y1 is not None else None,
             prev_close, session.now_et(), market=setup_bots.market_frame(),
-            market_sign=setup_bots.market_sign(tk))
+            market_sign=setup_bots.market_sign(tk), **setup_bots.reference(tk, uid))
     except Exception:
         return
-    uid = st.session_state.auth_user_id
-    for dec in setup_bots.decisions(ctx):
+    for dec in setup_bots.decisions(ctx, opening_range=phase == "opening_range"):
         if not dec.fired:
             continue
         try:
@@ -975,11 +1189,13 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
             row = virtualbook.open_position(
                 ticker=tk, trader=dec.variant, entry=dec.entry, stop=dec.stop,
                 target=dec.target, kind="immediate", horizon_days=1,
-                snapshot=setup_bots.snapshot(dec), user_id=uid)
+                managed=setup_bots.is_managed(dec),
+                snapshot=setup_bots.snapshot(dec, ctx.asof), user_id=uid)
             if row and setup_bots.stopped_on_fill(dec, ctx):
                 virtualbook.close_position(row["id"], dec.stop, "stop_hit", user_id=uid)
-            st.toast(f"🎯 {dec.variant} opened {dec.setup} {tk} @ ${dec.entry:.2f} "
-                     f"(stop ${dec.stop:.2f}, tgt ${dec.target:.2f})", icon="🎯")
+            st.toast(f"{dec.variant} opened {dec.setup} {tk} at \\${dec.entry:.2f} "
+                     f"(stop \\${dec.stop:.2f}, target \\${dec.target:.2f})",
+                     icon=":material/adjust:")
         except Exception:
             pass
 
@@ -1037,34 +1253,36 @@ def _radar_plan(res, sentiment: float | None = None):
 
 
 def _plan_brief(plan) -> tuple[str, str, str]:
-    """(color, state label, instruction) — the one-line read of a swing plan.
+    """(tone, state label, instruction) — the one-line read of a swing plan.
 
     Four-state ladder, weakest → strongest:
-    ⚪ NO SETUP → 🟡 BUILDUP (setup forming, no trigger yet) →
-    👀 WATCH CLOSE (buildup seen — confirm with a close past the trigger) → 🟢 GO.
+    NO SETUP → BUILDUP (setup forming, no trigger yet) →
+    WATCH CLOSE (buildup seen — confirm with a close past the trigger) → GO.
     """
     if plan.go:
-        return ("#1b9e3e", "🟢 GO",
-                f"Enter ${plan.entry:.2f} · stop ${plan.stop:.2f} · "
-                f"tgt ${plan.target1:.2f} · R:R {plan.rr:.1f}:1")
+        return ("up", "Go",
+                f"Enter ${plan.entry:.2f}, stop ${plan.stop:.2f}, "
+                f"target ${plan.target1:.2f}, R:R {plan.rr:.1f}:1")
     if plan.kind == "breakout_wait":
-        return ("#fb8c00", "👀 WATCH CLOSE",
+        return ("warn", "Watch close",
                 f"Buildup seen — needs a close above ${plan.trigger:.2f} "
-                f"→ tgt ${plan.target1:.2f}")
+                f"→ target ${plan.target1:.2f}")
     if plan.light == "forming":
-        return ("#f9a825", "🟡 BUILDUP", f"{plan.setup} — forming, no trigger yet")
-    return ("#546e7a", "⚪ NO SETUP", "no clean setup right now")
+        return ("info", "Buildup", f"{plan.setup} — forming, no trigger yet")
+    return ("muted", "No setup", "No clean setup right now")
 
 
-_TIER_BADGE = {"HOT": "🔥 live", "WATCH_CLOSE": "👁 watch", "BUILDUP": "… building",
-               "PAUSED": "⏸ paused", "FAR": "💤 idle"}
+_TIER_BADGE = {"HOT": "refreshing live", "WATCH_CLOSE": "watching", "BUILDUP": "building",
+               "PAUSED": "paused", "FAR": "idle"}
 
 
 def _radar_card(tk: str, plan, res=None, tier: str | None = None) -> None:
     """One glance = one decision: ticker + live price/change on top, the state
-    pill + score next, then trend / signal-ratio / volatility, then the action."""
-    color, state, instr = _plan_brief(plan)
-    bells = "🔔" * sum(1 for lv in swingwatch.LEVELS if plan.score >= lv)
+    label + score next, then trend / signal-ratio / volatility, then the action."""
+    tone, state, instr = _plan_brief(plan)
+    reached = sum(1 for lv in swingwatch.LEVELS if plan.score >= lv)
+    levels = "".join(f"<i class='{'on' if i < reached else ''}'></i>"
+                     for i in range(len(swingwatch.LEVELS)))
 
     px_html = ""
     info_bits: list[str] = []
@@ -1073,28 +1291,25 @@ def _radar_card(tk: str, plan, res=None, tier: str | None = None) -> None:
         if q is not None:
             # Lead with the day move (regular_close vs prior close) — the same
             # headline number the detail header shows — not the extended wiggle.
-            c, arrow = _chg_style(q.day_change_pct)
-            moon = " 🌙" if q.session == "after-hours" else (" 🌅" if q.session == "pre-market" else "")
-            px_html = (f"<span style='font-weight:700'>${q.price:,.2f}</span> "
-                       f"<span style='color:{c};font-size:0.85em;font-weight:600'>"
-                       f"{arrow}{q.day_change_pct:+.1f}%</span>"
-                       f"<span style='font-size:0.8em'>{moon}</span>")
+            ctone, arrow = theme.change_tone(q.day_change_pct)
+            ext = (f" <span class='sa-muted sa-small'>{q.session}</span>"
+                   if q.session in ("after-hours", "pre-market") else "")
+            px_html = (f"<span class='sa-num'>${q.price:,.2f}</span> "
+                       f"<span class='sa-num sa-small sa-{ctone}'>"
+                       f"{arrow} {q.day_change_pct:+.1f}%</span>{ext}")
         dec = _radar_decision_rep(res)
         m1 = res.reports.get(Timeframe.M1)
-        trend_bits = []
         if dec is not None:
-            trend_bits.append(f"5D{_DIR_EMOJI[dec.trend.direction]}")
+            info_bits.append(f"5D {_DIR_MARK[dec.trend.direction]}")
         if m1 is not None and m1 is not dec:
-            trend_bits.append(f"1M{_DIR_EMOJI[m1.trend.direction]}")
-        if trend_bits:
-            info_bits.append("trend " + " ".join(trend_bits))
+            info_bits.append(f"1M {_DIR_MARK[m1.trend.direction]}")
         if dec is not None:
             bull = sum(1 for s in dec.signals
                        if s.name != "trend" and s.direction == Direction.BULL)
             bear = sum(1 for s in dec.signals
                        if s.name != "trend" and s.direction == Direction.BEAR)
-            info_bits.append(f"signals 🟢{bull}·🔴{bear}")
-    info_bits.append(f"vol {plan.daily_atr_pct:.1f}%/d")
+            info_bits.append(f"signals {bull} up, {bear} down")
+    info_bits.append(f"moves {plan.daily_atr_pct:.1f}% a day")
     if tier:
         info_bits.append(_TIER_BADGE.get(tier, tier))
 
@@ -1104,28 +1319,31 @@ def _radar_card(tk: str, plan, res=None, tier: str | None = None) -> None:
         d = revs[0]
         names = ", ".join(r.variant for r in revs)
         rev_html = (
-            f"<div style='font-size:0.8em;margin-top:3px;color:#00897b;"
-            f"font-weight:600'>🔄 Reversal @ support ${d.support:.2f} — "
-            f"enter ${d.entry:.2f} · stop ${d.stop:.2f} · tgt ${d.target:.2f} · "
-            f"R:R {d.rr:.1f} <span style='color:#8a93a0;font-weight:400'>"
-            f"({names})</span></div>")
+            f"<div class='sa-card-do sa-up'>Reversal at support ${d.support:.2f} — "
+            f"enter ${d.entry:.2f}, stop ${d.stop:.2f}, target ${d.target:.2f}, "
+            f"R:R {d.rr:.1f} <span class='sa-muted'>({names})</span></div>")
 
     st.markdown(
-        f"<div style='background:{color}26;border:1px solid {color};border-radius:10px;"
-        f"padding:8px 10px;margin:2px 0'>"
-        f"<div style='display:flex;justify-content:space-between;align-items:baseline'>"
-        f"<b style='font-size:1.15em'>{tk}</b><span>{px_html}</span></div>"
-        f"<div style='display:flex;justify-content:space-between;align-items:center;"
-        f"margin:3px 0'>"
-        f"<span style='background:{color};color:#fff;border-radius:5px;padding:1px 8px;"
-        f"font-weight:700;font-size:0.82em;white-space:nowrap'>{state}</span>"
-        f"<span style='color:{color};font-weight:700'>{plan.score}% {bells}</span></div>"
-        f"<div style='font-size:0.78em;color:#8a93a0'>{' · '.join(info_bits)}</div>"
-        f"<div style='font-size:0.8em;margin-top:2px'>{instr}</div>{rev_html}</div>",
+        "<div class='sa-card'>"
+        f"<div class='sa-card-row'><span class='sa-card-ticker'>{tk}</span>"
+        f"<span>{px_html}</span></div>"
+        f"<div class='sa-card-row'>{theme.tag(state, tone)}"
+        f"<span class='sa-{tone}' title='Alert levels reached: "
+        f"{reached} of {len(swingwatch.LEVELS)} (60 / 70 / 80%)'>"
+        f"<b class='sa-num'>{plan.score}%</b>"
+        f"<span class='sa-levels'>{levels}</span></span></div>"
+        "<div class='sa-card-meta'>"
+        + "".join(f"<span>{b}</span>" for b in info_bits) + "</div>"
+        f"<div class='sa-card-do'>{instr}</div>{rev_html}</div>",
         unsafe_allow_html=True)
-    if st.button(f"🔎 Open {tk}", key=f"radar_open_{tk}", use_container_width=True):
-        st.session_state._pending_ticker = tk   # applied at top of main()
-        st.rerun(scope="app")
+    with st.container(horizontal=True, key=f"sa_cardact_{tk}", gap="small"):
+        if st.button(f"Open {tk}", key=f"radar_open_{tk}", width="stretch"):
+            st.session_state._pending_ticker = tk   # applied at top of main()
+            st.rerun(scope="app")
+        if st.button("", key=f"radar_rm_{tk}", icon=":material/close:",
+                     help=f"Stop tracking {tk}"):
+            swingwatch.remove(tk, user_id=st.session_state.auth_user_id)
+            st.rerun(scope="app")
 
 
 _RADAR_REFRESH_S = 5
@@ -1158,7 +1376,7 @@ def _radar_body(tracked: list[str]) -> None:
             ss.radar_due.pop(k, None)
 
     head_l, head_r = st.columns([3, 1])
-    head_l.markdown("#### 📡 Swing radar — adaptive (Gap-and-Go aware)")
+    head_l.markdown("#### Swing radar")
     sort_pct = head_r.toggle("Sort by %", value=True, key="radar_sort",
                              help="Highest swing score first. Off = the order "
                                   "you added them.")
@@ -1209,8 +1427,9 @@ def _radar_body(tracked: list[str]) -> None:
                         rr=plan.rr, trigger=plan.trigger, horizon_days=3,
                         guidance=plan.guidance, status="open", result_pct=0.0),
                         user_id=st.session_state.auth_user_id)
-                    note = " · 📒 recorded for paper trading" if stored else ""
-                    st.toast(f"📡 {tk}: {fired[1]} — {plan.guidance[:80]}{note}", icon="🔔")
+                    note = " Recorded for paper trading." if stored else ""
+                    st.toast(theme.md(f"{tk}: {fired[1]}. {plan.guidance[:80]}{note}"),
+                             icon=":material/notifications:")
                 # `res` is already in hand — going back through _quiet_price
                 # would re-enter st.cache_data and pay a full unpickle of a
                 # seven-timeframe AnalysisResult just to read one float.
@@ -1229,17 +1448,17 @@ def _radar_body(tracked: list[str]) -> None:
                     for chg in virtualbook.mark(
                             tk, px, user_id=st.session_state.auth_user_id):
                         if chg["status"] == "closed":
-                            st.toast(f"💼 {chg['trader']} closed {tk}: "
+                            st.toast(f"{chg['trader']} closed {tk}: "
                                      f"{chg['close_reason']} ({chg['pnl_pct']:+.1f}%)",
-                                     icon="💼")
+                                     icon=":material/sell:")
                         else:
-                            st.toast(f"💼 {chg['trader']}'s breakout order filled in {tk}",
-                                     icon="🚀")
+                            st.toast(f"{chg['trader']}'s breakout order filled in {tk}",
+                                     icon=":material/bolt:")
             _radar_card(tk, plan, res, tier=tier)
-    st.caption("Adaptive scan — imminent setups refresh ~5–10s, far buildups ~60s "
-               "(saves CPU). First 15 min after the open = ⏸ PAUSED, no entries. "
-               "States: ⚪ NO SETUP → 🟡 BUILDUP → 👀 WATCH CLOSE → 🟢 GO · "
-               "🔔 = score reached 60 / 70 / 80%.")
+    st.caption("Adaptive scan: imminent setups refresh every 5 to 10 seconds, far "
+               "buildups about every minute. No entries in the first 15 minutes after "
+               "the open. States, weakest to strongest: No setup, Buildup, Watch close, "
+               "Go. A notification fires when the score reaches 60, 70 or 80%.")
 
 
 # --------------------------------------------------------------------------- #
@@ -1299,9 +1518,9 @@ def _fmt_volume(v: int | None) -> str:
 
 def _movers_page() -> None:
     ss = st.session_state
-    st.markdown("### 🔥 Most active today — suggested tickers")
+    st.header("Most active today")
     st.caption("The 10 highest-volume US stocks right now (Yahoo screener). Heavy volume "
-               "is where swings happen — add candidates to the **📡 swing radar**, or run "
+               "is where swings happen — add candidates to the swing radar, or run "
                "the radar here for an immediate swing read on all of them. "
                "List refreshes every ~5 min.")
 
@@ -1309,18 +1528,18 @@ def _movers_page() -> None:
     if not movers:
         st.error("Couldn't fetch the most-active list right now — the screener may be "
                  "briefly unavailable. Try again in a minute.")
-        if st.button("↻ Retry"):
+        if st.button("Retry"):
             _fetch_movers.clear()
             st.rerun()
         return
 
     b1, b2 = st.columns([1.6, 1])
-    if b1.button("⚡ Run radar — quick swing read on all 10", type="primary",
+    if b1.button("Run a quick swing read on all 10", type="primary",
                  use_container_width=True,
                  help="Runs the swing-radar scan (fast 1–3 day pace) on every "
                       "suggested ticker and shows the immediate suggestion."):
         ss.movers_scan = True
-    if b2.button("↻ Refresh list", use_container_width=True):
+    if b2.button("Refresh list", icon=":material/refresh:", use_container_width=True):
         _fetch_movers.clear()
         _movers_trends.clear()
         _movers_plans.clear()
@@ -1337,72 +1556,71 @@ def _movers_page() -> None:
 
     tracked = set(swingwatch.load(user_id=st.session_state.auth_user_id))
     for m in movers:
-        with st.container(border=True):
+        with st.container(key=f"sa_row_{m.symbol}"):
             cols = st.columns([2.0, 1.1, 1.1, 0.9, 1.3, 1.0, 1.0, 1.0])
             cols[0].markdown(
-                f"**{m.symbol}**<br><span style='color:gray;font-size:0.8em'>"
+                f"<b>{m.symbol}</b><br><span class='sa-muted sa-small'>"
                 f"{m.name[:30]}</span>", unsafe_allow_html=True)
-            cols[1].markdown(f"**${m.price:,.2f}**" if m.price is not None else "—")
+            cols[1].markdown(theme.num(f"${m.price:,.2f}") if m.price is not None else "—",
+                             unsafe_allow_html=True)
             if m.change_pct is not None:
-                up = m.change_pct >= 0
-                color, arrow = ("#1b9e3e", "▲") if up else ("#e53935", "▼")
-                cols[2].markdown(f"<span style='color:{color};font-weight:600'>"
-                                 f"{arrow} {m.change_pct:+.2f}%</span>",
+                ctone, arrow = theme.change_tone(m.change_pct)
+                cols[2].markdown(theme.num(f"{arrow} {m.change_pct:+.2f}%", ctone),
                                  unsafe_allow_html=True)
             else:
                 cols[2].markdown("—")
-            cols[3].markdown(f"{_fmt_volume(m.volume)}<br>"
-                             f"<span style='color:gray;font-size:0.75em'>volume</span>",
+            cols[3].markdown(f"{theme.num(_fmt_volume(m.volume))}<br>"
+                             f"<span class='sa-label'>volume</span>",
                              unsafe_allow_html=True)
             cols[4].markdown(f"{trends.get(m.symbol, '—')}<br>"
-                             f"<span style='color:gray;font-size:0.75em'>1M trend</span>",
+                             f"<span class='sa-label'>1M trend</span>",
                              unsafe_allow_html=True)
             if m.symbol in tracked:
-                cols[5].button("✓ On radar", key=f"mv_radar_{m.symbol}",
+                cols[5].button("On radar", key=f"mv_radar_{m.symbol}",
+                               icon=":material/check:",
                                disabled=True, use_container_width=True)
-            elif cols[5].button("➕ Radar", key=f"mv_radar_{m.symbol}",
-                                use_container_width=True,
+            elif cols[5].button("Track", key=f"mv_radar_{m.symbol}",
+                                icon=":material/add:", use_container_width=True,
                                 help=f"Track {m.symbol} on the swing radar "
                                      "(60/70/80% alerts)"):
                 swingwatch.add(m.symbol, user_id=st.session_state.auth_user_id)
-                st.toast(f"📡 {m.symbol} added to the swing radar", icon="➕")
+                st.toast(f"{m.symbol} added to the swing radar")
                 st.rerun()
-            if cols[6].button("🔎 Open", key=f"mv_open_{m.symbol}",
+            if cols[6].button("Open", key=f"mv_open_{m.symbol}",
                               use_container_width=True,
                               help=f"Full analysis of {m.symbol}"):
                 ss._pending_ticker = m.symbol   # applied at top of main()
                 st.rerun()
-            cols[7].link_button("📈 Yahoo",
-                                f"https://finance.yahoo.com/quote/{m.symbol}/",
+            cols[7].link_button("Yahoo", icon=":material/open_in_new:", url=f"https://finance.yahoo.com/quote/{m.symbol}/",
                                 use_container_width=True,
                                 help=f"Open {m.symbol} on Yahoo Finance (new tab)")
 
             if ss.get("movers_scan"):
                 plan = plans.get(m.symbol)
                 if plan is None:
-                    st.caption("⚪ No swing read available (data fetch failed).")
+                    st.caption("No swing read available (data fetch failed).")
                 else:
-                    color, head, instr = _plan_brief(plan)
+                    tone, head, instr = _plan_brief(plan)
                     st.markdown(
-                        f"<div style='background:{color}26;border:1px solid {color};"
-                        f"border-radius:8px;padding:6px 10px;margin-top:2px'>"
-                        f"<b style='color:{color}'>{head}</b> · score {plan.score}% · "
-                        f"{plan.score_label} — <span style='font-size:0.9em'>{instr}</span>"
-                        f"<div style='font-size:0.8em;color:#bbb'>{plan.guidance}</div></div>",
+                        "<div class='sa-card'><div class='sa-card-row'>"
+                        f"<span>{theme.tag(head, tone)} &nbsp;{instr}</span>"
+                        f"<span class='sa-{tone}'><b class='sa-num'>{plan.score}%</b> "
+                        f"<span class='sa-small'>{plan.score_label}</span></span></div>"
+                        f"<div class='sa-card-meta'>{theme.plain(plan.guidance)}</div></div>",
                         unsafe_allow_html=True)
 
-    st.caption("⚡ Swing reads use the radar's fast 1–3 day pace · suggestions are "
+    st.caption("Swing reads use the radar's fast 1–3 day pace. Suggestions are "
                "rule-based, **not financial advice.**")
 
 
 def _portfolio_panel() -> None:
-    """💼 Virtual holdings — compact summary line + collapsible detail, refreshing
+    """Virtual holdings — compact summary line + collapsible detail, refreshing
     every ~30s so unrealized P&L stays current."""
     if not virtualbook.load(user_id=st.session_state.auth_user_id):
-        with st.expander("💼 Virtual portfolio — empty (use the 📒 Virtual BUY button)",
+        with st.expander("Virtual portfolio — empty (use the Virtual BUY button)",
                          expanded=False):
             st.info("No virtual positions yet. On any actionable plan press "
-                    "**📒 Virtual BUY** to open a $1,000 paper position (stop + target "
+                    "**Virtual BUY** to open a $1,000 paper position (stop + target "
                     "attached). Bots **bot-GO / bot-70** also trade automatically "
                     "as the radar scans, so the report card fills up on its own.")
         return
@@ -1420,30 +1638,45 @@ def _portfolio_panel() -> None:
                 prices[tk] = px
                 for chg in virtualbook.mark(tk, px, user_id=st.session_state.auth_user_id):
                     if chg["status"] == "closed":
-                        st.toast(f"💼 {chg['trader']} closed {tk}: {chg['close_reason']} "
-                                 f"({chg['pnl_pct']:+.1f}%)", icon="💼")
+                        st.toast(f"{chg['trader']} closed {tk}: {chg['close_reason']} "
+                                 f"({chg['pnl_pct']:+.1f}%)", icon=":material/sell:")
         book = virtualbook.load(user_id=st.session_state.auth_user_id)
         live = [p for p in book if p["status"] in ("open", "pending")]
-        s = virtualbook.stats(book)
+        # Statistics count only the bots that exist now; a retired bot's trades stay
+        # in the book (and in algolab) for learning, shown apart below.
+        cur_book, old_book = traders.split_current(book)
+
+        def _history_rows(positions: list[dict]) -> list[dict]:
+            return [{
+                "closed": _fmt_ts(p.get("closed_ts") or p.get("closed")),
+                "ticker": p["ticker"],
+                "trader": p["trader"], "reason": p.get("close_reason"),
+                "stake $": p.get("stake", 1000.0),
+                "entry": p["entry"], "exit": p.get("exit_price"),
+                "P&L %": p.get("pnl_pct"), "P&L $": p.get("pnl_usd"),
+                "score": p.get("snapshot", {}).get("score"),
+                "setup": p.get("snapshot", {}).get("setup"),
+            } for p in reversed(positions)]
+        s = virtualbook.stats(cur_book)
         tot = s["totals"]
-        report = virtualbook.bot_report(book, prices)
+        report = virtualbook.bot_report(cur_book, prices)
         unreal = sum(r["unrealized_usd"] for r in report["rows"])
         unpriced = (f" ({report['unpriced']} unpriced)" if report["unpriced"] else "")
         wr = f"{tot['win_rate']}%" if tot["win_rate"] is not None else "—"
-        pnl_color = "🟢" if tot["total_pnl_usd"] + unreal >= 0 else "🔴"
+        pnl_color = ":green[▲]" if tot["total_pnl_usd"] + unreal >= 0 else ":red[▼]"
         # "\$": two bare dollar signs in one markdown line render as LaTeX math
         # (that garbled "Won +8, 929 ∗∗·Lost∗∗" in the bottom line).
-        head = (f"💼 Virtual portfolio — {len(live)} live · "
+        head = (f"Virtual portfolio — {len(live)} live · "
                 f"realized \\${tot['total_pnl_usd']:+,.0f} · unrealized \\${unreal:+,.0f}"
                 f"{unpriced} {pnl_color} · win rate {wr}")
         with st.expander(head, expanded=False):
-            # 💰 Bottom line — gross $ won, $ lost, and net, in plain dollars.
-            done = [p for p in book if p["status"] == "closed"
+            # Bottom line — gross $ won, $ lost, and net, in plain dollars.
+            done = [p for p in cur_book if p["status"] == "closed"
                     and p.get("close_reason") != "cancelled"]
             won = sum(p["pnl_usd"] for p in done if p["pnl_usd"] > 0)
             lost = sum(p["pnl_usd"] for p in done if p["pnl_usd"] <= 0)   # ≤0, negative
             net = won + lost
-            line = (f"### 💰 Bottom line: net **\\${net:+,.0f}**\n"
+            line = (f"### Bottom line: net **\\${net:+,.0f}**\n"
                     f"Won **+\\${won:,.0f}** · Lost **−\\${abs(lost):,.0f}** "
                     f"over **{len(done)}** closed trades")
             if live:
@@ -1452,6 +1685,13 @@ def _portfolio_panel() -> None:
             st.caption("Realized = closed trades (cancelled orders excluded). Unrealized = "
                        "open positions marked to the latest price: (now − entry) × shares. "
                        "Armed breakout orders hold no shares yet, so they add nothing.")
+            old_done = [p for p in old_book if p["status"] == "closed"
+                        and p.get("close_reason") != "cancelled"]
+            if old_done:
+                st.caption(f"Only the bots that exist now are counted. "
+                           f"{len(old_done)} closed trades of retired bots "
+                           f"(\\${sum(p['pnl_usd'] for p in old_done):+,.0f}) are kept for "
+                           "learning, not counted: see **Retired bots** below.")
             st.divider()
             if live:
                 st.markdown("**Live positions** _($1,000 virtual stake each)_")
@@ -1462,8 +1702,8 @@ def _portfolio_panel() -> None:
                     udollar = (upnl / 100 * p.get("stake", 1000.0)) if upnl is not None else None
                     rows.append({
                         "ticker": p["ticker"], "trader": p["trader"],
-                        "status": ("🔓 retest" if (p["status"] == "pending" and p.get("broke_out_ts"))
-                                   else "⏳ armed" if p["status"] == "pending" else "📈 open"),
+                        "status": ("retest" if (p["status"] == "pending" and p.get("broke_out_ts"))
+                                   else "armed" if p["status"] == "pending" else "open"),
                         "opened": _fmt_ts(p.get("opened_ts") or p["opened"]),
                         "stake $": p.get("stake", 1000.0),
                         "entry": p["entry"], "now": cur,
@@ -1482,33 +1722,39 @@ def _portfolio_panel() -> None:
                     "Close a position manually",
                     ["—"] + [f"{p['ticker']} · {p['trader']} · {p['id']}" for p in live],
                     key="vb_close_sel")
-                if sel != "—" and st.button("✂ Close at market", key="vb_close_btn"):
+                if sel != "—" and st.button("Close at market", key="vb_close_btn",
+                                             icon=":material/content_cut:"):
                     pid = sel.split(" · ")[-1]
                     pos = next((p for p in live if p["id"] == pid), None)
                     px = prices.get(pos["ticker"]) if pos else None
                     closed = virtualbook.close_position(
                         pid, px or (pos or {}).get("entry", 0), user_id=st.session_state.auth_user_id)
                     if closed:
-                        st.toast(f"💼 Closed {closed['ticker']} "
-                                 f"({closed.get('pnl_pct', 0):+.1f}%)", icon="✂")
+                        st.toast(f"Closed {closed['ticker']} "
+                                 f"({closed.get('pnl_pct', 0):+.1f}%)", icon=":material/sell:")
                         st.rerun(scope="fragment")
 
             # The improvement evidence: who/what actually makes money.
             closed_n = s["totals"]["n"]
             if closed_n:
-                st.markdown("**📊 Algorithm evidence** _(closed trades)_")
-                st.metric("All traders", wr,
+                st.markdown("**Algorithm evidence** _(closed trades)_")
+                st.metric("Current traders", wr,
                           f"{closed_n} trades · ${tot['total_pnl_usd']:+,.0f}",
                           delta_color="off")
                 # Every trader, one row each — the old metric cards stopped at 3.
-                st.markdown("**🤖 Per-bot report card** _(every trader in the book)_")
+                st.markdown("**Per-bot report card** _(bots that exist now)_")
+                switched = bot_switches.since(user_id=st.session_state.auth_user_id)
+                for row in report["rows"]:
+                    row["added"] = traders.ADDED.get(row["trader"])
+                    row["status"] = status_text(row["trader"], switched)
                 bot_df = pd.DataFrame(report["rows"]).rename(columns={
                     "win_rate": "win %", "avg_pnl_pct": "avg %",
                     "realized_usd": "realized $", "unrealized_usd": "unrealized $",
                     "total_usd": "total $", "last_close": "last close"})
-                bot_df = bot_df[["trader", "total $", "realized $", "unrealized $",
-                                 "closed", "win %", "avg %", "wins", "losses", "open",
-                                 "armed", "cancelled", "last close", "rule"]]
+                bot_df = bot_df[["trader", "status", "added", "total $", "realized $",
+                                 "unrealized $", "closed", "win %", "avg %", "wins",
+                                 "losses", "open", "armed", "cancelled", "last close",
+                                 "rule"]]
                 st.dataframe(
                     _pnl_style(bot_df.sort_values("total $"),
                                pct_cols=["avg %"],
@@ -1547,11 +1793,12 @@ def _portfolio_panel() -> None:
                 # this collapses each plan to a single idea so the numbers judge
                 # the engine's CALLS, not how many bots echoed them.
                 try:
-                    algo = virtualbook.algorithm_correctness(user_id=st.session_state.auth_user_id)
+                    algo = virtualbook.algorithm_correctness(
+                        user_id=st.session_state.auth_user_id, exclude=traders.RETIRED)
                     at = algo["totals"]
                     if at["n_ideas"]:
                         st.markdown(
-                            f"**🧭 Algorithm correctness** — {at['n_ideas']} distinct "
+                            f"**Algorithm correctness** — {at['n_ideas']} distinct "
                             f"ideas (from {at['n_trades']} bot-trades) · "
                             f"idea win-rate **{at['win_rate']}%** · "
                             f"avg **{at['avg_pnl_pct']:+.2f}%** per idea")
@@ -1584,30 +1831,55 @@ def _portfolio_panel() -> None:
                 except Exception:
                     pass
 
-                # Managed vs fixed — is the Gap-and-Go bot SMARTER? Paired on the
-                # same ORB entry (shared cohort_id), so this isolates the exit
-                # policy: breakeven/EMA8-trail/test-don't-dump vs fixed stop/target.
-                try:
-                    ab = virtualbook.managed_vs_fixed(
-                        user_id=st.session_state.auth_user_id)
-                    if ab["n_pairs"]:
-                        delta = ab["mean_delta_pct"]
-                        st.markdown(
-                            f"**🤖 Managed vs fixed (Gap-and-Go)** — {ab['n_pairs']} "
-                            f"matched pair(s) · mean Δ **{delta:+.2f}%** "
-                            f"(managed − fixed) · win% mgd **{ab['mgd_win_rate']}%** "
-                            f"vs fixed **{ab['fixed_win_rate']}%** · avg "
-                            f"{ab['avg_stop_moves']} stop-moves · mean MFE "
-                            f"{ab['mean_mfe_pct']:+.2f}%")
-                        verdict = ("smarter ✅" if delta > 0 else
-                                   "not yet better ⚠️" if delta < 0 else "even")
-                        st.caption(f"Management looks **{verdict}** on this sample. "
-                                   "Small n — collect more before concluding "
-                                   "(see algolab/LEARNINGS.md H5).")
-                except Exception:
-                    pass
+                # Retired bots: kept for learning, never in the numbers above.
+                old_report = virtualbook.bot_report(old_book)
+                if old_report["rows"]:
+                    with st.expander(f"Retired bots ({len(old_report['rows'])}): "
+                                     "history kept for learning, not counted above"):
+                        old_df = pd.DataFrame(old_report["rows"]).rename(columns={
+                            "win_rate": "win %", "avg_pnl_pct": "avg %",
+                            "realized_usd": "realized $", "last_close": "last close"})
+                        old_df["added"] = old_df["trader"].map(traders.ADDED)
+                        old_df["retired"] = old_df["trader"].map(traders.retired_on)
+                        old_df = old_df[["trader", "added", "retired", "realized $",
+                                         "closed", "win %", "avg %", "wins", "losses",
+                                         "last close", "rule"]]
+                        st.dataframe(_pnl_style(old_df.sort_values("realized $"),
+                                                pct_cols=["avg %"], usd_cols=["realized $"]),
+                                     use_container_width=True, hide_index=True,
+                                     height=min(300, 40 + 36 * len(old_df)))
+                        old_hist = [p for p in old_book if p["status"] == "closed"]
+                        st.caption(f"Their {len(old_hist)} closed trades")
+                        st.dataframe(
+                            _pnl_style(pd.DataFrame(_history_rows(old_hist)),
+                                       pct_cols=["P&L %"], usd_cols=["P&L $"],
+                                       price_cols=["stake $", "entry", "exit"]),
+                            use_container_width=True, height=240)
+                        # Managed vs fixed — is the Gap-and-Go bot SMARTER? Paired on the
+                        # same ORB entry (shared cohort_id), so this isolates the exit
+                        # policy: breakeven/EMA8-trail/test-don't-dump vs fixed stop/target.
+                        try:
+                            ab = virtualbook.managed_vs_fixed(
+                                user_id=st.session_state.auth_user_id)
+                            if ab["n_pairs"]:
+                                delta = ab["mean_delta_pct"]
+                                st.markdown(
+                                    f"**Managed vs fixed (Gap-and-Go)** — {ab['n_pairs']} "
+                                    f"matched pair(s) · mean Δ **{delta:+.2f}%** "
+                                    f"(managed − fixed) · win% mgd **{ab['mgd_win_rate']}%** "
+                                    f"vs fixed **{ab['fixed_win_rate']}%** · avg "
+                                    f"{ab['avg_stop_moves']} stop-moves · mean MFE "
+                                    f"{ab['mean_mfe_pct']:+.2f}%")
+                                verdict = ("smarter" if delta > 0 else
+                                           "not yet better" if delta < 0 else "even")
+                                st.caption(f"Management looks **{verdict}** on this sample. "
+                                           "Small n — collect more before concluding "
+                                           "(see algolab/LEARNINGS.md H5).")
+                        except Exception:
+                            pass
 
-                hist = [p for p in book if p["status"] == "closed"]
+                # Current bots only; retired bots' trades are in "Retired bots" above.
+                hist = [p for p in cur_book if p["status"] == "closed"]
                 pick = st.multiselect(
                     "Trade history — filter by trader",
                     sorted({p["trader"] for p in hist}), key="vb_hist_traders")
@@ -1616,23 +1888,15 @@ def _portfolio_panel() -> None:
                 n_cxl = sum(1 for p in hist if p.get("close_reason") == "cancelled")
                 st.markdown(f"**Trade history ({len(hist)})** "
                             f"_— includes {n_cxl} cancelled (never filled, \\$0)_")
-                h_rows = [{
-                    "closed": _fmt_ts(p.get("closed_ts") or p.get("closed")),
-                    "ticker": p["ticker"],
-                    "trader": p["trader"], "reason": p.get("close_reason"),
-                    "stake $": p.get("stake", 1000.0),
-                    "entry": p["entry"], "exit": p.get("exit_price"),
-                    "P&L %": p.get("pnl_pct"), "P&L $": p.get("pnl_usd"),
-                    "score": p.get("snapshot", {}).get("score"),
-                    "setup": p.get("snapshot", {}).get("setup"),
-                } for p in reversed(hist)]
+                h_rows = _history_rows(hist)
                 st.dataframe(
                     _pnl_style(pd.DataFrame(h_rows),
                                pct_cols=["P&L %"], usd_cols=["P&L $"],
                                price_cols=["stake $", "entry", "exit"]),
                     use_container_width=True, height=240)
             st.caption("Traders: " + " · ".join(
-                f"**{t}** ({rule})" for t, rule in virtualbook.TRADER_RULES.items())
+                f"**{t}** ({rule})" for t, rule in virtualbook.TRADER_RULES.items()
+                if traders.is_current(t))
                 + " — compare them in the per-bot report card. Virtual money only.")
 
     _folio()
@@ -1642,8 +1906,8 @@ def _journal_panel() -> None:
     """Paper-trade journal: recorded propositions + the per-level report card."""
     recs = papertrade.load(user_id=st.session_state.auth_user_id)
     n = len(recs)
-    head = (f"📒 Paper-trade journal — {n} proposition{'s' if n != 1 else ''} recorded"
-            if n else "📒 Paper-trade journal — empty (auto-fills on ≥60% alerts)")
+    head = (f"Paper-trade journal — {n} proposition{'s' if n != 1 else ''} recorded"
+            if n else "Paper-trade journal — empty (auto-fills on ≥60% alerts)")
     with st.expander(head, expanded=False):
         if not recs:
             st.info("Nothing recorded yet. When a tracked ticker's swing score climbs "
@@ -1651,7 +1915,7 @@ def _journal_panel() -> None:
                     "(entry, stop, target, score, setup) and later judges the outcome "
                     "against real prices — that's the algorithm's report card.")
             return
-        if st.button("↻ Evaluate outcomes against market data"):
+        if st.button("Evaluate outcomes against market data"):
             frames = {}
             for tk in {r.get("ticker", "") for r in recs if r.get("ticker")}:
                 try:
@@ -1679,8 +1943,8 @@ def _journal_panel() -> None:
 
         # The journal itself, newest first.
         import pandas as pd
-        emoji = {"target_hit": "🎯 target", "stop_hit": "🛑 stop", "expired": "⌛ expired",
-                 "not_triggered": "🚫 no trigger", "open": "⏳ open"}
+        emoji = {"target_hit": "target", "stop_hit": "stop", "expired": "expired",
+                 "not_triggered": "no trigger", "open": "open"}
         rows = [{
             "when": r.get("date", ""), "ticker": r.get("ticker", ""),
             "level": f"≥{r.get('level', '')}%", "score": f"{r.get('score', '')}%",
@@ -1698,18 +1962,7 @@ def _journal_panel() -> None:
                    "props don't beat ≥60% ones, the score needs recalibration.")
 
 
-def _chg_style(chg: float) -> tuple[str, str]:
-    """(color, arrow) for a signed change — one place so every surface agrees."""
-    up = chg >= 0
-    return ("#1b9e3e" if up else "#e53935"), ("▲" if up else "▼")
-
-
-_SESSION_BADGE = {
-    "pre-market": "<span style='background:#5b3a86;color:#fff;padding:2px 8px;"
-                  "border-radius:6px;font-size:0.7em'>🌅 PRE-MARKET</span>",
-    "after-hours": "<span style='background:#2b4a86;color:#fff;padding:2px 8px;"
-                   "border-radius:6px;font-size:0.7em'>🌙 AFTER-HOURS</span>",
-}
+_SESSION_LABEL = {"pre-market": "Pre-market", "after-hours": "After hours"}
 
 
 def _quote_header_html(title: str, q, current_price: float | None = None,
@@ -1725,37 +1978,35 @@ def _quote_header_html(title: str, q, current_price: float | None = None,
     """
     price = q.price if current_price is None else current_price
     reg, prev = q.regular_close, q.prev_close
+    head = f"<div class='sa-quote-title'>{title}</div>"
 
     if q.is_extended and reg is not None and prev is not None:
-        dcolor, darrow = _chg_style(q.day_change)
+        dtone, darrow = theme.change_tone(q.day_change)
         ext_chg = (price - reg) if price is not None else 0.0
         ext_pct = (ext_chg / reg * 100) if reg else 0.0
-        ecolor, earrow = _chg_style(ext_chg)
-        badge = _SESSION_BADGE.get(q.session, "")
+        etone, earrow = theme.change_tone(ext_chg)
+        label = _SESSION_LABEL.get(q.session, "")
         return (
-            "<div style='display:flex;align-items:baseline;gap:16px;flex-wrap:wrap'>"
-            f"<span style='font-size:1.4em;font-weight:600'>{title}</span>"
-            f"<span style='font-size:2.0em;font-weight:700'>${reg:,.2f}</span>"
-            f"<span style='font-size:1.2em;color:{dcolor};font-weight:600'>"
+            f"{head}<div class='sa-quote'>"
+            f"<span class='sa-quote-price'>${reg:,.2f}</span>"
+            f"<span class='sa-quote-chg sa-{dtone}'>"
             f"{darrow} {q.day_change:+,.2f} ({q.day_change_pct:+.2f}%)</span>"
-            "<span style='color:#888;font-size:0.9em'>at close</span>"
-            f"{status_html}</div>"
-            "<div style='display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:2px'>"
-            f"{badge}"
-            f"<span style='font-size:1.1em;font-weight:600'>${price:,.2f}</span>"
-            f"<span style='color:{ecolor};font-weight:600'>"
+            f"<span class='sa-muted sa-small'>at close</span>{status_html}</div>"
+            "<div class='sa-quote-ext'>"
+            + (theme.tag(label, "info") if label else "") +
+            f"<b>${price:,.2f}</b>"
+            f"<span class='sa-{etone}'>"
             f"{earrow} {ext_chg:+,.2f} ({ext_pct:+.2f}%) vs close</span></div>"
         )
 
     # Regular session (or no close reference): current price vs the prior close.
     chg = (price - prev) if (price is not None and prev is not None) else q.day_change
     pct = q.pct_from_prev(price)
-    color, arrow = _chg_style(chg)
+    tone, arrow = theme.change_tone(chg)
     return (
-        "<div style='display:flex;align-items:baseline;gap:16px;flex-wrap:wrap'>"
-        f"<span style='font-size:1.4em;font-weight:600'>{title}</span>"
-        f"<span style='font-size:2.0em;font-weight:700'>${price:,.2f}</span>"
-        f"<span style='font-size:1.2em;color:{color};font-weight:600'>"
+        f"{head}<div class='sa-quote'>"
+        f"<span class='sa-quote-price'>${price:,.2f}</span>"
+        f"<span class='sa-quote-chg sa-{tone}'>"
         f"{arrow} {chg:+,.2f} ({pct:+.2f}%)</span>{status_html}</div>"
     )
 
@@ -1768,7 +2019,7 @@ def _price_header(result) -> None:
         st.subheader(title)
         return
     st.markdown(_quote_header_html(title, q), unsafe_allow_html=True)
-    st.caption(f"Source: {q.source} · provider: {result.provider}")
+    st.caption(f"Source {q.source}, provider {result.provider}")
 
 
 def _extended_alert(result) -> None:
@@ -1778,15 +2029,22 @@ def _extended_alert(result) -> None:
         return
     for s in rep.signals:
         if s.name.startswith(("premarket_", "afterhours_")):
-            icon = "🌅" if s.name.startswith("premarket_") else "🌙"
             (st.success if s.direction == Direction.BULL else st.warning)(
-                f"{icon} **Extended-hours move:** {s.evidence} "
+                f"**Extended-hours move:** {s.evidence} "
                 "_(watch the open — may shift the near-term trend.)_")
             return
 
 
+def _stat(label: str, value: str, sub: str = "", tone: str = "") -> str:
+    """One cell of a stat row: label, figure, a line of context."""
+    cls = f"sa-stat-value sa-{tone}" if tone else "sa-stat-value"
+    return (f"<div class='sa-stat'><div class='sa-label'>{label}</div>"
+            f"<div class='{cls}'>{value}</div>"
+            f"<div class='sa-stat-sub'>{sub}</div></div>")
+
+
 def _day_trader_card(result) -> None:
-    """⚡ Focused day-trader snapshot for a quick action decision: today's range,
+    """Focused day-trader snapshot for a quick action decision: today's range,
     buyer/seller battle zones, the intraday bull/bear split, and the nearest
     resistance target. Built from frames already fetched, so it renders instantly."""
     price = result.quote.price if result.quote else None
@@ -1796,18 +2054,17 @@ def _day_trader_card(result) -> None:
 
     with st.container(border=True):
         head_l, head_r = st.columns([3, 1.5])
-        head_l.markdown("### ⚡ Day-trader card")
+        head_l.markdown("#### Today's session")
         if card.day_change_pct is not None:
-            up = card.day_change_pct >= 0
-            c, arrow = ("#1b9e3e", "▲") if up else ("#e53935", "▼")
+            tone, arrow = theme.change_tone(card.day_change_pct)
             head_r.markdown(
-                f"<div style='text-align:right'>"
-                f"<span style='font-size:1.4em;font-weight:700'>${card.current_price:,.2f}</span><br>"
-                f"<span style='color:{c};font-weight:600'>{arrow} {card.day_change_pct:+.2f}% "
-                f"<span style='color:gray;font-size:0.8em'>since open</span></span></div>",
+                "<div style='text-align:right'>"
+                f"<span class='sa-stat-value'>${card.current_price:,.2f}</span> &nbsp;"
+                f"<span class='sa-{tone}'>{arrow} {card.day_change_pct:+.2f}%</span> "
+                "<span class='sa-muted sa-small'>since open</span></div>",
                 unsafe_allow_html=True)
         else:
-            head_r.markdown(f"<div style='text-align:right;font-size:1.4em;font-weight:700'>"
+            head_r.markdown("<div style='text-align:right' class='sa-stat-value'>"
                             f"${card.current_price:,.2f}</div>", unsafe_allow_html=True)
 
         # Buyers-vs-sellers split: who controlled the session's volume.
@@ -1816,51 +2073,39 @@ def _day_trader_card(result) -> None:
             bull_lbl = f"{bull:.0f}% buyers" if bull >= 18 else ""
             bear_lbl = f"{bear:.0f}% sellers" if bear >= 18 else ""
             st.markdown(
-                "<div style='display:flex;height:24px;border-radius:6px;overflow:hidden;"
-                "font-size:0.74em;font-weight:700;color:#fff;margin:2px 0 8px'>"
-                f"<div style='width:{bull}%;background:#1b9e3e;display:flex;align-items:center;"
-                f"justify-content:center'>{bull_lbl}</div>"
-                f"<div style='width:{bear}%;background:#e53935;display:flex;align-items:center;"
-                f"justify-content:center'>{bear_lbl}</div></div>",
+                "<div class='sa-split' role='img' "
+                f"aria-label='{bull:.0f}% buyers, {bear:.0f}% sellers'>"
+                f"<div class='sa-bg-up' style='width:{bull}%'>{bull_lbl}</div>"
+                f"<div class='sa-bg-down' style='width:{bear}%'>{bear_lbl}</div></div>",
                 unsafe_allow_html=True)
-
-        # Compact metric grid — custom HTML (not st.metric, whose oversized value
-        # font truncates dollar prices in a narrow column).
-        def _cell(label: str, value: str, sub: str, value_color: str = "") -> str:
-            vc = f"color:{value_color};" if value_color else ""
-            return (f"<div style='flex:1 1 120px;min-width:108px'>"
-                    f"<div style='font-size:0.76em;color:#8a93a0'>{label}</div>"
-                    f"<div style='font-size:1.08em;font-weight:700;{vc}white-space:nowrap'>{value}</div>"
-                    f"<div style='font-size:0.76em;color:#8a93a0'>{sub}</div></div>")
 
         if card.session_low is not None and card.session_high is not None:
             span = (f"{card.session_range_pct:.1f}% span"
                     if card.session_range_pct is not None else "today")
-            range_cell = _cell("Today's range",
+            range_cell = _stat("Today's range",
                                f"${card.session_low:,.2f} – ${card.session_high:,.2f}", span)
         else:
-            range_cell = _cell("Today's range", "—", "")
+            range_cell = _stat("Today's range", "—")
 
         if card.next_target is not None:
-            tgt_cell = _cell("🎯 Next target", f"${card.next_target:,.2f}",
-                             f"{card.next_target_pct:+.1f}% to resistance", "#1b9e3e")
+            tgt_cell = _stat("Next target", f"${card.next_target:,.2f}",
+                             f"{card.next_target_pct:+.1f}% to resistance", "up")
         else:
-            tgt_cell = _cell("🎯 Next target", "—", "clear air above")
+            tgt_cell = _stat("Next target", "—", "clear air above")
 
         if card.next_support is not None:
-            sup_cell = _cell("🛡️ Support", f"${card.next_support:,.2f}",
-                             f"{card.next_support_pct:+.1f}% to floor", "#e53935")
+            sup_cell = _stat("Support", f"${card.next_support:,.2f}",
+                             f"{card.next_support_pct:+.1f}% to floor", "down")
         else:
-            sup_cell = _cell("🛡️ Support", "—", "no floor on range")
+            sup_cell = _stat("Support", "—", "no floor on range")
 
-        bias_color = {"Bullish": "#1b9e3e", "Bearish": "#e53935"}.get(card.bias_label, "#8a93a0")
+        bias_tone = {"Bullish": "up", "Bearish": "down"}.get(card.bias_label, "muted")
         bias_sub = (f"{card.bull_pct:.0f}% buy / {card.bear_pct:.0f}% sell"
                     if card.bull_pct is not None else "—")
-        bias_cell = _cell("Day bias", card.bias_label, bias_sub, bias_color)
+        bias_cell = _stat("Day bias", card.bias_label, bias_sub, bias_tone)
 
         st.markdown(
-            "<div style='display:flex;gap:14px;flex-wrap:wrap;margin:2px 0 4px'>"
-            + range_cell + tgt_cell + sup_cell + bias_cell + "</div>",
+            "<div class='sa-stats'>" + range_cell + tgt_cell + sup_cell + bias_cell + "</div>",
             unsafe_allow_html=True)
 
         # Where price sits in today's range — the day trader's "am I near the
@@ -1871,79 +2116,71 @@ def _day_trader_card(result) -> None:
                     else "near the low — bounce watch" if pos <= 25
                     else "mid-range")
             st.markdown(
-                f"<div style='margin:8px 0 2px;font-size:0.82em'>Position in today's range: "
-                f"<b>{pos:.0f}%</b> <span style='color:#8a93a0'>· {near}</span></div>"
-                "<div style='position:relative;height:10px;border-radius:5px;"
-                "background:linear-gradient(90deg,#e5393544,#9e9e9e22,#1b9e3e44)'>"
-                f"<div style='position:absolute;left:{pos}%;top:-4px;width:4px;height:18px;"
-                "background:#ff9800;border-radius:2px;transform:translateX(-50%)'></div></div>",
+                "<div class='sa-small' style='margin-top:0.6rem'>Position in today's range "
+                f"<b class='sa-num'>{pos:.0f}%</b> <span class='sa-muted'>{near}</span></div>"
+                f"<div class='sa-range'><div class='sa-range-mark' style='left:{pos}%'>"
+                "</div></div>",
                 unsafe_allow_html=True)
 
         if card.battle_zones:
             chips = "".join(
-                f"<span style='background:#8e44ad22;border:1px solid #8e44ad;"
-                f"border-radius:5px;padding:2px 8px;margin-right:6px;font-size:0.92em'>"
-                f"${z.price:,.2f} · {z.volume_pct:.0f}% vol</span>"
+                f"<span class='sa-chip'>${z.price:,.2f}"
+                f"<span class='sa-num'>{z.volume_pct:.0f}% vol</span></span>"
                 for z in card.battle_zones)
             st.markdown(
-                "<div style='margin-top:6px'><b>🥊 Battle zones</b> "
-                "<span style='color:gray;font-size:0.85em'>"
-                "(where buyers &amp; sellers fought hardest — heaviest traded prices):</span><br>"
-                f"<div style='margin-top:4px'>{chips}</div></div>",
+                "<div style='margin-top:0.7rem'><b>Battle zones</b> "
+                "<span class='sa-muted sa-small'>"
+                "where buyers and sellers fought hardest (heaviest traded prices)</span>"
+                f"<div class='sa-chips' style='margin-top:0.3rem'>{chips}</div></div>",
                 unsafe_allow_html=True)
 
-        sup_s = " · ".join(f"${p:,.2f}" for p in card.supports) or "—"
-        res_s = " · ".join(f"${p:,.2f}" for p in card.resistances) or "—"
+        sup_s = ", ".join(f"${p:,.2f}" for p in card.supports) or "—"
+        res_s = ", ".join(f"${p:,.2f}" for p in card.resistances) or "—"
         bars_note = (f"{card.n_session_bars} session bars" if card.intraday
                      else "daily data (intraday unavailable)")
-        st.caption(f"🟩 **Support below:** {sup_s}  　🟥 **Resistance above:** {res_s}  ·  "
-                   f"levels from history + today · {bars_note} · for quick reads, **not advice**")
+        st.caption(f"**Support below** {theme.md(sup_s)}. "
+                   f"**Resistance above** {theme.md(res_s)}. "
+                   f"Levels from history and today, {bars_note}. For quick reads, "
+                   "**not advice**.")
 
 
-def _gauge(go_score: int, color: str, title: str) -> go.Figure:
-    fig = go.Figure(go.Indicator(
-        mode="gauge+number",
-        value=go_score,
-        number={"suffix": "%"},
-        title={"text": title, "font": {"size": 14}},
-        gauge={
-            "axis": {"range": [0, 100]},
-            "bar": {"color": color},
-            "steps": [
-                {"range": [0, 45], "color": "#5c2b2b"},
-                {"range": [45, 65], "color": "#5c552b"},
-                {"range": [65, 100], "color": "#2b5c33"},
-            ],
-            "threshold": {"line": {"color": "white", "width": 3}, "value": go_score},
-        },
-    ))
-    fig.update_layout(height=230, margin=dict(l=20, r=20, t=50, b=10), template="plotly_dark")
-    return fig
+def _go_score_html(go_score: int, tone: str, title: str) -> str:
+    """The conviction read: one figure on a flat track marked at the 45 / 65 gates."""
+    pct = max(0, min(100, int(go_score)))
+    return (
+        f"<div class='sa-label'>{title}</div>"
+        f"<div class='sa-quote-price sa-{tone}'>{pct}%</div>"
+        "<div class='sa-range' style='margin-top:0.7rem'>"
+        f"<div class='sa-meter-fill sa-bg-{tone}' style='width:{pct}%'></div>"
+        "<div class='sa-gate' style='left:45%'></div>"
+        "<div class='sa-gate' style='left:65%'></div></div>"
+        "<div class='sa-scale sa-label'><span>0</span><span style='left:45%'>45</span>"
+        "<span style='left:65%'>65</span><span style='left:100%'>100</span></div>")
 
 
 def _recommendation_section(result, rec, usecase: UseCase) -> None:
     p = rec.preset
+    tone = theme.engine_tone(p.color)
+    light_tone = theme.engine_tone(rec.light_color)
     st.markdown(
-        f"<div style='background:{p.color}22;border-left:6px solid {p.color};"
-        f"padding:12px 16px;border-radius:8px;margin:8px 0'>"
-        f"<span style='font-size:1.6em;font-weight:700'>{p.emoji} {p.label}</span></div>",
-        unsafe_allow_html=True,
-    )
+        theme.notice(f"<span class='sa-verdict sa-{tone}'>{theme.plain(p.label)}</span>",
+                     tone),
+        unsafe_allow_html=True)
 
     left, right = st.columns([1, 1])
     with left:
-        st.plotly_chart(_gauge(rec.go_score, rec.light_color,
-                               f"Go-score · {usecase.label}"), use_container_width=True,
-                        config={"displayModeBar": False})
+        st.markdown(_go_score_html(rec.go_score, light_tone,
+                                   f"Go-score, {theme.plain(usecase.label)}"),
+                    unsafe_allow_html=True)
     with right:
         st.markdown(
-            f"<div style='background:{rec.light_color};color:white;text-align:center;"
-            f"padding:18px;border-radius:10px;font-size:1.4em;font-weight:700;margin-top:30px'>"
-            f"{rec.light_label}</div>", unsafe_allow_html=True)
+            f"<div class='sa-label'>Signal</div>"
+            f"<div class='sa-verdict sa-{light_tone}'>{theme.plain(rec.light_label)}</div>",
+            unsafe_allow_html=True)
         for r in rec.light_reasons:
-            st.caption(r)
+            st.caption(theme.plain(r))
 
-    st.markdown(rec.summary)
+    st.markdown(theme.md(rec.summary))
 
 
 def _cost_basis_block(buy_price: float, current: float,
@@ -1957,36 +2194,36 @@ def _cost_basis_block(buy_price: float, current: float,
     pnl_tgt  = (target  - buy_price) / buy_price * 100 - sp
     locked   = stop >= buy_price + spread   # stop covers cost + spread → real profit
 
-    st.markdown("---")
-    st.markdown("**📌 Your position — adjusted to your buy price**")
+    st.divider()
+    st.markdown("**Your position, adjusted to your buy price**")
     c0, c1, c2, c3 = st.columns(4)
     c0.metric("You bought at",   f"${buy_price:.2f}")
     c1.metric("Unrealised P&L",  f"{pnl_now:+.1f}%",
               f"${current - buy_price:+.2f} / share")
     c2.metric("If stopped out",  f"{pnl_stop:+.1f}% from cost",
-              "✅ still profit" if locked else "❌ still a loss",
+              "still profit" if locked else "still a loss",
               delta_color="off")
     c3.metric("If target hit",   f"{pnl_tgt:+.1f}% from cost",
               f"${target - buy_price:+.2f} / share")
 
     # Plain-English advice keyed to where the user actually stands.
     if pnl_now >= 20:
-        msg = (f"🟢 Up **{pnl_now:.1f}%** — strong gain. "
+        msg = (f"Up **{pnl_now:.1f}%** — strong gain. "
                "Consider raising your stop to lock in more profit so a reversal can't wipe it out.")
     elif pnl_now >= 5:
         if locked:
-            msg = (f"🟢 Up **{pnl_now:.1f}%** and your stop (${stop:.2f}) is **above** your "
+            msg = (f"Up **{pnl_now:.1f}%** and your stop (${stop:.2f}) is **above** your "
                    f"${buy_price:.2f} cost — this is now a **risk-free trade**. "
                    "Even if it reverses to the stop, you still close in profit.")
         else:
-            msg = (f"🟡 Up **{pnl_now:.1f}%** but your stop (${stop:.2f}) is still below "
+            msg = (f"Up **{pnl_now:.1f}%** but your stop (${stop:.2f}) is still below "
                    f"your ${buy_price:.2f} cost. Tip: raise the stop to "
                    f"~${buy_price + spread:.2f} (cost + spread) to make this trade risk-free.")
     elif pnl_now >= -3:
-        msg = (f"🟡 Near break-even ({pnl_now:+.1f}%). "
+        msg = (f"Near break-even ({pnl_now:+.1f}%). "
                f"Stop at ${stop:.2f} limits downside to **{pnl_stop:.1f}%** from what you paid.")
     else:
-        msg = (f"🔴 Down **{abs(pnl_now):.1f}%** from your buy price. "
+        msg = (f"Down **{abs(pnl_now):.1f}%** from your buy price. "
                f"Honouring the stop at ${stop:.2f} caps the total loss at "
                f"**{pnl_stop:.1f}%** — don't let a manageable loss turn into a big one.")
 
@@ -2015,8 +2252,7 @@ def _reco_context(result) -> dict:
 def _swing_score_block(plan) -> None:
     """0–100% swing quality score + the plain-English checklist behind it."""
     pct = max(0, min(100, plan.score))
-    color = ("#1b9e3e" if pct >= 75 else "#8bc34a" if pct >= 55
-             else "#f9a825" if pct >= 35 else "#e53935")
+    tone = ("up" if pct >= 55 else "warn" if pct >= 35 else "down")
     if plan.kind == "no_trade":
         title = "Conditions score"
         label = f"{plan.score_label} — but <b>no tradable setup, don't enter on this</b>"
@@ -2027,19 +2263,21 @@ def _swing_score_block(plan) -> None:
         title = "Swing score"
         label = plan.score_label
     st.markdown(
-        f"<div style='margin:6px 0 2px 0'><b>{title}: "
-        f"<span style='color:{color};font-size:1.3em'>{pct}%</span></b> — {label} "
-        f"<span style='color:gray;font-size:0.85em'>(setup · honest R:R · clear path · "
-        f"5D/6M/1Y MA+MACD · bias · RSI · chase · extension · conflict)</span></div>"
-        f"<div style='background:#333;border-radius:6px;height:10px'>"
-        f"<div style='background:{color};width:{pct}%;height:10px;border-radius:6px'></div></div>",
+        f"<div style='margin:0.5rem 0 0.35rem'><b>{title} "
+        f"<span class='sa-num sa-{tone}' style='font-size:1.2rem'>{pct}%</span></b> "
+        f"{label}</div>{theme.meter(pct, tone)}"
+        "<div class='sa-label' style='margin-top:0.3rem'>Weighs the setup, honest R:R, "
+        "a clear path, 5D/6M/1Y MA and MACD, bias, RSI, chase, extension and conflict."
+        "</div>",
         unsafe_allow_html=True)
     with st.expander("Why this score? — the checklist"):
         for c in plan.checks:
-            icon = "➖" if c.na else ("✅" if c.ok else ("⚠️" if c.weight == 0 and not c.ok else
-                                                        "ℹ️" if c.weight == 0 else "❌"))
+            icon = (":gray[:material/remove:]" if c.na
+                    else ":green[:material/check:]" if c.ok
+                    else ":orange[:material/warning:]" if c.weight == 0
+                    else ":red[:material/close:]")
             w = f"_(weight {c.weight})_" if c.weight else "_(info)_"
-            st.write(f"{icon} **{c.name}** — {c.detail} {w}")
+            st.markdown(f"{icon} **{c.name}** — {theme.md(c.detail)} {w}")
 
 
 def _orders_guide(plan, usecase: UseCase, live_momentum: str | None = None,
@@ -2048,26 +2286,26 @@ def _orders_guide(plan, usecase: UseCase, live_momentum: str | None = None,
     long_side = plan.bias == Direction.BULL
 
     # The expert sentence is the headline.
-    st.markdown(f"**🧭 {plan.guidance}**")
+    st.markdown(f"**{theme.md(plan.guidance)}**")
 
     if plan.kind == "no_trade":
-        st.markdown("**📋 What to do instead**")
+        st.markdown("**What to do instead**")
         if usecase == UseCase.OWN:
             steps = [
-                f"1️⃣ **Protect** — *sell STOP* at **${plan.stop:.2f}** "
+                f"1. **Protect** — *sell STOP* at **${plan.stop:.2f}** "
                 f"({plan.stop_pct:+.1f}%) — below real structure, sized to the "
                 f"~{plan.daily_atr_pct:.1f}%/day volatility so normal noise doesn't sell you out.",
-                f"2️⃣ **Trim** — consider a *sell LIMIT* at **${plan.target1:.2f}** "
+                f"2. **Trim** — consider a *sell LIMIT* at **${plan.target1:.2f}** "
                 f"({plan.target1_pct:+.1f}%, the first wall) to take some profit into strength.",
             ]
             if plan.daily_atr_pct >= 5:
-                steps.append("⚠️ Volatility is high — if this stop feels too wide, reduce "
+                steps.append("Volatility is high — if this stop feels too wide, reduce "
                              "position size instead of tightening the stop into noise.")
         else:
-            steps = ["👀 **No orders to place.** Set price alerts at the watch levels in the "
+            steps = ["**No orders to place.** Set price alerts at the watch levels in the "
                      "guidance above and re-check when one breaks."]
         for s in steps:
-            st.write(s)
+            st.markdown(theme.md(s))
         st.caption("No aim/R:R shown — there is no trade here. · **not financial advice.**")
         return
 
@@ -2082,84 +2320,84 @@ def _orders_guide(plan, usecase: UseCase, live_momentum: str | None = None,
     # breakout below the R:R gate dressed up as an order ticket is how the
     # NOK $16.95 plan happened. OWN keeps its protective orders regardless.
     if not getattr(plan, "actionable", True) and usecase != UseCase.OWN:
-        st.markdown("**👀 Watch plan — conditions not met yet, no orders to place**")
+        st.markdown("**Watch plan — conditions not met yet, no orders to place**")
         if plan.kind == "breakout_wait":
             trig = plan.trigger or plan.entry
             word = "above" if long_side else "below"
             steps = [
-                f"1️⃣ **Set an alert** just {word} **${trig:.2f}** — the breakout trigger.",
-                f"2️⃣ **If a session *closes* {word} it**, re-run the analysis — the plan "
+                f"1. **Set an alert** just {word} **${trig:.2f}** — the breakout trigger.",
+                f"2. **If a session *closes* {word} it**, re-run the analysis — the plan "
                 f"only becomes actionable if R:R clears {_MIN_RR:g}:1 at that point.",
-                "3️⃣ **No position before the close confirms** — arming orders here "
+                "3. **No position before the close confirms** — arming orders here "
                 "front-runs an unconfirmed level.",
             ]
         else:
             steps = [
-                f"1️⃣ **Set alerts** at **${plan.entry:.2f}** (entry zone) and "
+                f"1. **Set alerts** at **${plan.entry:.2f}** (entry zone) and "
                 f"**${plan.stop:.2f}** (invalidation).",
-                "2️⃣ **Re-check when one fires** — the failing gate is named in the "
+                "2. **Re-check when one fires** — the failing gate is named in the "
                 "guidance line above.",
             ]
         for s in steps:
-            st.write(s)
+            st.markdown(theme.md(s))
         st.caption("Levels are reference points, not broker instructions — the GO gate "
                    "isn't met. · **not financial advice.**")
         return
 
-    st.markdown("**📋 Your orders — exactly what to place**")
+    st.markdown("**Your orders — exactly what to place**")
     if plan.kind == "breakout_wait":
         trig = plan.trigger or plan.entry
         if long_side:
             steps = [
-                f"1️⃣ **Arm the trigger** — *stop-limit BUY* just above **${trig:.2f}** "
+                f"1. **Arm the trigger** — *stop-limit BUY* just above **${trig:.2f}** "
                 f"(entry ≈ ${plan.entry:.2f}). It only fills if the breakout actually happens.",
-                f"2️⃣ **Stop-loss** (once filled) — *sell STOP* at **${plan.stop:.2f}**: "
+                f"2. **Stop-loss** (once filled) — *sell STOP* at **${plan.stop:.2f}**: "
                 "back under the broken wall = failed breakout, get out.",
-                f"3️⃣ **Take-profit** — *sell LIMIT* at **${plan.target1:.2f}** "
+                f"3. **Take-profit** — *sell LIMIT* at **${plan.target1:.2f}** "
                 f"({plan.target1_pct:+.1f}% from entry).",
             ]
         else:
             steps = [
-                f"1️⃣ **Arm the trigger** — *stop SELL* just below **${trig:.2f}** "
+                f"1. **Arm the trigger** — *stop SELL* just below **${trig:.2f}** "
                 f"(entry ≈ ${plan.entry:.2f}).",
-                f"2️⃣ **Stop-loss** (once filled) — *buy STOP* at **${plan.stop:.2f}**.",
-                f"3️⃣ **Take-profit** — *buy LIMIT* at **${plan.target1:.2f}**.",
+                f"2. **Stop-loss** (once filled) — *buy STOP* at **${plan.stop:.2f}**.",
+                f"3. **Take-profit** — *buy LIMIT* at **${plan.target1:.2f}**.",
             ]
     elif usecase == UseCase.OWN:
         steps = [
-            f"1️⃣ **Protect** — *sell STOP* at **${plan.stop:.2f}** "
+            f"1. **Protect** — *sell STOP* at **${plan.stop:.2f}** "
             f"({plan.stop_pct:+.1f}%): if price falls there, you're sold out automatically.",
-            f"2️⃣ **Take profit** — *sell LIMIT* at **${plan.target1:.2f}** "
+            f"2. **Take profit** — *sell LIMIT* at **${plan.target1:.2f}** "
             f"({plan.target1_pct:+.1f}%): locks the gain if price reaches the aim.",
         ]
     elif long_side:
-        enter = (f"1️⃣ **Enter** — *buy LIMIT* at **${plan.entry:.2f}** "
+        enter = (f"1. **Enter** — *buy LIMIT* at **${plan.entry:.2f}** "
                  "(or market if it's trading right there now). Don't chase higher.")
         if live_momentum == "falling":
-            enter = (f"1️⃣ **Hold off** — live momentum is falling; wait for an upward "
+            enter = (f"1. **Hold off** — live momentum is falling; wait for an upward "
                      f"tick, then *buy LIMIT* at **${plan.entry:.2f}**.")
         steps = [
             enter,
-            f"2️⃣ **Stop-loss** — *sell STOP* at **${plan.stop:.2f}** "
+            f"2. **Stop-loss** — *sell STOP* at **${plan.stop:.2f}** "
             f"({plan.stop_pct:+.1f}%): your maximum planned loss "
             f"(sized to ~{plan.daily_atr_pct:.1f}%/day volatility).",
-            f"3️⃣ **Take-profit** — *sell LIMIT* at **${plan.target1:.2f}** "
+            f"3. **Take-profit** — *sell LIMIT* at **${plan.target1:.2f}** "
             f"({plan.target1_pct:+.1f}%): your profit aim.",
         ]
     else:
-        enter = f"1️⃣ **Enter short** — *sell to open* ~**${plan.entry:.2f}**."
+        enter = f"1. **Enter short** — *sell to open* ~**${plan.entry:.2f}**."
         if live_momentum == "rising":
-            enter = (f"1️⃣ **Hold off** — live momentum is rising; wait for a downward "
+            enter = (f"1. **Hold off** — live momentum is rising; wait for a downward "
                      f"tick, then *sell to open* ~**${plan.entry:.2f}**.")
         steps = [
             enter,
-            f"2️⃣ **Stop-loss** — *buy STOP* at **${plan.stop:.2f}** "
+            f"2. **Stop-loss** — *buy STOP* at **${plan.stop:.2f}** "
             f"({plan.stop_pct:+.1f}%): caps the loss if it rallies.",
-            f"3️⃣ **Take-profit** — *buy LIMIT* at **${plan.target1:.2f}**: "
+            f"3. **Take-profit** — *buy LIMIT* at **${plan.target1:.2f}**: "
             f"the {abs(plan.target1_pct):.1f}% drop is your gain.",
         ]
     for s in steps:
-        st.write(s)
+        st.markdown(theme.md(s))
     st.caption("Place stop + take-profit together with the entry (ask your broker for a "
                "bracket / OCO order) · risk ~1% of your account per trade.")
     _virtual_buy_button(plan, st.session_state.get("ticker", ""),
@@ -2171,7 +2409,7 @@ def _swing_card(rec, buy_price: float | None = None,
                 usecase: UseCase = UseCase.BUY,
                 reports=None, verdict=None) -> None:
     plan = rec.swing
-    st.subheader("⚡ Swing trade plan")
+    st.subheader("Swing trade plan")
     st.caption(f"Decision chart: {rec.decision_timeframe} · horizon {plan.horizon} · "
                "enter near the reversal, not after a big breakout.")
     if plan.setup == "No setup":
@@ -2181,21 +2419,20 @@ def _swing_card(rec, buy_price: float | None = None,
     cols[0].metric("Entry", f"${plan.entry:.2f}")
     cols[1].metric("Stop", f"${plan.stop:.2f}", f"{plan.stop_pct:+.1f}%")
     cols[2].metric("Target", f"${plan.target1:.2f}", f"{plan.target1_pct:+.1f}%")
-    rr_color = "#1b9e3e" if plan.rr >= 2 else "#e53935"
-    cols[3].markdown(
-        f"<div style='text-align:center'><div style='font-size:0.8em;color:gray'>Reward:Risk</div>"
-        f"<div style='font-size:1.6em;font-weight:700;color:{rr_color}'>{plan.rr:.1f}:1</div></div>",
-        unsafe_allow_html=True)
+    cols[3].metric("Reward : Risk", f"{plan.rr:.1f} : 1",
+                   "clears 2 : 1" if plan.rr >= 2 else "below 2 : 1",
+                   delta_color="normal" if plan.rr >= 2 else "inverse",
+                   delta_arrow="off")
     _swing_score_block(plan)
     _orders_guide(plan, usecase, reports=reports, verdict=verdict, rec=rec)
     st.caption(f"Setup: **{plan.setup}** · risk per share ≈ {plan.risk_pct:.1f}% · "
                f"2nd target ${plan.target2:.2f}" if plan.target2 else
                f"Setup: **{plan.setup}** · risk per share ≈ {plan.risk_pct:.1f}%")
     if plan.fast_mover:
-        st.warning("⚡ Fast-mover signals active (gap/volume) — this can move quickly; "
+        st.warning("Fast-mover signals active (gap/volume) — this can move quickly; "
                    "size small and honour the stop.")
     for r in plan.reasons:
-        st.write(r)
+        st.markdown(theme.md(r))
     if buy_price:
         _cost_basis_block(buy_price, plan.entry, plan.stop, plan.target1)
     st.caption("Risk ~1% of your account per trade · only take it at R:R ≥ 2:1 · "
@@ -2209,7 +2446,7 @@ def _next_steps(rec, buy_price: float | None = None,
     if getattr(rec, "swing", None) is not None:
         _swing_card(rec, buy_price, usecase, reports=reports, verdict=verdict)
         return
-    st.subheader("✅ What to watch next")
+    st.subheader("What to watch next")
     # Own + investor mode: show cost-basis block using scenario levels as stop/target.
     if buy_price and current_price:
         sc = rec.scenario
@@ -2223,14 +2460,14 @@ def _next_steps(rec, buy_price: float | None = None,
         st.markdown("**Decision checklist**")
         if rec.watch_items:
             for it in rec.watch_items:
-                st.write(it)
+                st.markdown(theme.md(it))
         else:
             st.caption("No clear levels nearby.")
     with b:
         st.markdown(f"**Possible scenarios** _(from {rec.decision_timeframe} levels)_")
         if rec.scenario and rec.scenario.ordered:
             for line in rec.scenario.ordered:
-                st.write(f"- {line}")
+                st.markdown(f"- {theme.md(line)}")
         else:
             st.caption("Not enough level data for scenarios.")
 
@@ -2247,7 +2484,7 @@ def _key_level(rec, usecase: UseCase) -> float | None:
 def _live_section(ticker, prefer, usecase, rec, result) -> None:
     """Polling fallback when no FINNHUB_KEY / websocket — 60s REST refresh."""
     st.divider()
-    st.subheader("🔴 Live watch (polling)")
+    st.subheader("Live watch (polling)")
     st.caption("Real-time streaming needs a free FINNHUB_KEY in .env. Using 60-second "
                "REST polling instead — refines entry timing only.")
     intended = Direction.BULL if usecase in (UseCase.BUY, UseCase.OWN) else Direction.BEAR
@@ -2259,7 +2496,7 @@ def _live_section(ticker, prefer, usecase, rec, result) -> None:
 # --------------------------------------------------------------------------- #
 _ENGINE_REFRESH_S = 45          # re-run the signal engine at most this often
 _SEV_RANK = {"bad": 3, "good": 3, "warn": 2, "info": 1}
-_SEV_COLOR = {"good": "#1b9e3e", "bad": "#e53935", "warn": "#f9a825", "info": "#90a4ae"}
+_SEV_TONE = {"good": "up", "bad": "down", "warn": "warn", "info": "muted"}
 
 # Live mode runs as three sibling fragments, each redrawing only as fast as its
 # contents actually change. The old single 1s fragment rebuilt everything —
@@ -2280,10 +2517,10 @@ def _live_dashboard(ticker, prefer, usecase, strategy, pace, buy_price, result) 
     ss = st.session_state
     st.divider()
     h1, h2, h3 = st.columns([3, 1.4, 1])
-    h1.subheader("🔴 Live mode — real-time dashboard")
+    h1.subheader("Live mode — real-time dashboard")
     dur_label = h2.selectbox("Auto-stop after", ["3 min", "5 min", "10 min", "Until I stop"],
                              index=3, key="rt_dur")
-    restart = h3.button("↻ Restart", use_container_width=True)
+    restart = h3.button("Restart", use_container_width=True, icon=":material/refresh:")
     max_secs = {"3 min": 180, "5 min": 300, "10 min": 600, "Until I stop": None}[dur_label]
 
     # (Re)start the stream on entry, ticker change, or explicit restart.
@@ -2334,7 +2571,7 @@ def _live_dashboard(ticker, prefer, usecase, strategy, pace, buy_price, result) 
     _mid()
     _slow()
     if ss.get("show_perf"):
-        with st.expander("⏱ Live-mode frame timings", expanded=False):
+        with st.expander("Live-mode frame timings", expanded=False):
             _perf_panel()
 
 
@@ -2457,7 +2694,7 @@ def _live_mid_frame(ctx: dict) -> None:
             feed.insert(0, (time.strftime("%X"), e))
         ss.live_events = feed[:20]
         top_ev = max(events, key=lambda e: _SEV_RANK.get(e.severity, 0))
-        st.toast(top_ev.text, icon="⚡")
+        st.toast(theme.md(top_ev.text), icon=":material/bolt:")
 
     # Virtual book: bots act on the analyzed ticker too. Mark every ~2s when we
     # hold a position (ASAP stop/target/trend reaction) else ~10s; manage runs
@@ -2477,10 +2714,11 @@ def _live_mid_frame(ctx: dict) -> None:
         for chg in virtualbook.mark(
                 ticker, live_price, user_id=st.session_state.auth_user_id):
             if chg["status"] == "closed":
-                st.toast(f"💼 {chg['trader']} closed {ticker}: {chg['close_reason']} "
-                         f"({chg['pnl_pct']:+.1f}%)", icon="💼")
+                st.toast(f"{chg['trader']} closed {ticker}: {chg['close_reason']} "
+                         f"({chg['pnl_pct']:+.1f}%)", icon=":material/sell:")
             else:
-                st.toast(f"💼 {chg['trader']}'s breakout order filled in {ticker}", icon="🚀")
+                st.toast(f"{chg['trader']}'s breakout order filled in {ticker}",
+                         icon=":material/bolt:")
 
     if ctx["buy_price"] and plan is not None and live_price:
         _cost_basis_block(ctx["buy_price"], live_price, plan.stop, plan.target1)
@@ -2515,7 +2753,7 @@ def _live_slow_frame(ctx: dict) -> None:
 
 def _live_bot_brain(ctx, shared, live_price) -> None:
     """Replay's per-bot gate panel, fed the live plan the bots just acted on."""
-    with st.expander("🤖 Why the bots are / aren't trading", expanded=False):
+    with st.expander("Why the bots are / aren't trading", expanded=False):
         try:
             quote = ctx["result"].quote
             bar = replay.live_bar(
@@ -2536,16 +2774,15 @@ def _live_header(ctx, snap, live_price, elapsed, engine_age, ended) -> None:
     name = result.company.fundamentals.name if (result.company and result.company.available) else ""
     title = ctx["ticker"] + (f" — {name}" if name else "")
     connected = snap.connected if snap else False
-    dot = "🟢 LIVE" if connected and not ended else ("⏹ stopped" if ended else "🟡 connecting…")
-    status_html = f"<span style='font-size:0.9em;color:#888'>{dot}</span>"
+    status_html = (theme.tag("Live", "up") if connected and not ended
+                   else theme.tag("Stopped" if ended else "Connecting…", "muted"))
     # Same root of trust as the fast header — the live tick is just the current
     # price fed in, so the day / extended split is computed identically.
     if q is None:
         price_txt = f"${live_price:,.2f}" if live_price else "—"
         st.markdown(
-            "<div style='display:flex;align-items:baseline;gap:16px;flex-wrap:wrap'>"
-            f"<span style='font-size:1.4em;font-weight:600'>{title}</span>"
-            f"<span style='font-size:2.0em;font-weight:700'>{price_txt}</span>{status_html}</div>",
+            f"<div class='sa-quote-title'>{title}</div><div class='sa-quote'>"
+            f"<span class='sa-quote-price'>{price_txt}</span>{status_html}</div>",
             unsafe_allow_html=True)
     else:
         st.markdown(_quote_header_html(title, q, current_price=live_price,
@@ -2554,13 +2791,13 @@ def _live_header(ctx, snap, live_price, elapsed, engine_age, ended) -> None:
     stats = summarize(snap.ticks) if (snap and snap.ticks) else None
     remain = "" if ctx["max_secs"] is None else f" · {max(0, int(ctx['max_secs'] - elapsed))}s left"
     if stats is not None:
-        mom = {"rising": "📈 rising", "falling": "📉 falling", "flat": "➡️ flat"}[stats.momentum]
+        mom = {"rising": "rising", "falling": "falling", "flat": "flat"}[stats.momentum]
         st.caption(f"{stats.n_ticks} live trades · H ${stats.high:.2f} / L ${stats.low:.2f} · "
                    f"{mom} · signals refreshed {engine_age}s ago{remain}")
     else:
         st.caption(f"signals refreshed {engine_age}s ago{remain}")
         if not ended:
-            st.info("📡 Stream is quiet — outside regular US market hours (9:30 am–4:00 pm ET) "
+            st.info("Stream is quiet — outside regular US market hours (9:30 am–4:00 pm ET) "
                     "there are no live trades. Showing the latest analysis values; the plan and "
                     "P&L still recompute against the last price.")
 
@@ -2568,42 +2805,37 @@ def _live_header(ctx, snap, live_price, elapsed, engine_age, ended) -> None:
 def _live_decision_strip(swing_rec, inv_rec, d1, pace: SwingPace = SwingPace.STANDARD) -> None:
     """The fast-decision core: swing read + long-term read + trend-change, side by side."""
     plan = swing_rec.swing
+    def _read(label: str, value: str, sub: str, tone: str) -> str:
+        return (f"<div class='sa-read'><div class='sa-label'>{label}</div>"
+                f"<div class='sa-read-value sa-{tone}'>{value}</div>"
+                f"<div class='sa-read-sub'>{sub}</div></div>")
+
     c1, c2, c3 = st.columns(3)
     with c1:
-        rr = f" · R:R {plan.rr:.1f}:1" if (plan and plan.kind != "no_trade") else ""
-        score = f" · score {plan.score}%" if plan else ""
-        pace_lbl = "fast 1–3d" if pace == SwingPace.FAST else "days–2wk"
-        st.markdown(
-            f"<div style='background:{swing_rec.light_color};color:white;padding:12px;"
-            f"border-radius:10px;text-align:center'>"
-            f"<div style='font-size:0.8em;opacity:0.85'>⚡ SWING ({pace_lbl})</div>"
-            f"<div style='font-size:1.05em;font-weight:700'>{swing_rec.light_label}</div>"
-            f"<div style='font-size:0.85em'>{(plan.setup if plan else '')}{rr}{score}</div></div>",
-            unsafe_allow_html=True)
+        bits = []
+        if plan:
+            bits.append(plan.setup)
+            if plan.kind != "no_trade":
+                bits.append(f"R:R {plan.rr:.1f}:1")
+            bits.append(f"score {plan.score}%")
+        pace_lbl = "fast, 1–3 days" if pace == SwingPace.FAST else "days to 2 weeks"
+        st.markdown(_read(f"Swing ({pace_lbl})", theme.plain(swing_rec.light_label),
+                          ", ".join(bits), theme.engine_tone(swing_rec.light_color)),
+                    unsafe_allow_html=True)
     with c2:
         p = inv_rec.preset
-        st.markdown(
-            f"<div style='background:{p.color};color:white;padding:12px;border-radius:10px;"
-            f"text-align:center'><div style='font-size:0.8em;opacity:0.85'>📈 LONG-TERM</div>"
-            f"<div style='font-size:1.05em;font-weight:700'>{p.emoji} {p.label}</div>"
-            f"<div style='font-size:0.85em'>conviction {inv_rec.bullish_pct}% bullish</div></div>",
-            unsafe_allow_html=True)
+        st.markdown(_read("Long-term", theme.plain(p.label),
+                          f"conviction {inv_rec.bullish_pct}% bullish",
+                          theme.engine_tone(p.color)), unsafe_allow_html=True)
     with c3:
         tc = d1.trend_change if d1 else None
         if tc and tc.likely:
-            st.markdown(
-                f"<div style='background:#6a1b9a;color:white;padding:12px;border-radius:10px;"
-                f"text-align:center'><div style='font-size:0.8em;opacity:0.85'>🔄 TREND CHANGE</div>"
-                f"<div style='font-size:1.05em;font-weight:700'>{_badge(tc.direction)}</div>"
-                f"<div style='font-size:0.85em'>confidence {tc.score:.0%}</div></div>",
-                unsafe_allow_html=True)
+            tone, mark = theme.direction_tone(tc.direction)
+            st.markdown(_read("Trend change", f"{mark} {tc.direction.value}",
+                              f"confidence {tc.score:.0%}", tone), unsafe_allow_html=True)
         else:
-            st.markdown(
-                "<div style='background:#37474f;color:white;padding:12px;border-radius:10px;"
-                "text-align:center'><div style='font-size:0.8em;opacity:0.85'>🔄 TREND</div>"
-                "<div style='font-size:1.05em;font-weight:700'>Stable</div>"
-                "<div style='font-size:0.85em'>no reversal flagged</div></div>",
-                unsafe_allow_html=True)
+            st.markdown(_read("Trend", "Stable", "no reversal flagged", "muted"),
+                        unsafe_allow_html=True)
 
 
 def _sig_weight(s) -> float:
@@ -2783,7 +3015,8 @@ def _live_chart(ticker, d1, plan, key_level, live_price, snap, reports=None) -> 
     # The title doubles as plotly's uirevision key, so it must change when the
     # view changes (interval/timeframe switch = fresh framing) and stay constant
     # otherwise (redraw = keep the user's pan/zoom).
-    fig = candlestick_figure(rep, title=f"{ticker} — {suffix}")
+    cc = theme.chart_colors()
+    fig = candlestick_figure(rep, title=f"{ticker} — {suffix}", colors=cc)
 
     # Plan overlays + the live price line belong on the live intraday frame only;
     # on the structural frames they'd be off-scale clutter. The plan levels (your
@@ -2795,35 +3028,35 @@ def _live_chart(ticker, d1, plan, key_level, live_price, snap, reports=None) -> 
         if plan is not None and plan.entry:
             if plan.target1 and plan.target1 != plan.entry:
                 fig.add_hrect(y0=plan.entry, y1=plan.target1,
-                              fillcolor="rgba(38,166,154,0.12)", line_width=0,
+                              fillcolor=cc["win_zone"], line_width=0,
                               layer="below", row=1, col=1)
             if plan.stop and plan.stop != plan.entry:
                 fig.add_hrect(y0=plan.stop, y1=plan.entry,
-                              fillcolor="rgba(239,83,80,0.12)", line_width=0,
+                              fillcolor=cc["loss_zone"], line_width=0,
                               layer="below", row=1, col=1)
         plan_lines = []
         if plan is not None:
             if plan.trigger:
-                plan_lines.append((plan.trigger, "#ff9800", "dot", f"🚀 {plan.trigger:.2f}"))
+                plan_lines.append((plan.trigger, cc["trigger"], "dot", f"trigger {plan.trigger:.2f}"))
             plan_lines += [
-                (plan.entry, "#42a5f5", "dash", f"entry {plan.entry:.2f}"),
-                (plan.stop, "#ef5350", "dash", f"stop {plan.stop:.2f}"),
-                (plan.target1, "#26a69a", "dash", f"target {plan.target1:.2f}"),
+                (plan.entry, cc["entry"], "dash", f"entry {plan.entry:.2f}"),
+                (plan.stop, cc["stop"], "dash", f"stop {plan.stop:.2f}"),
+                (plan.target1, cc["target"], "dash", f"target {plan.target1:.2f}"),
             ]
         for y, c, dash, text in plan_lines:
             fig.add_hline(y=y, line=dict(color=c, width=1.3, dash=dash), row=1, col=1)
             fig.add_annotation(
                 xref="x domain", x=0.0, xanchor="left", xshift=4,
                 yref="y", y=y, yanchor="middle", showarrow=False,
-                text=f" {text} ", font=dict(size=10.5, color="#0e1117"),
+                text=f" {text} ", font=dict(size=10.5, color=cc["tag_text"]),
                 bgcolor=c, borderpad=1, row=1, col=1)
         if live_price:
-            fig.add_hline(y=live_price, line=dict(color="#ffeb3b", width=1.4), row=1, col=1)
+            fig.add_hline(y=live_price, line=dict(color=cc["live"], width=1.4), row=1, col=1)
             fig.add_annotation(
                 xref="x domain", x=0.0, xanchor="left", xshift=4,
                 yref="y", y=live_price, yanchor="middle", showarrow=False,
-                text=f" ● LIVE {live_price:.2f} ", font=dict(size=11, color="#0e1117"),
-                bgcolor="#ffeb3b", borderpad=1, row=1, col=1)
+                text=f" live {live_price:.2f} ", font=dict(size=11, color=cc["tag_text"]),
+                bgcolor=cc["live"], borderpad=1, row=1, col=1)
 
     keep = None
     if is_live:
@@ -2831,8 +3064,9 @@ def _live_chart(ticker, d1, plan, key_level, live_price, snap, reports=None) -> 
         if plan is not None:
             keep += [plan.entry, plan.stop]
     view_key = f"{ticker}|{tf.value}|{minutes}"
-    if reset_col.button("⤢", key="chart_reset_view", help="Re-frame the chart on "
-                        "the latest candles", use_container_width=True):
+    if reset_col.button("Re-frame", key="chart_reset_view", icon=":material/fit_screen:",
+                        help="Re-frame the chart on the latest candles",
+                        use_container_width=True):
         st.session_state.get("_chart_focus", {}).pop(view_key, None)
     _apply_focus(fig, _stable_focus(view_key, rep.df, keep_prices=keep))
     st.plotly_chart(fig, use_container_width=True, config=_PLOTLY_CFG)
@@ -2845,26 +3079,19 @@ def _live_heartbeat(ticks) -> None:
         fig = go.Figure(go.Candlestick(
             x=list(range(len(candles))), open=candles["open"], high=candles["high"],
             low=candles["low"], close=candles["close"],
-            increasing_line_color="#26a69a", decreasing_line_color="#ef5350"))
+            increasing_line_color=theme.pal()["up"],
+            decreasing_line_color=theme.pal()["down"]))
         caption = f"Heartbeat — {len(candles)} candles forming live (15-second buckets)"
     else:
         ys = [t.price for t in ticks[-300:]]
-        color = "#26a69a" if ys[-1] >= ys[0] else "#ef5350"
+        color = theme.pal()["up" if ys[-1] >= ys[0] else "down"]
         fig = go.Figure(go.Scatter(y=ys, mode="lines", line=dict(color=color, width=1.2)))
         caption = f"Heartbeat — last {len(ys)} trades"
-    fig.update_layout(height=150, margin=dict(l=10, r=10, t=4, b=4), template="plotly_dark",
-                      showlegend=False, xaxis_rangeslider_visible=False,
-                      xaxis_visible=False, uirevision="heartbeat")
+    fig.update_layout(**theme.plotly_layout(
+        height=150, margin=dict(l=10, r=10, t=4, b=4), showlegend=False,
+        xaxis_rangeslider_visible=False, xaxis_visible=False, uirevision="heartbeat"))
     st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
     st.caption(caption)
-
-
-# Direction → (text color, translucent fill, border) — readable on light AND dark.
-_CHIP_STYLE = {
-    Direction.BULL: ("#0f6e56", "rgba(29,158,117,0.14)", "rgba(29,158,117,0.55)"),
-    Direction.BEAR: ("#a32d2d", "rgba(226,75,74,0.14)", "rgba(226,75,74,0.55)"),
-    Direction.NEUTRAL: ("#5f5e5a", "rgba(136,135,128,0.14)", "rgba(136,135,128,0.45)"),
-}
 
 
 def _live_signal_chips(d1) -> None:
@@ -2877,46 +3104,37 @@ def _live_signal_chips(d1) -> None:
     chips = []
     for s in sorted(sigs[:12], key=_sig_weight, reverse=True):
         term = explain_signal(s.name)
-        fg, bg, bd = _CHIP_STYLE.get(s.direction, _CHIP_STYLE[Direction.NEUTRAL])
+        tone, mark = theme.direction_tone(s.direction)
         layman = (term.layman or "").replace("'", "’")
         w = _sig_weight(s)
-        wbadge = (f"<span style='background:{fg};color:#fff;border-radius:6px;"
-                  f"padding:0 5px;margin-left:3px;font-size:0.82em;font-weight:500;"
-                  f"font-variant-numeric:tabular-nums'>w&nbsp;{w:.1f}</span>")
         chips.append(
-            f"<span title='{layman} · weight {w:.2f} (category × strength)' "
-            f"style='display:inline-flex;align-items:center;gap:4px;"
-            f"background:{bg};color:{fg};border:1px solid {bd};border-radius:999px;"
-            f"padding:3px 6px 3px 11px;margin:3px 4px 0 0;font-size:0.82em;font-weight:500;"
-            f"line-height:1.6;white-space:nowrap'>"
-            f"{_DIR_EMOJI[s.direction]} {term.title}{wbadge}</span>")
-    st.markdown("**Live signals (1D):**", help="Active intraday signals from the engine.")
-    st.markdown(
-        "<div style='display:flex;flex-wrap:wrap'>" + "".join(chips) + "</div>",
-        unsafe_allow_html=True)
+            f"<span class='sa-chip' title='{layman} Weight {w:.2f} (category × strength)'>"
+            f"<span class='sa-{tone}'>{mark}</span>{term.title}"
+            f"<span class='sa-num'>{w:.1f}</span></span>")
+    st.markdown("**Live signals (1D)**",
+                help="Active intraday signals from the engine. The figure is each "
+                     "signal's weight.")
+    st.markdown("<div class='sa-chips'>" + "".join(chips) + "</div>",
+                unsafe_allow_html=True)
 
 
 def _live_event_feed() -> None:
     feed = st.session_state.get("live_events", [])
     if not feed:
-        st.caption("📋 Event feed — flips, new signals and level touches will appear here.")
+        st.caption("Event feed — flips, new signals and level touches will appear here.")
         return
-    st.markdown("**📋 Live event feed** _(newest first)_")
+    st.markdown("**Live event feed** _(newest first)_")
     rows = []
     for ts, e in feed[:12]:
         sign = getattr(e, "sign", 0)
         # Signal lines are colored by polarity (green up / red down); everything
-        # else keeps its severity color.
-        if sign > 0:
-            border, txt = "#1d9e75", "#0f6e56"
-        elif sign < 0:
-            border, txt = "#e24b4a", "#a32d2d"
-        else:
-            border, txt = _SEV_COLOR.get(e.severity, "#90a4ae"), "inherit"
+        # else keeps its severity tone.
+        tone = ("up" if sign > 0 else "down" if sign < 0
+                else _SEV_TONE.get(e.severity, "muted"))
+        cls = "" if tone == "muted" else f" class='sa-{tone}'"
         rows.append(
-            f"<div style='border-left:3px solid {border};padding:2px 8px;margin:2px 0;"
-            f"color:{txt}'>"
-            f"<span style='color:gray;font-size:0.8em'>{ts}</span> &nbsp;{e.text}</div>")
+            f"<div class='sa-feed-row'><span class='sa-feed-time'>{ts}</span>"
+            f"<span{cls}>{theme.plain(e.text)}</span></div>")
     st.markdown("".join(rows), unsafe_allow_html=True)
 
 
@@ -2928,7 +3146,7 @@ def _polling_section(ticker, prefer, intended: Direction, key_level: float | Non
     ss.setdefault("live_ticks", [])
     ss.setdefault("live_count", 0)
 
-    if st.button("↺ Restart live window"):
+    if st.button("Restart live window", icon=":material/refresh:"):
         ss.live_ticks = []
         ss.live_count = 0
 
@@ -2957,22 +3175,21 @@ def _polling_section(ticker, prefer, intended: Direction, key_level: float | Non
 def _render_assurance(intended: Direction) -> None:
     ss = st.session_state
     a = assess(ss.live_ticks, intended)
-    color = "#1b9e3e" if a.go else ("#f9a825" if a.pct >= 65 else "#9e9e9e")
+    tone = "up" if a.go else ("warn" if a.pct >= 65 else "muted")
     st.markdown(
-        f"<div style='background:{color}22;border-left:6px solid {color};padding:10px 14px;"
-        f"border-radius:8px'><b>Assurance {a.pct}%</b> · {a.message}</div>",
+        theme.notice(f"<b class='sa-{tone}'>Assurance {a.pct}%</b> &nbsp;{theme.plain(a.message)}", tone),
         unsafe_allow_html=True)
 
 
 def _render_company(result) -> None:
     company = result.company
     if company is None:
-        with st.expander("📊 Fundamentals, analyst & news"):
+        with st.expander("Fundamentals, analyst & news"):
             st.caption("Set FINNHUB_KEY in .env to add fundamentals, analyst ratings, and news.")
         return
     if not company.available:
         return
-    with st.expander("📊 Fundamentals, analyst & news", expanded=False):
+    with st.expander("Fundamentals, analyst & news", expanded=False):
         f = company.fundamentals
         cols = st.columns(6)
         cols[0].metric("Market cap (M)", f"{f.market_cap:,.0f}" if f.market_cap else "—")
@@ -2999,7 +3216,7 @@ def _render_company(result) -> None:
 
 def _signals_section(result) -> None:
     """Dedicated always-visible detailed-signals block, one expander per timeframe."""
-    st.subheader("🔍 Detailed signals — all timeframes")
+    st.subheader("Detailed signals — all timeframes")
     for tf, rep in result.reports.items():
         visible = [s for s in rep.signals if s.name != "trend"]
         label = f"{tf.value} ({len(visible)} signal{'s' if len(visible) != 1 else ''})"
@@ -3015,7 +3232,7 @@ def _signals_section(result) -> None:
                 for s in visible:
                     term = explain_signal(s.name)
                     st.write(
-                        f"- {_DIR_EMOJI[s.direction]} **{term.title}** "
+                        f"- {_DIR_MD[s.direction]} **{term.title}** "
                         f"(strength {s.strength:.2f}) — {term.layman}")
             else:
                 st.caption("No signals fired on this timeframe.")
@@ -3028,14 +3245,14 @@ def _render_tabs(ticker, result) -> None:
         with tab:
             st.markdown(timeframe_caption(tf.value, rep))
             if tf in (Timeframe.D1, Timeframe.D5):
-                st.caption("🌅🌙 Shaded bands = pre-market & after-hours (extended trading).")
-            st.plotly_chart(candlestick_figure(rep, title=f"{ticker} — {tf.value}"),
+                st.caption("Shaded bands = pre-market & after-hours (extended trading).")
+            st.plotly_chart(candlestick_figure(rep, title=f"{ticker} — {tf.value}",
+                                               colors=theme.chart_colors()),
                             use_container_width=True, config=_PLOTLY_CFG)
-            with st.expander("ℹ️ What is this telling me?"):
+            with st.expander("What is this telling me?"):
                 st.write(f"Trend (structure): {_badge(rep.trend.direction)} — {rep.trend.evidence}")
                 if rep.levels:
                     st.write("**Key levels:** " + " · ".join(
-
                         f"{lv.kind} ~{lv.price:.2f}" for lv in rep.levels[:4]))
                 if rep.trend_change.likely:
                     st.warning(f"Possible trend change → {_badge(rep.trend_change.direction)} "
@@ -3061,7 +3278,7 @@ def _render_image_mode(uploaded) -> None:
     st.image(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), caption=uploaded.name, use_container_width=True)
     cls = classify_image(bgr)
     st.caption(f"Detected: **{cls.kind.value}** ({cls.confidence:.0%}) — {cls.reason}")
-    st.warning("⚠️ Image-reading is approximate. Prefer Ticker (API) mode when possible.")
+    st.warning("Image-reading is approximate. Prefer Ticker (API) mode when possible.")
 
     if cls.kind == ImageKind.CHART:
         try:
@@ -3071,7 +3288,8 @@ def _render_image_mode(uploaded) -> None:
             return
         st.caption(f"Recovered {res.n_candles} candles ({res.confidence:.0%}). {' '.join(res.notes)}")
         rep = analyze_timeframe(res.df)
-        st.plotly_chart(candlestick_figure(rep, title=f"{uploaded.name} (from image)"),
+        st.plotly_chart(candlestick_figure(rep, title=f"{uploaded.name} (from image)",
+                                           colors=theme.chart_colors()),
                         use_container_width=True, config=_PLOTLY_CFG)
         st.write(f"Trend (structure): {_badge(rep.trend.direction)} — {rep.trend.evidence}")
     else:

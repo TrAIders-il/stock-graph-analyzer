@@ -189,7 +189,8 @@ def test_compose_has_private_database_and_loopback_only_application():
     db = compose["services"]["db"]
     app = compose["services"]["app"]
     assert "ports" not in db
-    assert app["ports"] == ["127.0.0.1:8501:8501"]
+    # Loopback only; the host port is configurable, the container port is not.
+    assert app["ports"] == ["127.0.0.1:${APP_PORT:-8501}:8501"]
     assert compose["networks"]["database"]["internal"] is True
     assert "ALL" in app["cap_drop"]
     assert "no-new-privileges:true" in app["security_opt"]

@@ -1,6 +1,6 @@
 ---
 name: project-map
-description: Fast orientation for this repository — where code lives, which files are too big to read whole, the verified test/lint/gate commands, and the git/PR workflow (base branch, private/mbris branches, [ALGO] PRs). Use at the start of any coding, review, debugging or PR task in stock-graph-analyzer, before exploring the tree.
+description: Fast orientation for this repository — where code lives, which files are too big to read whole, the verified test/lint/gate commands, and the git/PR workflow (base branch, branch names, [ALGO] PRs). Use at the start of any coding, review, debugging or PR task in stock-graph-analyzer, before exploring the tree.
 ---
 
 # project-map — read this instead of exploring
@@ -48,24 +48,25 @@ python -m pytest -q                       # full suite, ~90 s, 7 Postgres tests 
 export POSTGRES_TEST_URL=$(pgtest)        # local PG16 on :5433 (2 s cold, instant warm)
 python -m pytest -q tests/test_postgres_integration.py tests/test_book_concurrency.py
 ruff check --select E9,F .                # what CI enforces (full ruleset has legacy debt)
-python scripts/algo_gate.py --base origin/feat/main-safe-merge   # a few minutes, see skill algo-gate
+python scripts/algo_gate.py --base origin/devel   # a few minutes, see skill algo-gate
 DATABASE_URL=$(pgtest) alembic upgrade head && DATABASE_URL=$(pgtest) alembic check
 ```
 
 Run a subset first (`-k`, single file) and the full suite once before pushing.
 
-## Git / PR workflow (this user)
+## Git / PR workflow
 
-- **Base branch: `feat/main-safe-merge`** (`main` lags behind it). Start work with
-  `git fetch origin feat/main-safe-merge && git checkout -b private/mbris/<topic> origin/feat/main-safe-merge`.
-- Branch prefix **`private/mbris/`**; push with `git push -u origin <branch>`.
-  The repo owner is `michael-ga`; the user (`mbrisx`) opens PRs, the owner merges.
-- Open each PR **directly against `feat/main-safe-merge`**. Do **not** stack PRs:
+- **Base branch: `devel`** (merging to it deploys staging). `main` is production and only
+  takes pull requests from `devel`. Start work with
+  `git fetch origin devel && git checkout -b <type>/<topic> origin/devel`.
+- Branch names: `<type>/<topic>` with `feat`, `fix`, `docs`, `ci` or `algo` as type;
+  push with `git push -u origin <branch>`.
+- Open each PR **directly against `devel`**. Do **not** stack PRs:
   the owner merges a stacked PR into its base branch, which then drags the stacked
   change into the parent PR (happened with #22/#23).
 - CI (`.github/workflows/ci.yml`): `pytest (SQLite)` + `PostgreSQL integration`
   (alembic upgrade→downgrade→upgrade→check, then the Postgres tests). Runs on PRs
-  and on pushes to `main`/`dev`.
+  and, through `deploy.yml`, on pushes to `devel`/`main`.
 - Anything touching decisions, their inputs or bot execution → run `algo-gate`;
   BLOCKED ⇒ `[ALGO]` title + `## ⚠️ ALGORITHM CHANGE` section (CLAUDE.md), in its
   own PR, never merged without the user's explicit approval.
