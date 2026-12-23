@@ -1,0 +1,3100 @@
+{
+ "bot": "rebound_select_50",
+ "start_day": "2026-10-27",
+ "start_cash": 100000.0,
+ "cash": 0.0,
+ "positions": [
+  {
+   "tk": "CMI",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 434.4800109863281,
+   "shares": 1.3364617008901483,
+   "size": 580.6658944855584,
+   "stop": 416.54367192112176,
+   "init_stop": 400.89534148324327,
+   "hi_close": 456.510009765625,
+   "days": 16,
+   "score": -0.03894687496269297,
+   "why_in": "rebound: opened +2.4% over the prior close, closed +0.0% above the open, 27% under its 200d avg; grade 3: volume 0.3x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 444.2699890136719
+  },
+  {
+   "tk": "BG",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 91.48999786376952,
+   "shares": 6.346769133716473,
+   "size": 580.6658944855584,
+   "stop": 84.92080708732313,
+   "init_stop": 84.24168649858079,
+   "hi_close": 92.73999786376952,
+   "days": 16,
+   "score": -0.03965159323950583,
+   "why_in": "rebound: opened +2.2% over the prior close, closed +1.5% above the open, 21% under its 200d avg; grade 3: volume 0.4x normal, SPY -5.3% in 20 days",
+   "group": 0,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 87.86000061035156
+  },
+  {
+   "tk": "CAT",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 570.8900146484375,
+   "shares": 1.017123928578679,
+   "size": 580.6658944855584,
+   "stop": 530.285958644238,
+   "init_stop": 512.5420079590446,
+   "hi_close": 596.1099853515625,
+   "days": 16,
+   "score": -0.051935065781099514,
+   "why_in": "rebound: opened +3.2% over the prior close, closed +0.2% above the open, 30% under its 200d avg; grade 3: volume 0.5x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 4 of 5 similar stocks also bounced",
+   "group": 4,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 574.3200073242188
+  },
+  {
+   "tk": "FCX",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 50.93999862670898,
+   "shares": 11.39901668904055,
+   "size": 580.6658944855584,
+   "stop": 47.56275967454425,
+   "init_stop": 44.52967383276102,
+   "hi_close": 54.060001373291016,
+   "days": 16,
+   "score": -0.06313102950708856,
+   "why_in": "rebound: opened +3.9% over the prior close, closed +0.6% above the open, 21% under its 200d avg; grade 3: volume 0.5x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 50.79999923706055
+  },
+  {
+   "tk": "AXON",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 364.0700073242188,
+   "shares": 1.5949292246105085,
+   "size": 580.6658944855584,
+   "stop": 379.91482143267206,
+   "init_stop": 315.70213986213594,
+   "hi_close": 445.760009765625,
+   "days": 16,
+   "score": -0.06653442555318696,
+   "why_in": "rebound: opened +3.6% over the prior close, closed +2.3% above the open, 21% under its 200d avg; grade 3: volume 0.6x normal, SPY -5.3% in 20 days",
+   "group": 1,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 431.989990234375
+  },
+  {
+   "tk": "MCHP",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 62.17499923706055,
+   "shares": 9.339218361251573,
+   "size": 580.6658944855584,
+   "stop": 56.564202943465915,
+   "init_stop": 53.80132063979159,
+   "hi_close": 66.83499908447266,
+   "days": 16,
+   "score": -0.06935297950491058,
+   "why_in": "rebound: opened +2.5% over the prior close, closed +2.1% above the open, 23% under its 200d avg; grade 3: volume 0.5x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 66.13999938964844
+  },
+  {
+   "tk": "ON",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 67.4000015258789,
+   "shares": 8.615220791391316,
+   "size": 580.6658944855584,
+   "stop": 60.85845442075143,
+   "init_stop": 58.165038683148836,
+   "hi_close": 72.41999816894531,
+   "days": 16,
+   "score": -0.06970835703922333,
+   "why_in": "rebound: opened +2.7% over the prior close, closed +3.2% above the open, 20% under its 200d avg; grade 3: volume 0.5x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 68.05999755859375
+  },
+  {
+   "tk": "RDDT",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 93.87999725341795,
+   "shares": 6.185192921534919,
+   "size": 580.6658944855584,
+   "stop": 97.0774785817776,
+   "init_stop": 80.00964203206104,
+   "hi_close": 114.2300033569336,
+   "days": 16,
+   "score": -0.0739121546982976,
+   "why_in": "rebound: opened +2.2% over the prior close, closed +0.3% above the open, 38% under its 200d avg; grade 3: volume 0.3x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 2 of 5 similar stocks also bounced",
+   "group": 2,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 114.2300033569336
+  },
+  {
+   "tk": "ORCL",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 108.2300033569336,
+   "shares": 5.365110195650372,
+   "size": 580.6658944855584,
+   "stop": 100.73126817946556,
+   "init_stop": 91.88835012546915,
+   "hi_close": 120.9800033569336,
+   "days": 16,
+   "score": -0.07627020279300474,
+   "why_in": "rebound: opened +2.8% over the prior close, closed +0.3% above the open, 30% under its 200d avg; grade 3: volume 0.4x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 2 of 5 similar stocks also bounced",
+   "group": 2,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 118.05999755859376
+  },
+  {
+   "tk": "KLAC",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 144.94000244140625,
+   "shares": 4.006250066956495,
+   "size": 580.6658944855584,
+   "stop": 126.73182932110447,
+   "init_stop": 122.84495652187255,
+   "hi_close": 154.2899932861328,
+   "days": 16,
+   "score": -0.07842909918995833,
+   "why_in": "rebound: opened +3.5% over the prior close, closed +1.4% above the open, 22% under its 200d avg; grade 3: volume 0.5x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 2 of 5 similar stocks also bounced",
+   "group": 2,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 138.39500427246094
+  },
+  {
+   "tk": "GLW",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 107.16999816894533,
+   "shares": 5.418175836582389,
+   "size": 580.6658944855584,
+   "stop": 100.2205681836177,
+   "init_stop": 89.62885128251402,
+   "hi_close": 119.62999725341795,
+   "days": 16,
+   "score": -0.08346567653583399,
+   "why_in": "rebound: opened +4.3% over the prior close, closed +0.5% above the open, 33% under its 200d avg; grade 3: volume 0.4x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 106.98999786376952
+  },
+  {
+   "tk": "INTC",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 58.13999938964844,
+   "shares": 9.987373591010792,
+   "size": 580.6658944855584,
+   "stop": 51.04811164476366,
+   "init_stop": 47.29714260563266,
+   "hi_close": 63.060001373291016,
+   "days": 16,
+   "score": -0.09444996947541241,
+   "why_in": "rebound: opened +3.7% over the prior close, closed +1.6% above the open, 35% under its 200d avg; grade 3: volume 0.5x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 56.869998931884766
+  },
+  {
+   "tk": "STX",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 543.0,
+   "shares": 1.069366288187032,
+   "size": 580.6658944855584,
+   "stop": 500.74408798330023,
+   "init_stop": 440.4279188565053,
+   "hi_close": 630.780029296875,
+   "days": 16,
+   "score": -0.10062794844256326,
+   "why_in": "rebound: opened +4.6% over the prior close, closed +3.1% above the open, 28% under its 200d avg; grade 3: volume 0.5x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 588.9500122070312
+  },
+  {
+   "tk": "TER",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 228.7749938964844,
+   "shares": 2.5381528138005187,
+   "size": 580.6658944855584,
+   "stop": 202.38223796114585,
+   "init_stop": 183.55873500774376,
+   "hi_close": 255.1999969482422,
+   "days": 16,
+   "score": -0.1013999316630097,
+   "why_in": "rebound: opened +4.6% over the prior close, closed +0.4% above the open, 36% under its 200d avg; grade 3: volume 0.6x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 223.9199981689453
+  },
+  {
+   "tk": "COHR",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 232.0,
+   "shares": 2.502870234851545,
+   "size": 580.6658944855584,
+   "stop": 227.35400506361955,
+   "init_stop": 180.70600047165817,
+   "hi_close": 293.3399963378906,
+   "days": 16,
+   "score": -0.11460297838866836,
+   "why_in": "rebound: opened +7.6% over the prior close, closed +6.0% above the open, 24% under its 200d avg; grade 3: volume 0.7x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 2 of 5 similar stocks also bounced",
+   "group": 2,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 248.6300048828125
+  },
+  {
+   "tk": "MRVL",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 144.83999633789062,
+   "shares": 4.0090162190487035,
+   "size": 580.6658944855584,
+   "stop": 140.65162913936615,
+   "init_stop": 112.36775988302327,
+   "hi_close": 176.69000244140625,
+   "days": 16,
+   "score": -0.11552667570132659,
+   "why_in": "rebound: opened +6.5% over the prior close, closed +0.8% above the open, 26% under its 200d avg; grade 3: volume 0.5x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 161.52999877929688
+  },
+  {
+   "tk": "BE",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 168.16000366210938,
+   "shares": 3.4530559100861677,
+   "size": 580.6658944855584,
+   "stop": 176.81071503968025,
+   "init_stop": 126.66835805775541,
+   "hi_close": 227.22000122070312,
+   "days": 16,
+   "score": -0.12725936853432893,
+   "why_in": "rebound: opened +5.5% over the prior close, closed +1.0% above the open, 27% under its 200d avg; grade 3: volume 0.6x normal, SPY -5.3% in 20 days",
+   "group": 1,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 207.00999450683597
+  },
+  {
+   "tk": "SNDK",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "entry": 90.8000030517578,
+   "shares": 6.394998623012894,
+   "size": 580.6658944855577,
+   "stop": 73.14390595191166,
+   "init_stop": 64.93969235554798,
+   "hi_close": 102.45999908447266,
+   "days": 16,
+   "score": -0.15147792005213367,
+   "why_in": "rebound: opened +8.6% over the prior close, closed +6.8% above the open, 47% under its 200d avg; grade 3: volume 0.8x normal, SPY -5.3% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 86.33999633789062
+  },
+  {
+   "tk": "VRT",
+   "signal_day": "2026-11-30",
+   "buy_day": "2026-12-01",
+   "entry": 193.6699981689453,
+   "shares": 116.1429619964473,
+   "size": 22493.407237187832,
+   "stop": 167.71105367377578,
+   "init_stop": 160.34829741762832,
+   "hi_close": 205.5399932861328,
+   "days": 15,
+   "score": -0.08874427340029638,
+   "why_in": "rebound: opened +3.2% over the prior close, closed +1.8% above the open, 31% under its 200d avg; grade 3: volume 0.9x normal, SPY -3.0% in 20 days; \ud83d\udd17 group rebound: 2 of 5 similar stocks also bounced",
+   "group": 2,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 181.7100067138672
+  },
+  {
+   "tk": "FLEX",
+   "signal_day": "2026-11-30",
+   "buy_day": "2026-12-01",
+   "entry": 77.63999938964844,
+   "shares": 289.7141604072041,
+   "size": 22493.407237187832,
+   "stop": 71.7124053250103,
+   "init_stop": 63.644873430541615,
+   "hi_close": 88.80999755859375,
+   "days": 15,
+   "score": -0.09296616569197098,
+   "why_in": "rebound: opened +3.5% over the prior close, closed +4.3% above the open, 28% under its 200d avg; grade 3: volume 0.9x normal, SPY -3.0% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 84.52999877929688
+  },
+  {
+   "tk": "LITE",
+   "signal_day": "2026-11-30",
+   "buy_day": "2026-12-01",
+   "entry": 570.7100219726562,
+   "shares": 39.413023026018514,
+   "size": 22493.407237187832,
+   "stop": 543.1850734634158,
+   "init_stop": 438.22876165663865,
+   "hi_close": 691.1900024414062,
+   "days": 15,
+   "score": -0.12027568604527734,
+   "why_in": "rebound: opened +3.9% over the prior close, closed +3.0% above the open, 32% under its 200d avg; grade 3: volume 0.9x normal, SPY -3.0% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 632.8699951171875
+  },
+  {
+   "tk": "SMCI",
+   "signal_day": "2026-12-16",
+   "buy_day": "2026-12-17",
+   "entry": 23.84000015258789,
+   "shares": 867.7248935484297,
+   "size": 20686.561594598876,
+   "stop": 21.03641857249,
+   "init_stop": 19.988382791772256,
+   "hi_close": 26.450000762939453,
+   "days": 3,
+   "score": -0.08358544287686889,
+   "why_in": "rebound: opened +3.1% over the prior close, closed +6.0% above the open, 27% under its 200d avg; grade 3: volume 0.9x normal, SPY -5.0% in 20 days; \ud83d\udd17 group rebound: 3 of 5 similar stocks also bounced",
+   "group": 3,
+   "trail": 3.0,
+   "max_days": 20,
+   "last": 25.979999542236328
+  }
+ ],
+ "plan": [],
+ "last_day": "2026-12-22",
+ "closed": [
+  {
+   "tk": "COHR",
+   "signal_day": "2026-10-27",
+   "buy_day": "2026-10-28",
+   "buy_px": 240.3699951171875,
+   "sell_day": "2026-11-02",
+   "sell_px": 199.54414666598743,
+   "size": 50000.0,
+   "why": "initial stop hit",
+   "pct": -16.984585963525213,
+   "pnl": -8496.453234790504
+  },
+  {
+   "tk": "TER",
+   "signal_day": "2026-11-03",
+   "buy_day": "2026-11-04",
+   "buy_px": 264.739990234375,
+   "sell_day": "2026-11-05",
+   "sell_px": 221.92607929405887,
+   "size": 13943.722018783847,
+   "why": "initial stop hit",
+   "pct": -16.172060330746728,
+   "pnl": -2256.0405271615855
+  },
+  {
+   "tk": "CIEN",
+   "signal_day": "2026-11-03",
+   "buy_day": "2026-11-04",
+   "buy_px": 291.5400085449219,
+   "sell_day": "2026-11-05",
+   "sell_px": 238.77008797773428,
+   "size": 13943.722018783847,
+   "why": "initial stop hit",
+   "pct": -18.100404411237626,
+   "pnl": -2524.8266317078196
+  },
+  {
+   "tk": "COHR",
+   "signal_day": "2026-11-03",
+   "buy_day": "2026-11-04",
+   "buy_px": 200.8600006103516,
+   "sell_day": "2026-11-05",
+   "sell_px": 160.79021922557956,
+   "size": 13943.722018783847,
+   "why": "initial stop hit",
+   "pct": -19.94910946082461,
+   "pnl": -2783.036770509041
+  },
+  {
+   "tk": "CMI",
+   "signal_day": "2026-11-09",
+   "buy_day": "2026-11-10",
+   "buy_px": 455.1099853515625,
+   "sell_day": "2026-11-19",
+   "sell_px": 421.3013241955329,
+   "size": 4895.323160996157,
+   "why": "initial stop hit",
+   "pct": -7.428679274068917,
+   "pnl": -363.87298409785126
+  },
+  {
+   "tk": "CAT",
+   "signal_day": "2026-11-09",
+   "buy_day": "2026-11-10",
+   "buy_px": 569.75,
+   "sell_day": "2026-11-20",
+   "sell_px": 520.2866380630251,
+   "size": 4895.323160996157,
+   "why": "trailing stop hit",
+   "pct": -8.68159051109696,
+   "pnl": -425.16375212642197
+  },
+  {
+   "tk": "VRT",
+   "signal_day": "2026-11-09",
+   "buy_day": "2026-11-10",
+   "buy_px": 188.4949951171875,
+   "sell_day": "2026-11-25",
+   "sell_px": 160.6604121208806,
+   "size": 4895.323160996157,
+   "why": "trailing stop hit",
+   "pct": -14.766749100686793,
+   "pnl": -723.3995003259242
+  },
+  {
+   "tk": "FLEX",
+   "signal_day": "2026-11-09",
+   "buy_day": "2026-11-10",
+   "buy_px": 76.69999694824219,
+   "sell_day": "2026-11-25",
+   "sell_px": 61.76053975074151,
+   "size": 4895.323160996157,
+   "why": "initial stop hit",
+   "pct": -19.477780693501135,
+   "pnl": -954.7767954185565
+  },
+  {
+   "tk": "CIEN",
+   "signal_day": "2026-11-09",
+   "buy_day": "2026-11-10",
+   "buy_px": 263.510009765625,
+   "sell_day": "2026-11-25",
+   "sell_px": 219.72352004233943,
+   "size": 4895.323160996149,
+   "why": "trailing stop hit",
+   "pct": -16.616632424032318,
+   "pnl": -813.8094030472557
+  },
+  {
+   "tk": "CHTR",
+   "signal_day": "2026-10-29",
+   "buy_day": "2026-10-30",
+   "buy_px": 110.56999969482422,
+   "sell_day": "2026-11-30",
+   "sell_px": 150.22999572753906,
+   "size": 49672.380708857956,
+   "why": "20-day limit (sold at the close)",
+   "pct": 35.86867698487597,
+   "pnl": 17807.841002705543
+  },
+  {
+   "tk": "FIX",
+   "signal_day": "2026-11-09",
+   "buy_day": "2026-11-10",
+   "buy_px": 1104.6600341796875,
+   "sell_day": "2026-12-09",
+   "sell_px": 1159.8800048828125,
+   "size": 4895.323160996157,
+   "why": "20-day limit (sold at the close)",
+   "pct": 4.998820360522127,
+   "pnl": 244.6197804829444
+  },
+  {
+   "tk": "WDC",
+   "signal_day": "2026-11-09",
+   "buy_day": "2026-11-10",
+   "buy_px": 283.0400085449219,
+   "sell_day": "2026-12-09",
+   "sell_px": 315.1199951171875,
+   "size": 4895.323160996157,
+   "why": "20-day limit (sold at the close)",
+   "pct": 11.334081968547615,
+   "pnl": 554.4940293609725
+  },
+  {
+   "tk": "FIS",
+   "signal_day": "2026-11-23",
+   "buy_day": "2026-11-24",
+   "buy_px": 26.729999542236328,
+   "sell_day": "2026-12-09",
+   "sell_px": 24.50330514268832,
+   "size": 4500.804792884021,
+   "why": "trailing stop hit",
+   "pct": -8.330319632178028,
+   "pnl": -378.2990308568242
+  },
+  {
+   "tk": "BA",
+   "signal_day": "2026-11-23",
+   "buy_day": "2026-11-24",
+   "buy_px": 161.8699951171875,
+   "sell_day": "2026-12-10",
+   "sell_px": 158.21802729806987,
+   "size": 4500.804792884021,
+   "why": "trailing stop hit",
+   "pct": -2.2561116508799217,
+   "pnl": -102.09928249911809
+  },
+  {
+   "tk": "GEV",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "buy_px": 756.7100219726562,
+   "sell_day": "2026-12-10",
+   "sell_px": 697.4876771854508,
+   "size": 580.6658944855584,
+   "why": "trailing stop hit",
+   "pct": -7.8262931727558716,
+   "pnl": -45.459962374500606
+  },
+  {
+   "tk": "CIEN",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "buy_px": 267.3999938964844,
+   "sell_day": "2026-12-10",
+   "sell_px": 229.53118715527694,
+   "size": 580.6658944855584,
+   "why": "trailing stop hit",
+   "pct": -14.161857743297922,
+   "pnl": -82.27650845007338
+  },
+  {
+   "tk": "BKR",
+   "signal_day": "2026-11-27",
+   "buy_day": "2026-11-30",
+   "buy_px": 47.82500076293945,
+   "sell_day": "2026-12-14",
+   "sell_px": 44.65996494857039,
+   "size": 580.6658944855584,
+   "why": "trailing stop hit",
+   "pct": -6.61795245975555,
+   "pnl": -38.67102228155784
+  }
+ ],
+ "skipped": [],
+ "start_spy": 769.6599731445312,
+ "events": {
+  "2026-11-10": [
+   {
+    "kind": "buy",
+    "tk": "CMI",
+    "price": 455.1099853515625,
+    "size": 4895.323160996157,
+    "stop": 421.3013241955329
+   },
+   {
+    "kind": "buy",
+    "tk": "CAT",
+    "price": 569.75,
+    "size": 4895.323160996157,
+    "stop": 509.0494901720012
+   },
+   {
+    "kind": "buy",
+    "tk": "VRT",
+    "price": 188.4949951171875,
+    "size": 4895.323160996157,
+    "stop": 154.06486988831458
+   },
+   {
+    "kind": "buy",
+    "tk": "FIX",
+    "price": 1104.6600341796875,
+    "size": 4895.323160996157,
+    "stop": 906.7833051123853
+   },
+   {
+    "kind": "buy",
+    "tk": "FLEX",
+    "price": 76.69999694824219,
+    "size": 4895.323160996157,
+    "stop": 61.76053975074151
+   },
+   {
+    "kind": "buy",
+    "tk": "WDC",
+    "price": 283.0400085449219,
+    "size": 4895.323160996157,
+    "stop": 227.03335637275137
+   },
+   {
+    "kind": "buy",
+    "tk": "CIEN",
+    "price": 263.510009765625,
+    "size": 4895.323160996149,
+    "stop": 207.2302422295848
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CHTR",
+    "old": 109.4943062439759,
+    "new": 113.29768771699928
+   }
+  ],
+  "2026-11-11": [
+   {
+    "kind": "stop_up",
+    "tk": "CHTR",
+    "old": 113.29768771699928,
+    "new": 115.71073031711735
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 509.0494901720012,
+    "new": 511.0269537817321
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 154.06486988831458,
+    "new": 155.84212632826578
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 227.03335637275137,
+    "new": 230.75914193576108
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 207.2302422295848,
+    "new": 211.76189225887146
+   }
+  ],
+  "2026-11-12": [
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 511.0269537817321,
+    "new": 516.2868406827658
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 155.84212632826578,
+    "new": 158.1716238972379
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 230.75914193576108,
+    "new": 232.07918322148
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 211.76189225887146,
+    "new": 213.2324761788572
+   }
+  ],
+  "2026-11-13": [
+   {
+    "kind": "stop_up",
+    "tk": "CHTR",
+    "old": 115.71073031711735,
+    "new": 117.59072502069567
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 516.2868406827658,
+    "new": 518.1385690462856
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 232.07918322148,
+    "new": 232.4248155859912
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 213.2324761788572,
+    "new": 214.0558692552279
+   }
+  ],
+  "2026-11-16": [
+   {
+    "kind": "stop_up",
+    "tk": "CHTR",
+    "old": 117.59072502069567,
+    "new": 118.53709827361193
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 158.1716238972379,
+    "new": 158.3371634105967
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 232.4248155859912,
+    "new": 233.8501862500499
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 214.0558692552279,
+    "new": 214.37310553157042
+   }
+  ],
+  "2026-11-17": [
+   {
+    "kind": "stop_up",
+    "tk": "CHTR",
+    "old": 118.53709827361193,
+    "new": 118.6901174730275
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 518.1385690462856,
+    "new": 519.8802250429331
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 158.3371634105967,
+    "new": 159.05736807316288
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 233.8501862500499,
+    "new": 235.90016989471707
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 214.37310553157042,
+    "new": 217.00074539412623
+   }
+  ],
+  "2026-11-18": [
+   {
+    "kind": "stop_up",
+    "tk": "CHTR",
+    "old": 118.6901174730275,
+    "new": 119.1515821375667
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 519.8802250429331,
+    "new": 520.2866380630251
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 159.05736807316288,
+    "new": 160.6604121208806
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FIX",
+    "old": 906.7833051123853,
+    "new": 910.2771657337607
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 235.90016989471707,
+    "new": 237.89693989874957
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 217.00074539412623,
+    "new": 219.66143173896643
+   }
+  ],
+  "2026-11-19": [
+   {
+    "kind": "stop_up",
+    "tk": "CHTR",
+    "old": 119.1515821375667,
+    "new": 119.16646917133704
+   },
+   {
+    "kind": "sell",
+    "tk": "CMI",
+    "signal_day": "2026-11-09",
+    "buy_day": "2026-11-10",
+    "buy_px": 455.1099853515625,
+    "sell_day": "2026-11-19",
+    "sell_px": 421.3013241955329,
+    "size": 4895.323160996157,
+    "why": "initial stop hit",
+    "pct": -7.428679274068917,
+    "pnl": -363.87298409785126
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FIX",
+    "old": 910.2771657337607,
+    "new": 910.6512267990151
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 219.66143173896643,
+    "new": 219.72352004233943
+   }
+  ],
+  "2026-11-20": [
+   {
+    "kind": "sell",
+    "tk": "CAT",
+    "signal_day": "2026-11-09",
+    "buy_day": "2026-11-10",
+    "buy_px": 569.75,
+    "sell_day": "2026-11-20",
+    "sell_px": 520.2866380630251,
+    "size": 4895.323160996157,
+    "why": "trailing stop hit",
+    "pct": -8.68159051109696,
+    "pnl": -425.16375212642197
+   }
+  ],
+  "2026-11-23": [
+   {
+    "kind": "stop_up",
+    "tk": "CHTR",
+    "old": 119.16646917133704,
+    "new": 119.49951284240497
+   }
+  ],
+  "2026-11-24": [
+   {
+    "kind": "buy",
+    "tk": "BA",
+    "price": 161.8699951171875,
+    "size": 4500.804792884021,
+    "stop": 150.68348054746497
+   },
+   {
+    "kind": "buy",
+    "tk": "FIS",
+    "price": 26.729999542236328,
+    "size": 4500.804792884021,
+    "stop": 23.73149378513641
+   }
+  ],
+  "2026-11-25": [
+   {
+    "kind": "stop_up",
+    "tk": "CHTR",
+    "old": 119.49951284240497,
+    "new": 125.58436239833047
+   },
+   {
+    "kind": "sell",
+    "tk": "VRT",
+    "signal_day": "2026-11-09",
+    "buy_day": "2026-11-10",
+    "buy_px": 188.4949951171875,
+    "sell_day": "2026-11-25",
+    "sell_px": 160.6604121208806,
+    "size": 4895.323160996157,
+    "why": "trailing stop hit",
+    "pct": -14.766749100686793,
+    "pnl": -723.3995003259242
+   },
+   {
+    "kind": "sell",
+    "tk": "FLEX",
+    "signal_day": "2026-11-09",
+    "buy_day": "2026-11-10",
+    "buy_px": 76.69999694824219,
+    "sell_day": "2026-11-25",
+    "sell_px": 61.76053975074151,
+    "size": 4895.323160996157,
+    "why": "initial stop hit",
+    "pct": -19.477780693501135,
+    "pnl": -954.7767954185565
+   },
+   {
+    "kind": "sell",
+    "tk": "CIEN",
+    "signal_day": "2026-11-09",
+    "buy_day": "2026-11-10",
+    "buy_px": 263.510009765625,
+    "sell_day": "2026-11-25",
+    "sell_px": 219.72352004233943,
+    "size": 4895.323160996149,
+    "why": "trailing stop hit",
+    "pct": -16.616632424032318,
+    "pnl": -813.8094030472557
+   }
+  ],
+  "2026-11-27": [
+   {
+    "kind": "stop_up",
+    "tk": "CHTR",
+    "old": 125.58436239833047,
+    "new": 131.65689856805074
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BA",
+    "old": 150.68348054746497,
+    "new": 151.004811965309
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FIS",
+    "old": 23.73149378513641,
+    "new": 24.023503062043854
+   }
+  ],
+  "2026-11-30": [
+   {
+    "kind": "buy",
+    "tk": "CMI",
+    "price": 434.4800109863281,
+    "size": 580.6658944855584,
+    "stop": 400.89534148324327
+   },
+   {
+    "kind": "buy",
+    "tk": "BKR",
+    "price": 47.82500076293945,
+    "size": 580.6658944855584,
+    "stop": 44.07158105401039
+   },
+   {
+    "kind": "buy",
+    "tk": "BG",
+    "price": 91.48999786376952,
+    "size": 580.6658944855584,
+    "stop": 84.24168649858079
+   },
+   {
+    "kind": "buy",
+    "tk": "CAT",
+    "price": 570.8900146484375,
+    "size": 580.6658944855584,
+    "stop": 512.5420079590446
+   },
+   {
+    "kind": "buy",
+    "tk": "FCX",
+    "price": 50.93999862670898,
+    "size": 580.6658944855584,
+    "stop": 44.52967383276102
+   },
+   {
+    "kind": "buy",
+    "tk": "AXON",
+    "price": 364.0700073242188,
+    "size": 580.6658944855584,
+    "stop": 315.70213986213594
+   },
+   {
+    "kind": "buy",
+    "tk": "MCHP",
+    "price": 62.17499923706055,
+    "size": 580.6658944855584,
+    "stop": 53.80132063979159
+   },
+   {
+    "kind": "buy",
+    "tk": "ON",
+    "price": 67.4000015258789,
+    "size": 580.6658944855584,
+    "stop": 58.165038683148836
+   },
+   {
+    "kind": "buy",
+    "tk": "GEV",
+    "price": 756.7100219726562,
+    "size": 580.6658944855584,
+    "stop": 650.5475988934828
+   },
+   {
+    "kind": "buy",
+    "tk": "RDDT",
+    "price": 93.87999725341795,
+    "size": 580.6658944855584,
+    "stop": 80.00964203206104
+   },
+   {
+    "kind": "buy",
+    "tk": "ORCL",
+    "price": 108.2300033569336,
+    "size": 580.6658944855584,
+    "stop": 91.88835012546915
+   },
+   {
+    "kind": "buy",
+    "tk": "KLAC",
+    "price": 144.94000244140625,
+    "size": 580.6658944855584,
+    "stop": 122.84495652187255
+   },
+   {
+    "kind": "buy",
+    "tk": "GLW",
+    "price": 107.16999816894533,
+    "size": 580.6658944855584,
+    "stop": 89.62885128251402
+   },
+   {
+    "kind": "buy",
+    "tk": "INTC",
+    "price": 58.13999938964844,
+    "size": 580.6658944855584,
+    "stop": 47.29714260563266
+   },
+   {
+    "kind": "buy",
+    "tk": "STX",
+    "price": 543.0,
+    "size": 580.6658944855584,
+    "stop": 440.4279188565053
+   },
+   {
+    "kind": "buy",
+    "tk": "TER",
+    "price": 228.7749938964844,
+    "size": 580.6658944855584,
+    "stop": 183.55873500774376
+   },
+   {
+    "kind": "buy",
+    "tk": "CIEN",
+    "price": 267.3999938964844,
+    "size": 580.6658944855584,
+    "stop": 215.07474159807253
+   },
+   {
+    "kind": "buy",
+    "tk": "COHR",
+    "price": 232.0,
+    "size": 580.6658944855584,
+    "stop": 180.70600047165817
+   },
+   {
+    "kind": "buy",
+    "tk": "MRVL",
+    "price": 144.83999633789062,
+    "size": 580.6658944855584,
+    "stop": 112.36775988302327
+   },
+   {
+    "kind": "buy",
+    "tk": "BE",
+    "price": 168.16000366210938,
+    "size": 580.6658944855584,
+    "stop": 126.66835805775541
+   },
+   {
+    "kind": "buy",
+    "tk": "SNDK",
+    "price": 90.8000030517578,
+    "size": 580.6658944855577,
+    "stop": 64.93969235554798
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CHTR",
+    "old": 131.65689856805074,
+    "new": 131.73497833167488
+   },
+   {
+    "kind": "sell",
+    "tk": "CHTR",
+    "signal_day": "2026-10-29",
+    "buy_day": "2026-10-30",
+    "buy_px": 110.56999969482422,
+    "sell_day": "2026-11-30",
+    "sell_px": 150.22999572753906,
+    "size": 49672.380708857956,
+    "why": "20-day limit (sold at the close)",
+    "pct": 35.86867698487597,
+    "pnl": 17807.841002705543
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FIX",
+    "old": 910.6512267990151,
+    "new": 913.7363527162247
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 237.89693989874957,
+    "new": 238.39977082282354
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BA",
+    "old": 151.004811965309,
+    "new": 154.77188709542762
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FIS",
+    "old": 24.023503062043854,
+    "new": 24.155395896653722
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 126.66835805775541,
+    "new": 127.81806348160296
+   }
+  ],
+  "2026-12-01": [
+   {
+    "kind": "buy",
+    "tk": "VRT",
+    "price": 193.6699981689453,
+    "size": 22493.407237187832,
+    "stop": 160.34829741762832
+   },
+   {
+    "kind": "buy",
+    "tk": "FLEX",
+    "price": 77.63999938964844,
+    "size": 22493.407237187832,
+    "stop": 63.644873430541615
+   },
+   {
+    "kind": "buy",
+    "tk": "LITE",
+    "price": 570.7100219726562,
+    "size": 22493.407237187832,
+    "stop": 438.22876165663865
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FIX",
+    "old": 913.7363527162247,
+    "new": 975.7609655662934
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 238.39977082282354,
+    "new": 255.59978152507165
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BA",
+    "old": 154.77188709542762,
+    "new": 157.48869794486234
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FIS",
+    "old": 24.155395896653722,
+    "new": 24.205010230233633
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 400.89534148324327,
+    "new": 406.7175502940212
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BKR",
+    "old": 44.07158105401039,
+    "new": 44.1614198170682
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ON",
+    "old": 58.165038683148836,
+    "new": 58.82561354049233
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GLW",
+    "old": 89.62885128251402,
+    "new": 92.22769829142726
+   },
+   {
+    "kind": "stop_up",
+    "tk": "STX",
+    "old": 440.4279188565053,
+    "new": 441.7746964170972
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 215.07474159807253,
+    "new": 218.51787847292417
+   },
+   {
+    "kind": "stop_up",
+    "tk": "COHR",
+    "old": 180.70600047165817,
+    "new": 188.7273395531973
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 127.81806348160296,
+    "new": 158.69749004723064
+   }
+  ],
+  "2026-12-02": [
+   {
+    "kind": "stop_up",
+    "tk": "FIX",
+    "old": 975.7609655662934,
+    "new": 1004.5238678883279
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 255.59978152507165,
+    "new": 256.71612995139384
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BA",
+    "old": 157.48869794486234,
+    "new": 157.58353674360305
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FIS",
+    "old": 24.205010230233633,
+    "new": 24.34624484561559
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 406.7175502940212,
+    "new": 407.45665401883434
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BKR",
+    "old": 44.1614198170682,
+    "new": 44.34917560981528
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ON",
+    "old": 58.82561354049233,
+    "new": 59.209498614574066
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GEV",
+    "old": 650.5475988934828,
+    "new": 670.4237250730663
+   },
+   {
+    "kind": "stop_up",
+    "tk": "RDDT",
+    "old": 80.00964203206104,
+    "new": 80.04022736159494
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GLW",
+    "old": 92.22769829142726,
+    "new": 93.31571977664478
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 47.29714260563266,
+    "new": 47.54578663422241
+   },
+   {
+    "kind": "stop_up",
+    "tk": "STX",
+    "old": 441.7746964170972,
+    "new": 444.7030947781886
+   },
+   {
+    "kind": "stop_up",
+    "tk": "TER",
+    "old": 183.55873500774376,
+    "new": 185.47168219333895
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 218.51787847292417,
+    "new": 221.85604207684912
+   },
+   {
+    "kind": "stop_up",
+    "tk": "COHR",
+    "old": 188.7273395531973,
+    "new": 191.06859591288801
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 158.69749004723064,
+    "new": 160.34552786751775
+   }
+  ],
+  "2026-12-03": [
+   {
+    "kind": "stop_up",
+    "tk": "FIX",
+    "old": 1004.5238678883279,
+    "new": 1020.9868429907322
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 256.71612995139384,
+    "new": 258.68748234604874
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BA",
+    "old": 157.58353674360305,
+    "new": 158.21802729806987
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FIS",
+    "old": 24.34624484561559,
+    "new": 24.36962614455024
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 407.45665401883434,
+    "new": 408.6269178239204
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BKR",
+    "old": 44.34917560981528,
+    "new": 44.427091539593405
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 512.5420079590446,
+    "new": 516.5184812681393
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FCX",
+    "old": 44.52967383276102,
+    "new": 45.532296947540175
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MCHP",
+    "old": 53.80132063979159,
+    "new": 54.83168152216294
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ON",
+    "old": 59.209498614574066,
+    "new": 59.46524877892787
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GEV",
+    "old": 670.4237250730663,
+    "new": 692.3126811469489
+   },
+   {
+    "kind": "stop_up",
+    "tk": "RDDT",
+    "old": 80.04022736159494,
+    "new": 80.63263585205439
+   },
+   {
+    "kind": "stop_up",
+    "tk": "KLAC",
+    "old": 122.84495652187255,
+    "new": 123.35100668828684
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GLW",
+    "old": 93.31571977664478,
+    "new": 95.15464919369434
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 47.54578663422241,
+    "new": 48.40394564730529
+   },
+   {
+    "kind": "stop_up",
+    "tk": "STX",
+    "old": 444.7030947781886,
+    "new": 446.9989212602711
+   },
+   {
+    "kind": "stop_up",
+    "tk": "TER",
+    "old": 185.47168219333895,
+    "new": 192.05934453602416
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 221.85604207684912,
+    "new": 224.60277825069863
+   },
+   {
+    "kind": "stop_up",
+    "tk": "COHR",
+    "old": 191.06859591288801,
+    "new": 197.05216538705315
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 112.36775988302327,
+    "new": 117.18796611049896
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 160.34552786751775,
+    "new": 162.99442039079213
+   }
+  ],
+  "2026-12-04": [
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 258.68748234604874,
+    "new": 258.85737963552504
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FIS",
+    "old": 24.36962614455024,
+    "new": 24.476718975353826
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 408.6269178239204,
+    "new": 409.0493032451192
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BKR",
+    "old": 44.427091539593405,
+    "new": 44.55837094421857
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 516.5184812681393,
+    "new": 518.9815340849241
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FCX",
+    "old": 45.532296947540175,
+    "new": 45.99999151589738
+   },
+   {
+    "kind": "stop_up",
+    "tk": "RDDT",
+    "old": 80.63263585205439,
+    "new": 80.73467235350653
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 117.18796611049896,
+    "new": 117.43098897795495
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 162.99442039079213,
+    "new": 163.64569060041725
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SNDK",
+    "old": 64.93969235554798,
+    "new": 66.53681633866992
+   }
+  ],
+  "2026-12-07": [
+   {
+    "kind": "stop_up",
+    "tk": "FIX",
+    "old": 1020.9868429907322,
+    "new": 1022.1116691686185
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 258.85737963552504,
+    "new": 258.9775608752866
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FIS",
+    "old": 24.476718975353826,
+    "new": 24.50330514268832
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FCX",
+    "old": 45.99999151589738,
+    "new": 46.18999156604882
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MCHP",
+    "old": 54.83168152216294,
+    "new": 55.13122105578703
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ON",
+    "old": 59.46524877892787,
+    "new": 59.517472439795306
+   },
+   {
+    "kind": "stop_up",
+    "tk": "RDDT",
+    "old": 80.73467235350653,
+    "new": 80.88290986815561
+   },
+   {
+    "kind": "stop_up",
+    "tk": "KLAC",
+    "old": 123.35100668828684,
+    "new": 123.7633690394719
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 48.40394564730529,
+    "new": 48.46309645891494
+   },
+   {
+    "kind": "stop_up",
+    "tk": "TER",
+    "old": 192.05934453602416,
+    "new": 192.86148492524768
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 224.60277825069863,
+    "new": 225.30684421687113
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 117.43098897795495,
+    "new": 117.80273339765779
+   }
+  ],
+  "2026-12-08": [
+   {
+    "kind": "stop_up",
+    "tk": "FIX",
+    "old": 1022.1116691686185,
+    "new": 1030.449762135369
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 258.9775608752866,
+    "new": 261.2406143011869
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 409.0493032451192,
+    "new": 409.29901577506917
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BKR",
+    "old": 44.55837094421857,
+    "new": 44.653039175383505
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 518.9815340849241,
+    "new": 520.3391990599905
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FCX",
+    "old": 46.18999156604882,
+    "new": 46.41892159003501
+   },
+   {
+    "kind": "stop_up",
+    "tk": "AXON",
+    "old": 315.70213986213594,
+    "new": 332.9058452807492
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MCHP",
+    "old": 55.13122105578703,
+    "new": 55.27294038004931
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ON",
+    "old": 59.517472439795306,
+    "new": 59.62173399121229
+   },
+   {
+    "kind": "stop_up",
+    "tk": "RDDT",
+    "old": 80.88290986815561,
+    "new": 81.01093777744053
+   },
+   {
+    "kind": "stop_up",
+    "tk": "KLAC",
+    "old": 123.7633690394719,
+    "new": 124.51027024821776
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GLW",
+    "old": 95.15464919369434,
+    "new": 95.71156385693575
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 48.46309645891494,
+    "new": 49.01373303430704
+   },
+   {
+    "kind": "stop_up",
+    "tk": "STX",
+    "old": 446.9989212602711,
+    "new": 450.48188401841793
+   },
+   {
+    "kind": "stop_up",
+    "tk": "TER",
+    "old": 192.86148492524768,
+    "new": 195.34179533690687
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 225.30684421687113,
+    "new": 226.92926635373402
+   },
+   {
+    "kind": "stop_up",
+    "tk": "COHR",
+    "old": 197.05216538705315,
+    "new": 198.02257730998315
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 117.80273339765779,
+    "new": 119.89787481990736
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 163.64569060041725,
+    "new": 163.93863323623748
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SNDK",
+    "old": 66.53681633866992,
+    "new": 67.27378214800619
+   },
+   {
+    "kind": "stop_up",
+    "tk": "LITE",
+    "old": 438.22876165663865,
+    "new": 439.2835832425926
+   }
+  ],
+  "2026-12-09": [
+   {
+    "kind": "stop_up",
+    "tk": "FIX",
+    "old": 1030.449762135369,
+    "new": 1039.1139458837115
+   },
+   {
+    "kind": "sell",
+    "tk": "FIX",
+    "signal_day": "2026-11-09",
+    "buy_day": "2026-11-10",
+    "buy_px": 1104.6600341796875,
+    "sell_day": "2026-12-09",
+    "sell_px": 1159.8800048828125,
+    "size": 4895.323160996157,
+    "why": "20-day limit (sold at the close)",
+    "pct": 4.998820360522127,
+    "pnl": 244.6197804829444
+   },
+   {
+    "kind": "stop_up",
+    "tk": "WDC",
+    "old": 261.2406143011869,
+    "new": 262.1162686709463
+   },
+   {
+    "kind": "sell",
+    "tk": "WDC",
+    "signal_day": "2026-11-09",
+    "buy_day": "2026-11-10",
+    "buy_px": 283.0400085449219,
+    "sell_day": "2026-12-09",
+    "sell_px": 315.1199951171875,
+    "size": 4895.323160996157,
+    "why": "20-day limit (sold at the close)",
+    "pct": 11.334081968547615,
+    "pnl": 554.4940293609725
+   },
+   {
+    "kind": "sell",
+    "tk": "FIS",
+    "signal_day": "2026-11-23",
+    "buy_day": "2026-11-24",
+    "buy_px": 26.729999542236328,
+    "sell_day": "2026-12-09",
+    "sell_px": 24.50330514268832,
+    "size": 4500.804792884021,
+    "why": "trailing stop hit",
+    "pct": -8.330319632178028,
+    "pnl": -378.2990308568242
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 409.29901577506917,
+    "new": 410.0590862512361
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BKR",
+    "old": 44.653039175383505,
+    "new": 44.65996494857039
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 520.3391990599905,
+    "new": 522.7081543612101
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FCX",
+    "old": 46.41892159003501,
+    "new": 46.52657483930512
+   },
+   {
+    "kind": "stop_up",
+    "tk": "AXON",
+    "old": 332.9058452807492,
+    "new": 346.1454044801432
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MCHP",
+    "old": 55.27294038004931,
+    "new": 55.49663882944052
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ON",
+    "old": 59.62173399121229,
+    "new": 59.92081940011411
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GEV",
+    "old": 692.3126811469489,
+    "new": 697.4876771854508
+   },
+   {
+    "kind": "stop_up",
+    "tk": "RDDT",
+    "old": 81.01093777744053,
+    "new": 81.42227938976572
+   },
+   {
+    "kind": "stop_up",
+    "tk": "KLAC",
+    "old": 124.51027024821776,
+    "new": 125.07004904608203
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GLW",
+    "old": 95.71156385693575,
+    "new": 96.60403371576751
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 49.01373303430704,
+    "new": 49.37552703007406
+   },
+   {
+    "kind": "stop_up",
+    "tk": "STX",
+    "old": 450.48188401841793,
+    "new": 453.9838813227166
+   },
+   {
+    "kind": "stop_up",
+    "tk": "TER",
+    "old": 195.34179533690687,
+    "new": 196.95952136404188
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CIEN",
+    "old": 226.92926635373402,
+    "new": 229.53118715527694
+   },
+   {
+    "kind": "stop_up",
+    "tk": "COHR",
+    "old": 198.02257730998315,
+    "new": 199.14749114669831
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 119.89787481990736,
+    "new": 121.22230923741677
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 163.93863323623748,
+    "new": 166.1621829234649
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SNDK",
+    "old": 67.27378214800619,
+    "new": 68.38136796032774
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 160.34829741762832,
+    "new": 160.3530621681263
+   },
+   {
+    "kind": "stop_up",
+    "tk": "LITE",
+    "old": 439.2835832425926,
+    "new": 445.2885042986462
+   }
+  ],
+  "2026-12-10": [
+   {
+    "kind": "sell",
+    "tk": "BA",
+    "signal_day": "2026-11-23",
+    "buy_day": "2026-11-24",
+    "buy_px": 161.8699951171875,
+    "sell_day": "2026-12-10",
+    "sell_px": 158.21802729806987,
+    "size": 4500.804792884021,
+    "why": "trailing stop hit",
+    "pct": -2.2561116508799217,
+    "pnl": -102.09928249911809
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ON",
+    "old": 59.92081940011411,
+    "new": 60.15369485562927
+   },
+   {
+    "kind": "sell",
+    "tk": "GEV",
+    "signal_day": "2026-11-27",
+    "buy_day": "2026-11-30",
+    "buy_px": 756.7100219726562,
+    "sell_day": "2026-12-10",
+    "sell_px": 697.4876771854508,
+    "size": 580.6658944855584,
+    "why": "trailing stop hit",
+    "pct": -7.8262931727558716,
+    "pnl": -45.459962374500606
+   },
+   {
+    "kind": "stop_up",
+    "tk": "RDDT",
+    "old": 81.42227938976572,
+    "new": 81.63285285637983
+   },
+   {
+    "kind": "stop_up",
+    "tk": "KLAC",
+    "old": 125.07004904608203,
+    "new": 125.39246529090211
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 49.37552703007406,
+    "new": 49.41977529553891
+   },
+   {
+    "kind": "stop_up",
+    "tk": "STX",
+    "old": 453.9838813227166,
+    "new": 454.728608706613
+   },
+   {
+    "kind": "sell",
+    "tk": "CIEN",
+    "signal_day": "2026-11-27",
+    "buy_day": "2026-11-30",
+    "buy_px": 267.3999938964844,
+    "sell_day": "2026-12-10",
+    "sell_px": 229.53118715527694,
+    "size": 580.6658944855584,
+    "why": "trailing stop hit",
+    "pct": -14.161857743297922,
+    "pnl": -82.27650845007338
+   },
+   {
+    "kind": "stop_up",
+    "tk": "COHR",
+    "old": 199.14749114669831,
+    "new": 200.58946876695467
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 121.22230923741677,
+    "new": 121.3781666650086
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 166.1621829234649,
+    "new": 167.30947613254003
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 160.3530621681263,
+    "new": 160.3641218356354
+   },
+   {
+    "kind": "stop_up",
+    "tk": "LITE",
+    "old": 445.2885042986462,
+    "new": 447.1737015412254
+   }
+  ],
+  "2026-12-11": [
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 410.0590862512361,
+    "new": 410.3239341176611
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FCX",
+    "old": 46.52657483930512,
+    "new": 46.56314838515159
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MCHP",
+    "old": 55.49663882944052,
+    "new": 55.7418906961103
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ON",
+    "old": 60.15369485562927,
+    "new": 60.44478217009335
+   },
+   {
+    "kind": "stop_up",
+    "tk": "RDDT",
+    "old": 81.63285285637983,
+    "new": 82.35653662022328
+   },
+   {
+    "kind": "stop_up",
+    "tk": "KLAC",
+    "old": 125.39246529090211,
+    "new": 125.95106351933616
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GLW",
+    "old": 96.60403371576751,
+    "new": 97.19612428931751
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 49.41977529553891,
+    "new": 49.893949794057406
+   },
+   {
+    "kind": "stop_up",
+    "tk": "STX",
+    "old": 454.728608706613,
+    "new": 460.6136210099652
+   },
+   {
+    "kind": "stop_up",
+    "tk": "TER",
+    "old": 196.95952136404188,
+    "new": 197.18176158616626
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 121.3781666650086,
+    "new": 122.38839546994242
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 167.30947613254003,
+    "new": 169.35352252754913
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SNDK",
+    "old": 68.38136796032774,
+    "new": 69.61846229460502
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 160.3641218356354,
+    "new": 162.0158180804254
+   },
+   {
+    "kind": "stop_up",
+    "tk": "LITE",
+    "old": 447.1737015412254,
+    "new": 450.9098730410709
+   }
+  ],
+  "2026-12-14": [
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 410.3239341176611,
+    "new": 411.3021515073953
+   },
+   {
+    "kind": "sell",
+    "tk": "BKR",
+    "signal_day": "2026-11-27",
+    "buy_day": "2026-11-30",
+    "buy_px": 47.82500076293945,
+    "sell_day": "2026-12-14",
+    "sell_px": 44.65996494857039,
+    "size": 580.6658944855584,
+    "why": "trailing stop hit",
+    "pct": -6.61795245975555,
+    "pnl": -38.67102228155784
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 522.7081543612101,
+    "new": 523.6903450994415
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FCX",
+    "old": 46.56314838515159,
+    "new": 46.60462423422768
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MCHP",
+    "old": 55.7418906961103,
+    "new": 55.85925607145441
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ON",
+    "old": 60.44478217009335,
+    "new": 60.50094643125427
+   },
+   {
+    "kind": "stop_up",
+    "tk": "RDDT",
+    "old": 82.35653662022328,
+    "new": 82.8132328560979
+   },
+   {
+    "kind": "stop_up",
+    "tk": "KLAC",
+    "old": 125.95106351933616,
+    "new": 126.2342779651708
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GLW",
+    "old": 97.19612428931751,
+    "new": 97.87336580387799
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 49.893949794057406,
+    "new": 50.08045999597113
+   },
+   {
+    "kind": "stop_up",
+    "tk": "STX",
+    "old": 460.6136210099652,
+    "new": 461.88282686386515
+   },
+   {
+    "kind": "stop_up",
+    "tk": "TER",
+    "old": 197.18176158616626,
+    "new": 198.60377835414658
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 122.38839546994242,
+    "new": 122.46993856346774
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 169.35352252754913,
+    "new": 170.95827035168347
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SNDK",
+    "old": 69.61846229460502,
+    "new": 70.0592848469435
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 162.0158180804254,
+    "new": 163.25391668022422
+   },
+   {
+    "kind": "stop_up",
+    "tk": "LITE",
+    "old": 450.9098730410709,
+    "new": 453.39347917290286
+   }
+  ],
+  "2026-12-15": [
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 411.3021515073953,
+    "new": 412.0487094658315
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 523.6903450994415,
+    "new": 525.3399274453559
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FCX",
+    "old": 46.60462423422768,
+    "new": 46.774091622816655
+   },
+   {
+    "kind": "stop_up",
+    "tk": "AXON",
+    "old": 346.1454044801432,
+    "new": 346.36751790740874
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MCHP",
+    "old": 55.85925607145441,
+    "new": 56.330732849556135
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ON",
+    "old": 60.50094643125427,
+    "new": 60.85845442075143
+   },
+   {
+    "kind": "stop_up",
+    "tk": "KLAC",
+    "old": 126.2342779651708,
+    "new": 126.73182932110447
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GLW",
+    "old": 97.87336580387799,
+    "new": 98.7690558951846
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 50.08045999597113,
+    "new": 50.53044693116678
+   },
+   {
+    "kind": "stop_up",
+    "tk": "STX",
+    "old": 461.88282686386515,
+    "new": 465.23905970715487
+   },
+   {
+    "kind": "stop_up",
+    "tk": "TER",
+    "old": 198.60377835414658,
+    "new": 200.30993743550496
+   },
+   {
+    "kind": "stop_up",
+    "tk": "COHR",
+    "old": 200.58946876695467,
+    "new": 201.47619980568925
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 122.46993856346774,
+    "new": 123.69744286459839
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 170.95827035168347,
+    "new": 173.268190613553
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SNDK",
+    "old": 70.0592848469435,
+    "new": 70.73005054199301
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 163.25391668022422,
+    "new": 164.6212892654607
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FLEX",
+    "old": 63.644873430541615,
+    "new": 63.67719611065657
+   },
+   {
+    "kind": "stop_up",
+    "tk": "LITE",
+    "old": 453.39347917290286,
+    "new": 458.00535079766996
+   }
+  ],
+  "2026-12-16": [
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 412.0487094658315,
+    "new": 412.64237638875204
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FCX",
+    "old": 46.774091622816655,
+    "new": 46.996655918347884
+   },
+   {
+    "kind": "stop_up",
+    "tk": "AXON",
+    "old": 346.36751790740874,
+    "new": 347.0600198980486
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MCHP",
+    "old": 56.330732849556135,
+    "new": 56.40613668879209
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 50.53044693116678,
+    "new": 50.74283832275486
+   },
+   {
+    "kind": "stop_up",
+    "tk": "COHR",
+    "old": 201.47619980568925,
+    "new": 202.06002425717324
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 123.69744286459839,
+    "new": 123.8259160594182
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 173.268190613553,
+    "new": 173.7629621458299
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SNDK",
+    "old": 70.73005054199301,
+    "new": 70.78504693185064
+   },
+   {
+    "kind": "stop_up",
+    "tk": "LITE",
+    "old": 458.00535079766996,
+    "new": 475.86501716438215
+   }
+  ],
+  "2026-12-17": [
+   {
+    "kind": "buy",
+    "tk": "SMCI",
+    "price": 23.84000015258789,
+    "size": 20686.561594598876,
+    "stop": 19.988382791772256
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 412.64237638875204,
+    "new": 413.0072044668713
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BG",
+    "old": 84.24168649858079,
+    "new": 84.32337816870303
+   },
+   {
+    "kind": "stop_up",
+    "tk": "AXON",
+    "old": 347.0600198980486,
+    "new": 349.11643440519134
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ORCL",
+    "old": 91.88835012546915,
+    "new": 98.04721007889306
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GLW",
+    "old": 98.7690558951846,
+    "new": 98.80728688170191
+   },
+   {
+    "kind": "stop_up",
+    "tk": "STX",
+    "old": 465.23905970715487,
+    "new": 493.8937366927485
+   },
+   {
+    "kind": "stop_up",
+    "tk": "COHR",
+    "old": 202.06002425717324,
+    "new": 217.7828660652546
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 123.8259160594182,
+    "new": 137.9454978433995
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 173.7629621458299,
+    "new": 175.10953558072598
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SNDK",
+    "old": 70.78504693185064,
+    "new": 71.82182896688727
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 164.6212892654607,
+    "new": 165.98549569950558
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FLEX",
+    "old": 63.67719611065657,
+    "new": 69.14314144742148
+   },
+   {
+    "kind": "stop_up",
+    "tk": "LITE",
+    "old": 475.86501716438215,
+    "new": 477.6190921401246
+   }
+  ],
+  "2026-12-18": [
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 413.0072044668713,
+    "new": 414.7516871591093
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BG",
+    "old": 84.32337816870303,
+    "new": 84.43170749297396
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 525.3399274453559,
+    "new": 526.6711189946211
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FCX",
+    "old": 46.996655918347884,
+    "new": 47.15828962464306
+   },
+   {
+    "kind": "stop_up",
+    "tk": "AXON",
+    "old": 349.11643440519134,
+    "new": 374.02883735364867
+   },
+   {
+    "kind": "stop_up",
+    "tk": "RDDT",
+    "old": 82.8132328560979,
+    "new": 90.93647677826594
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ORCL",
+    "old": 98.04721007889306,
+    "new": 99.45954892457618
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GLW",
+    "old": 98.80728688170191,
+    "new": 99.54676665173102
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 50.74283832275486,
+    "new": 50.74887563682794
+   },
+   {
+    "kind": "stop_up",
+    "tk": "STX",
+    "old": 493.8937366927485,
+    "new": 495.2413232668714
+   },
+   {
+    "kind": "stop_up",
+    "tk": "TER",
+    "old": 200.30993743550496,
+    "new": 200.661639707481
+   },
+   {
+    "kind": "stop_up",
+    "tk": "COHR",
+    "old": 217.7828660652546,
+    "new": 225.3612331236516
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 137.9454978433995,
+    "new": 139.11867622009862
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 165.98549569950558,
+    "new": 166.40959706221827
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FLEX",
+    "old": 69.14314144742148,
+    "new": 71.18148959860315
+   },
+   {
+    "kind": "stop_up",
+    "tk": "LITE",
+    "old": 477.6190921401246,
+    "new": 536.992386618955
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SMCI",
+    "old": 19.988382791772256,
+    "new": 20.325076264879044
+   }
+  ],
+  "2026-12-21": [
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 414.7516871591093,
+    "new": 416.1219257960423
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BG",
+    "old": 84.43170749297396,
+    "new": 84.66087010996577
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 526.6711189946211,
+    "new": 529.3810380201169
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FCX",
+    "old": 47.15828962464306,
+    "new": 47.39449059069813
+   },
+   {
+    "kind": "stop_up",
+    "tk": "AXON",
+    "old": 374.02883735364867,
+    "new": 379.46750150681993
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MCHP",
+    "old": 56.40613668879209,
+    "new": 56.564202943465915
+   },
+   {
+    "kind": "stop_up",
+    "tk": "RDDT",
+    "old": 90.93647677826594,
+    "new": 96.41959135635993
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ORCL",
+    "old": 99.45954892457618,
+    "new": 100.29244229798815
+   },
+   {
+    "kind": "stop_up",
+    "tk": "GLW",
+    "old": 99.54676665173102,
+    "new": 100.2205681836177
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 50.74887563682794,
+    "new": 50.9939554253246
+   },
+   {
+    "kind": "stop_up",
+    "tk": "STX",
+    "old": 495.2413232668714,
+    "new": 500.74408798330023
+   },
+   {
+    "kind": "stop_up",
+    "tk": "TER",
+    "old": 200.661639707481,
+    "new": 202.38223796114585
+   },
+   {
+    "kind": "stop_up",
+    "tk": "COHR",
+    "old": 225.3612331236516,
+    "new": 227.35400506361955
+   },
+   {
+    "kind": "stop_up",
+    "tk": "MRVL",
+    "old": 139.11867622009862,
+    "new": 140.65162913936615
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 175.10953558072598,
+    "new": 175.99778102704857
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SNDK",
+    "old": 71.82182896688727,
+    "new": 72.77651424290907
+   },
+   {
+    "kind": "stop_up",
+    "tk": "VRT",
+    "old": 166.40959706221827,
+    "new": 167.71105367377578
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FLEX",
+    "old": 71.18148959860315,
+    "new": 71.49566795386477
+   },
+   {
+    "kind": "stop_up",
+    "tk": "LITE",
+    "old": 536.992386618955,
+    "new": 543.1850734634158
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SMCI",
+    "old": 20.325076264879044,
+    "new": 20.906143406716996
+   }
+  ],
+  "2026-12-22": [
+   {
+    "kind": "stop_up",
+    "tk": "CMI",
+    "old": 416.1219257960423,
+    "new": 416.54367192112176
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BG",
+    "old": 84.66087010996577,
+    "new": 84.92080708732313
+   },
+   {
+    "kind": "stop_up",
+    "tk": "CAT",
+    "old": 529.3810380201169,
+    "new": 530.285958644238
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FCX",
+    "old": 47.39449059069813,
+    "new": 47.56275967454425
+   },
+   {
+    "kind": "stop_up",
+    "tk": "AXON",
+    "old": 379.46750150681993,
+    "new": 379.91482143267206
+   },
+   {
+    "kind": "stop_up",
+    "tk": "RDDT",
+    "old": 96.41959135635993,
+    "new": 97.0774785817776
+   },
+   {
+    "kind": "stop_up",
+    "tk": "ORCL",
+    "old": 100.29244229798815,
+    "new": 100.73126817946556
+   },
+   {
+    "kind": "stop_up",
+    "tk": "INTC",
+    "old": 50.9939554253246,
+    "new": 51.04811164476366
+   },
+   {
+    "kind": "stop_up",
+    "tk": "BE",
+    "old": 175.99778102704857,
+    "new": 176.81071503968025
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SNDK",
+    "old": 72.77651424290907,
+    "new": 73.14390595191166
+   },
+   {
+    "kind": "stop_up",
+    "tk": "FLEX",
+    "old": 71.49566795386477,
+    "new": 71.7124053250103
+   },
+   {
+    "kind": "stop_up",
+    "tk": "SMCI",
+    "old": 20.906143406716996,
+    "new": 21.03641857249
+   }
+  ]
+ },
+ "equity": [
+  {
+   "day": "2026-10-27",
+   "equity": 100000.0,
+   "cash": 100000.0,
+   "spy": 769.6599731445312,
+   "positions": 0
+  },
+  {
+   "day": "2026-10-28",
+   "equity": 99837.75038583402,
+   "cash": 50000.0,
+   "spy": 772.3099975585938,
+   "positions": 1
+  },
+  {
+   "day": "2026-10-29",
+   "equity": 99344.76141771591,
+   "cash": 327.61929114204395,
+   "spy": 769.3599853515625,
+   "positions": 1
+  },
+  {
+   "day": "2026-10-30",
+   "equity": 94162.52162704934,
+   "cash": 327.61929114204395,
+   "spy": 755.719970703125,
+   "positions": 2
+  },
+  {
+   "day": "2026-11-02",
+   "equity": 93736.26625005735,
+   "cash": 41831.16605635154,
+   "spy": 752.0999755859375,
+   "positions": 1
+  },
+  {
+   "day": "2026-11-03",
+   "equity": 92950.0976104587,
+   "cash": 0.0,
+   "spy": 754.3499755859375,
+   "positions": 1
+  },
+  {
+   "day": "2026-11-04",
+   "equity": 93804.34577578107,
+   "cash": 0.0,
+   "spy": 766.8099975585938,
+   "positions": 4
+  },
+  {
+   "day": "2026-11-05",
+   "equity": 90808.51096110078,
+   "cash": 34267.262126973095,
+   "spy": 733.0,
+   "positions": 1
+  },
+  {
+   "day": "2026-11-06",
+   "equity": 87308.93700553948,
+   "cash": 34267.262126973095,
+   "spy": 735.2899780273438,
+   "positions": 1
+  },
+  {
+   "day": "2026-11-09",
+   "equity": 88715.0545384921,
+   "cash": 0.0,
+   "spy": 752.6900024414062,
+   "positions": 1
+  },
+  {
+   "day": "2026-11-10",
+   "equity": 94991.0991449223,
+   "cash": 0.0,
+   "spy": 749.9199829101562,
+   "positions": 8
+  },
+  {
+   "day": "2026-11-11",
+   "equity": 97857.5285407928,
+   "cash": 0.0,
+   "spy": 759.8099975585938,
+   "positions": 8
+  },
+  {
+   "day": "2026-11-12",
+   "equity": 95968.79571317541,
+   "cash": 0.0,
+   "spy": 757.1199951171875,
+   "positions": 8
+  },
+  {
+   "day": "2026-11-13",
+   "equity": 97479.57526729538,
+   "cash": 0.0,
+   "spy": 754.3699951171875,
+   "positions": 8
+  },
+  {
+   "day": "2026-11-16",
+   "equity": 95982.63126263981,
+   "cash": 0.0,
+   "spy": 739.9500122070312,
+   "positions": 8
+  },
+  {
+   "day": "2026-11-17",
+   "equity": 96091.08777719877,
+   "cash": 0.0,
+   "spy": 732.4400024414062,
+   "positions": 8
+  },
+  {
+   "day": "2026-11-18",
+   "equity": 96743.5676368422,
+   "cash": 0.0,
+   "spy": 730.2000122070312,
+   "positions": 8
+  },
+  {
+   "day": "2026-11-19",
+   "equity": 93468.31519655185,
+   "cash": 4531.4501768983055,
+   "spy": 715.8699951171875,
+   "positions": 7
+  },
+  {
+   "day": "2026-11-20",
+   "equity": 88866.97924040144,
+   "cash": 9001.609585768041,
+   "spy": 689.8099975585938,
+   "positions": 6
+  },
+  {
+   "day": "2026-11-23",
+   "equity": 91220.20415522094,
+   "cash": 0.0,
+   "spy": 722.2899780273438,
+   "positions": 6
+  },
+  {
+   "day": "2026-11-24",
+   "equity": 92952.15144301446,
+   "cash": 0.0,
+   "spy": 718.780029296875,
+   "positions": 8
+  },
+  {
+   "day": "2026-11-25",
+   "equity": 97167.21758990249,
+   "cash": 12193.983784196727,
+   "spy": 716.7000122070312,
+   "positions": 5
+  },
+  {
+   "day": "2026-11-27",
+   "equity": 100772.33057698248,
+   "cash": 0.0,
+   "spy": 728.3200073242188,
+   "positions": 5
+  },
+  {
+   "day": "2026-11-30",
+   "equity": 99971.53330781263,
+   "cash": 7.275957614183426e-12,
+   "spy": 732.9199829101562,
+   "positions": 25
+  },
+  {
+   "day": "2026-12-01",
+   "equity": 103460.78747341275,
+   "cash": 7.275957614183426e-12,
+   "spy": 739.0499877929688,
+   "positions": 28
+  },
+  {
+   "day": "2026-12-02",
+   "equity": 102906.56678397264,
+   "cash": 7.275957614183426e-12,
+   "spy": 738.8599853515625,
+   "positions": 28
+  },
+  {
+   "day": "2026-12-03",
+   "equity": 104924.56015707893,
+   "cash": 7.275957614183426e-12,
+   "spy": 739.1799926757812,
+   "positions": 28
+  },
+  {
+   "day": "2026-12-04",
+   "equity": 98942.35158387019,
+   "cash": 7.275957614183426e-12,
+   "spy": 728.0800170898438,
+   "positions": 28
+  },
+  {
+   "day": "2026-12-07",
+   "equity": 93477.43054051942,
+   "cash": 7.275957614183426e-12,
+   "spy": 721.1400146484375,
+   "positions": 28
+  },
+  {
+   "day": "2026-12-08",
+   "equity": 94088.00979487124,
+   "cash": 7.275957614183426e-12,
+   "spy": 724.3599853515625,
+   "positions": 28
+  },
+  {
+   "day": "2026-12-09",
+   "equity": 96810.58342190293,
+   "cash": 14712.265893863434,
+   "spy": 724.75,
+   "positions": 25
+  },
+  {
+   "day": "2026-12-10",
+   "equity": 91683.80333008655,
+   "cash": 20144.566722394877,
+   "spy": 703.5,
+   "positions": 22
+  },
+  {
+   "day": "2026-12-11",
+   "equity": 94180.98572957036,
+   "cash": 20144.566722394877,
+   "spy": 705.2899780273438,
+   "positions": 22
+  },
+  {
+   "day": "2026-12-14",
+   "equity": 94005.13406734969,
+   "cash": 20686.561594598876,
+   "spy": 697.4299926757812,
+   "positions": 21
+  },
+  {
+   "day": "2026-12-15",
+   "equity": 95024.97335068029,
+   "cash": 20686.561594598876,
+   "spy": 688.5700073242188,
+   "positions": 21
+  },
+  {
+   "day": "2026-12-16",
+   "equity": 100766.29591902954,
+   "cash": 0.0,
+   "spy": 696.1500244140625,
+   "positions": 21
+  },
+  {
+   "day": "2026-12-17",
+   "equity": 104430.48675306137,
+   "cash": 0.0,
+   "spy": 719.1400146484375,
+   "positions": 22
+  },
+  {
+   "day": "2026-12-18",
+   "equity": 109236.92159193715,
+   "cash": 0.0,
+   "spy": 727.3900146484375,
+   "positions": 22
+  },
+  {
+   "day": "2026-12-21",
+   "equity": 109493.80218317249,
+   "cash": 0.0,
+   "spy": 731.47998046875,
+   "positions": 22
+  },
+  {
+   "day": "2026-12-22",
+   "equity": 104065.36072098097,
+   "cash": 0.0,
+   "spy": 728.7000122070312,
+   "positions": 22
+  }
+ ],
+ "sell_plan": []
+}
