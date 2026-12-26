@@ -233,6 +233,8 @@ def test_portfolio_bots_are_in_the_report_but_not_in_its_totals(week):
     assert len(dr.report(TUE, user_id=week)["portfolios"]) == 3
     late = dr.report(date(2026, 12, 24), user_id=week)["portfolios"]
     assert all(p["day_usd"] is None and p["prices_of"] == "2026-12-22" for p in late)
+    assert page.portfolio_rows(late) == []                  # unknown, not "0 closed"
+    assert len(page.portfolio_rows(out["portfolios"])) == 3
     assert dr.report(date(2026, 10, 1), user_id=week)["portfolios"] == []
 
 

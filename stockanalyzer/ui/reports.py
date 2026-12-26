@@ -60,10 +60,12 @@ def position_rows(rows: list[dict]) -> list[dict]:
 
 
 def portfolio_rows(portfolios: list[dict]) -> list[dict]:
+    """Only the accounts that already have this day; the page names the others."""
     return [{"bot": p["bot"], "day %": p["day_pct"], "day $": p["day_usd"],
              "account $": p["value_usd"], "since start %": p["total_pct"],
              "opened": p["opened"], "closed": len(p["closed"]),
-             "realized $": p["realized_usd"], "still held": p["held"]} for p in portfolios]
+             "realized $": p["realized_usd"], "still held": p["held"]}
+            for p in portfolios if p["day_usd"] is not None]
 
 
 def portfolio_closed_rows(portfolios: list[dict]) -> list[dict]:
@@ -98,11 +100,14 @@ def _portfolios(portfolios: list[dict]) -> None:
     st.subheader("Long-term portfolio bots")
     st.caption("Separate \\$100,000 accounts, not in the totals above. Day % is the change of the "
                "whole account that day, out of the \\$100,000 it started with.")
-    _table(portfolio_rows(portfolios), "")
+    rows = portfolio_rows(portfolios)
+    if rows:
+        _table(rows, "")
     late = [f"{p['bot']} (prices of {p['prices_of']})" for p in portfolios if p["day_usd"] is None]
     if late:
         st.caption(f"No result for this day yet: {', '.join(late)}.")
-    _table(portfolio_closed_rows(portfolios), "None of them sold a stock on this day.")
+    if rows:
+        _table(portfolio_closed_rows(portfolios), "None of them sold a stock on this day.")
 
 
 def render_reports(user_id: str) -> None:
