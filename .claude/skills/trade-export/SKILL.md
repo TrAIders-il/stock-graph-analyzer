@@ -35,6 +35,10 @@ Files (newest first, every stored field kept, the app's columns first):
 Timestamps are ISO-8601 UTC. Unrealized P&L is **not** in the export (it needs a
 live price); compute it from `bot_positions` if asked.
 
+For **one day** (what each bot and ticker opened, closed and still held, with closing
+prices), use the saved daily report instead: `python -m stockanalyzer.dailyreport --user NAME
+[--day YYYY-MM-DD] [--csv]` with the app's `DATABASE_URL`, or the **Reports** page.
+
 After fetching, read the files from the folder in `exports/latest.txt` to answer
 the user's question — prefer the JSON for analysis.
 

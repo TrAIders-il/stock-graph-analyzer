@@ -1,0 +1,164 @@
+"""The daily report: what counts as opened, closed and held on a day, the end-of-day
+snapshot the worker writes, and the page's helpers. No network."""
+from __future__ import annotations
+
+import threading
+from datetime import date, datetime, timedelta
+
+import pandas as pd
+import pytest
+
+from stockanalyzer import dailyreport as dr
+from stockanalyzer import virtualbook
+from stockanalyzer.ui import reports as page
+
+MON, TUE, WED = date(2026, 12, 7), date(2026, 12, 8), date(2026, 12, 9)
+
+
+def et(day: date, clock: str) -> float:
+    return pd.Timestamp(f"{day} {clock}").tz_localize(dr.ET).timestamp()
+
+
+def at(day: date, clock: str) -> datetime:
+    return pd.Timestamp(et(day, clock), unit="s", tz="UTC").to_pydatetime()
+
+
+def buy(owner, ticker, trader, when, entry=100.0, stop=95.0, target=110.0, **kw):
+    trade = virtualbook.open_position(
+        ticker=ticker, trader=trader, entry=entry, stop=stop, target=target,
+        snapshot={"setup": "pullback"}, now=when, user_id=owner, **kw)
+    assert trade is not None
+    return trade["id"]
+
+
+@pytest.fixture()
+def week(owner):
+    """A swing bought Monday and sold Tuesday, a Tuesday day trade, one swing held."""
+    swing = buy(owner, "AAA", "bot-GO", et(MON, "10:00"))
+    buy(owner, "BBB", "bot-70", et(MON, "11:00"))
+    day_trade = buy(owner, "CCC", "bot-gap-mgd", et(TUE, "09:50"), horizon_days=1)
+    armed = buy(owner, "DDD", "bot-GO", et(TUE, "10:00"), kind="breakout_wait", trigger=101.0)
+    virtualbook.close_position(day_trade, 95.0, "stop_hit", et(TUE, "10:30"), user_id=owner)
+    virtualbook.close_position(swing, 110.0, "target_hit", et(TUE, "15:00"), user_id=owner)
+    virtualbook.close_position(armed, 100.0, "manual", et(TUE, "15:30"), user_id=owner)
+    return owner
+
+
+def test_a_swing_is_closed_on_the_day_it_was_sold(week):
+    out = dr.report(TUE, user_id=week)
+    closed = {r["ticker"]: r for r in out["closed"]}
+    assert set(closed) == {"AAA", "CCC"}            # the armed order never filled
+    assert closed["AAA"]["carried"] and closed["AAA"]["days_held"] == 1
+    assert not closed["CCC"]["carried"]
+    assert closed["AAA"]["setup"] == "pullback" and closed["AAA"]["category"] == "long"
+    t = out["totals"]
+    assert (t["opened"], t["closed"], t["wins"], t["held"]) == (1, 2, 1, 1)
+    # $1,000 stakes: +$100 and -$50, each less the $5 fee
+    assert t["realized_usd"] == pytest.approx(95 - 55)
+    assert t["fees_usd"] == 10
+    assert closed["AAA"]["r"] == pytest.approx(1.9)
+    assert sum(b["realized_usd"] for b in out["bots"].values()) == t["realized_usd"]
+    assert sum(b["closed"] for b in out["tickers"].values()) == t["closed"]
+
+
+def test_an_earlier_day_reads_as_it_stood_then(week):
+    out = dr.report(MON, user_id=week)
+    assert out["totals"]["opened"] == 2 and out["closed"] == []
+    assert {r["ticker"] for r in out["held"]} == {"AAA", "BBB"}
+    assert all(r["reason"] is None for r in out["held"])     # sold later, not that day
+    assert out["totals"]["unpriced"] == 2 and out["updated_at"] is None
+
+
+def test_a_longer_period_is_the_same_call(week):
+    start, end = dr.day_bounds(MON)[0], dr.day_bounds(WED)[1]
+    rows = dr._REPOSITORY.positions(week, start, end)
+    t = dr.summarize(rows, start, end)["totals"]
+    assert (t["opened"], t["closed"], t["held"]) == (3, 2, 1)
+
+
+def test_worker_freezes_the_day_with_closing_prices(week):
+    asked = []
+
+    def closes(tickers):
+        asked.append(tickers)
+        return {MON: {"AAA": 101.0, "BBB": 99.0}, TUE: {"BBB": 104.0}}
+
+    assert dr.write_due(at(TUE, "16:10"), closes) == dr.CATCH_UP_SESSIONS   # up to Monday
+    assert dr._REPOSITORY.get(week, TUE) is None        # Tuesday is not settled yet
+    assert dr.write_due(at(TUE, "16:31"), closes) == 1
+    out = dr.report(TUE, user_id=week)
+    assert out["held"][0]["price"] == 104.0
+    assert out["totals"]["unrealized_usd"] == pytest.approx(35)      # +$40 less the fee
+    assert out["updated_at"] == at(TUE, "16:31")
+    assert asked[-1] == ["BBB"]
+    assert dr.report(MON, user_id=week)["totals"]["unrealized_usd"] == pytest.approx(-10)
+    assert dr.write_due(at(TUE, "16:40"), closes) == 0
+
+    # after-hours: written once more, keeping the price when the source fails
+    def broken(_):
+        raise RuntimeError("no prices")
+
+    late = buy(week, "EEE", "me", et(TUE, "15:59"))
+    virtualbook.close_position(late, 102.0, "manual", et(TUE, "18:00"), user_id=week)
+    assert dr.write_due(at(TUE, "20:05"), broken) == 1
+    out = dr.report(TUE, user_id=week)
+    assert "EEE" in {r["ticker"] for r in out["closed"]}
+    assert out["held"][0]["price"] == 104.0
+    assert dr.write_due(at(TUE, "20:10"), closes) == 0
+
+
+def test_weekends_and_holidays_have_no_report():
+    due = dr._due(at(date(2026, 12, 27), "12:00"), lambda day: None)     # a Sunday
+    assert due[-1] == date(2026, 12, 24) and len(due) == dr.CATCH_UP_SESSIONS
+
+
+def test_reports_are_per_user(week):
+    from stockanalyzer.auth import AuthService
+    other = AuthService().create_user("someone-else", "correct horse battery staple").id
+    dr.write_due(at(TUE, "16:31"), lambda tickers: {})
+    assert dr._REPOSITORY.get(other, TUE) is None
+    assert dr.report(TUE, user_id=other)["totals"]["closed"] == 0
+
+
+def test_thread_survives_a_failure_and_stops():
+    calls, enough, stop = [], threading.Event(), threading.Event()
+
+    def write():
+        calls.append(1)
+        if len(calls) > 1:
+            enough.set()
+        raise RuntimeError("boom")
+
+    with dr.report_thread(stop, tick_s=0.01, write=write) as thread:
+        assert enough.wait(5)
+    assert stop.is_set() and not thread.is_alive()
+
+
+def test_page_helpers(week):
+    out = dr.report(TUE, user_id=week)
+    rows = page.group_rows(out["bots"], "bot")
+    assert rows[0]["bot"] == "bot-GO"                   # best result first
+    assert next(r for r in rows if r["bot"] == "bot-70")["open P&L $"] is None
+    assert page.position_rows(out["closed"])[0]["why closed"] in ("target hit", "stop hit")
+    assert "not finished" in page.status_line(out, TUE, MON)
+    assert "No saved report" in page.status_line(out, TUE, TUE)
+    dr.write_due(at(TUE, "16:31"), lambda tickers: {})
+    assert "2026-12-08 16:31 ET" in page.status_line(dr.report(TUE, user_id=week), TUE, TUE)
+    assert page.money(-3.5) == "-$3.50"
+
+
+def test_page_renders_a_day(week):
+    from streamlit.testing.v1 import AppTest
+
+    def script(user_id, day):
+        import streamlit as st
+
+        from stockanalyzer.ui.reports import render_reports
+        st.session_state.setdefault("report_day", day)
+        render_reports(user_id)
+
+    app = AppTest.from_function(script, args=(week, TUE)).run(timeout=30)
+    assert not app.exception
+    assert [m.label for m in app.metric] == ["Realized", "Open P&L", "Opened", "Closed", "Still held"]
+    app = AppTest.from_function(script, args=(week, TUE - timedelta(days=30))).run(timeout=30)
+    assert not app.exception and "No trades" in app.info[0].value
