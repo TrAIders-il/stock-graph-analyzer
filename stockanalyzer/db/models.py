@@ -178,6 +178,21 @@ class BrokerStatus(Base):
     open_orders: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
 
 
+class PortfolioBot(Base):
+    """One long-term portfolio bot account (``stockanalyzer.portfoliobots``).
+
+    These accounts are shared by every user: they trade whole stock indexes on daily
+    bars, not a user's radar, so they have no ``user_id``. ``state`` is the whole
+    account (cash, holdings, plan, closed trades, daily equity); only the
+    portfolio-bots worker writes it."""
+    __tablename__ = "portfolio_bots"
+    bot: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    last_day: Mapped[str] = mapped_column(String(10), nullable=False)
+    state: Mapped[dict] = mapped_column(JSON, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class ProviderRateLimit(Base):
     __tablename__ = "provider_rate_limits"
     provider: Mapped[str] = mapped_column(String(64), primary_key=True)
