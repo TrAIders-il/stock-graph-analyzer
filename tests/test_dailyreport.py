@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from stockanalyzer import dailyreport as dr
-from stockanalyzer import virtualbook
+from stockanalyzer import portfoliobots, virtualbook
 from stockanalyzer.ui import reports as page
 
 MON, TUE, WED = date(2026, 12, 7), date(2026, 12, 8), date(2026, 12, 9)
@@ -202,5 +202,45 @@ def test_page_renders_a_day(week):
     assert not app.exception
     assert [m.label for m in app.metric] == [
         "Day result", "Out of money traded", "Bots up / down", "Realized", "Open P&L", "Opened", "Closed", "Still held"]
+    portfoliobots.import_state("momentum_10", portfoliobots.seed_state("momentum_10"))
+    app = AppTest.from_function(script, args=(week, TUE)).run(timeout=30)
+    assert not app.exception
+    assert "Long-term portfolio bots" in [h.value for h in app.subheader]
     app = AppTest.from_function(script, args=(week, TUE - timedelta(days=30))).run(timeout=30)
     assert not app.exception and "No trades" in app.info[0].value
+
+
+def test_portfolio_bots_are_in_the_report_but_not_in_its_totals(week):
+    for bot in portfoliobots.BOTS:
+        portfoliobots.import_state(bot, portfoliobots.seed_state(bot))
+    day = date(2026, 12, 1)                                 # the monthly re-pick
+    out = dr.report(day, user_id=week)
+    assert out["totals"]["closed"] == 0
+    rows = {p["bot"]: p for p in out["portfolios"]}
+    assert set(rows) == {"Rebound Select 50", "Momentum 10", "Momentum 3 Markets"}
+    ten = rows["Momentum 10"]
+    equity = {e["day"]: e["equity"] for e in portfoliobots.seed_state("momentum_10")["equity"]}
+    change = equity["2026-12-01"] - equity["2026-11-30"]
+    assert ten["day_usd"] == pytest.approx(change, abs=0.01)
+    assert ten["day_pct"] == pytest.approx(change / 1000, abs=0.006)
+    assert {t["ticker"] for t in ten["closed"]} == {"MPC", "MU", "VLO"}
+    assert ten["opened"] == 3 and ten["held"] == 10
+    assert ten["realized_usd"] == pytest.approx(-895.19 - 1402.86 - 775.05, abs=0.02)
+    assert {"MPC", "MU"} <= set(dr.positions_frame(out)["ticker"])
+
+    # frozen reports show them too, and an account that is behind says so
+    dr.write_due(at(TUE, "16:31"), lambda tickers: {})
+    assert len(dr.report(TUE, user_id=week)["portfolios"]) == 3
+    late = dr.report(date(2026, 12, 24), user_id=week)["portfolios"]
+    assert all(p["day_usd"] is None and p["prices_of"] == "2026-12-22" for p in late)
+    assert dr.report(date(2026, 10, 1), user_id=week)["portfolios"] == []
+
+
+def test_a_portfolio_day_stored_twice_counts_once():
+    state = {"start_day": "2026-12-07", "start_cash": 100_000.0, "closed": [],
+             "parts": {"ta": {"positions": []}},
+             "equity": [{"day": "2026-12-07", "equity": 100_000.0},
+                        {"day": "2026-12-08", "equity": 100_400.0},     # Tel Aviv closed
+                        {"day": "2026-12-08", "equity": 101_000.0}]}    # then New York
+    out = dr.portfolio_day({"name": "M3", "last_day": "2026-12-08", "state": state}, TUE)
+    assert out["day_usd"] == 1000 and out["day_pct"] == 1.0

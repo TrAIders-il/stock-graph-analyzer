@@ -16,12 +16,14 @@ from stockanalyzer.session import now_et
 _USD = st.column_config.NumberColumn(format="dollar")
 _COLUMNS = {
     "realized $": _USD, "open P&L $": _USD, "fees $": _USD, "P&L $": _USD,
+    "account $": _USD, "invested $": _USD,
     "day $": _USD, "money traded $": _USD, "most in use $": _USD,
     "day %": st.column_config.NumberColumn(
         format="%+.2f%%", help="Day result out of a $10,000 account per bot"),
     "% of traded": st.column_config.NumberColumn(
         format="%+.2f%%", help="Day result out of the money put into the day's positions"),
     "win %": st.column_config.NumberColumn(format="%d%%"),
+    "since start %": st.column_config.NumberColumn(format="%+.2f%%"),
     "P&L %": st.column_config.NumberColumn(format="%.2f%%"),
 }
 
@@ -57,6 +59,19 @@ def position_rows(rows: list[dict]) -> list[dict]:
              "why closed": r["reason"] and r["reason"].replace("_", " ")} for r in rows]
 
 
+def portfolio_rows(portfolios: list[dict]) -> list[dict]:
+    return [{"bot": p["bot"], "day %": p["day_pct"], "day $": p["day_usd"],
+             "account $": p["value_usd"], "since start %": p["total_pct"],
+             "opened": p["opened"], "closed": len(p["closed"]),
+             "realized $": p["realized_usd"], "still held": p["held"]} for p in portfolios]
+
+
+def portfolio_closed_rows(portfolios: list[dict]) -> list[dict]:
+    return [{"ticker": t["ticker"], "bot": t["bot"], "opened": t["opened"], "days": t["days_held"],
+             "invested $": t["stake"], "P&L $": t["pnl_usd"], "P&L %": t["pnl_pct"],
+             "why closed": t["reason"]} for p in portfolios for t in p["closed"]]
+
+
 def status_line(report: dict, day: date, last_finished: date) -> str:
     at = report["updated_at"]
     if at is not None:
@@ -77,6 +92,19 @@ def _table(rows: list[dict], empty: str) -> None:
     st.dataframe(frame, hide_index=True, use_container_width=True, column_config=_COLUMNS)
 
 
+def _portfolios(portfolios: list[dict]) -> None:
+    if not portfolios:
+        return
+    st.subheader("Long-term portfolio bots")
+    st.caption("Separate \\$100,000 accounts, not in the totals above. Day % is the change of the "
+               "whole account that day, out of the \\$100,000 it started with.")
+    _table(portfolio_rows(portfolios), "")
+    late = [f"{p['bot']} (prices of {p['prices_of']})" for p in portfolios if p["day_usd"] is None]
+    if late:
+        st.caption(f"No result for this day yet: {', '.join(late)}.")
+    _table(portfolio_closed_rows(portfolios), "None of them sold a stock on this day.")
+
+
 def render_reports(user_id: str) -> None:
     st.header("Daily report")
     last_finished, today = last_finished_session(), now_et().date()
@@ -88,6 +116,7 @@ def render_reports(user_id: str) -> None:
     t = report["totals"]
     if not (t["closed"] or t["opened"] or t["held"]):
         st.info("No trades and no open positions on this day.")
+        _portfolios(report["portfolios"])
         return
     first = st.columns(3)
     first[0].metric("Day result", percent(t["day_pct"]),
@@ -133,6 +162,7 @@ def render_reports(user_id: str) -> None:
     if len(groups) > 1:
         _table(group_rows(groups, "kind"), "")
     _table(group_rows(report["bots"], "bot"), "")
+    _portfolios(report["portfolios"])
     st.subheader("Tickers")
     _table(group_rows(report["tickers"], "ticker"), "")
 
@@ -147,5 +177,5 @@ def render_reports(user_id: str) -> None:
 
     st.download_button(
         "Download positions (CSV)", icon=":material/download:",
-        data=pd.DataFrame(report["closed"] + report["held"]).to_csv(index=False),
+        data=dailyreport.positions_frame(report).to_csv(index=False),
         file_name=f"trades-{day}.csv", mime="text/csv")
