@@ -178,6 +178,18 @@ class BrokerStatus(Base):
     open_orders: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
 
 
+class DailyReport(Base):
+    """One user's finished trading day, frozen by the worker after the close.
+
+    Realized results can always be recomputed from ``trades``; what only exists here is
+    the closing price (and open P&L) of the positions still held that evening."""
+    __tablename__ = "daily_reports"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class ProviderRateLimit(Base):
     __tablename__ = "provider_rate_limits"
     provider: Mapped[str] = mapped_column(String(64), primary_key=True)
