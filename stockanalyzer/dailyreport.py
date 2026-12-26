@@ -18,6 +18,9 @@ a percentage of the account (``day_pct``: eight $1,000 trades that made $100 are
 of the money those trades used (``traded_pct``: $100 on $8,000 is +1.25%). The account is
 never compounded, so daily percentages add up to the week's.
 
+Fees are paid per order: half of a trade's round-trip fee on the day it is bought and half
+on the day it is sold. A position still held has only paid for its buy.
+
 The report thread runs in the radar worker beside the radar loop. It only reads the
 book, and it never raises into the worker.
 
@@ -68,8 +71,12 @@ def previous_session(day: date) -> date:
 
 
 def _open_pnl(trade: dict, price: float) -> float:
-    """Same rule as a close: net of the round-trip fee."""
-    return (price - trade["entry"]) * trade["shares"] - (trade["fee_usd"] or 0)
+    """Of a position not sold yet: only the buy's half of the fee is paid."""
+    return (price - trade["entry"]) * trade["shares"] - _order_fee(trade)
+
+
+def _order_fee(trade: dict) -> float:
+    return (trade["fee_usd"] or 0.0) / 2
 
 
 def _row(trade: dict, start: float, end: float, close: float | None,
@@ -102,7 +109,9 @@ def _row(trade: dict, start: float, end: float, close: float | None,
         "days_held": (until.date() - filled.date()).days,
         "carried": carried,
         "entry": trade["entry"], "stop": trade["stop"], "target": trade["target"],
-        "price": price, "stake": trade["stake"], "fee_usd": trade["fee_usd"] or 0.0,
+        "price": price, "stake": trade["stake"],
+        "fee_usd": _order_fee(trade) * (2 if closed else 1),        # paid so far
+        "day_fee_usd": _order_fee(trade) * ((not carried) + closed),
         "pnl_usd": pnl, "pnl_pct": pct,
         "prev_close": prev_close, "day_usd": day_usd,
         "day_pct_of_account": None if day_usd is None else round(day_usd / ACCOUNT_USD * 100, 3),
@@ -142,7 +151,7 @@ def _totals(rows: list[dict], opened: int) -> dict:
         "win_rate": round(wins / len(closed) * 100) if closed else None,
         "realized_usd": round(sum(r["pnl_usd"] for r in closed), 2),
         "realized_r": round(sum(r["r"] or 0 for r in closed), 2),
-        "fees_usd": round(sum(r["fee_usd"] for r in closed), 2),
+        "fees_usd": round(sum(r["day_fee_usd"] for r in rows), 2),
         # several bots can trade one plan: how many separate ideas were closed
         "ideas_closed": len({r["idea"] for r in closed}),
         "held": len(held), "unpriced": len(held) - len(priced),

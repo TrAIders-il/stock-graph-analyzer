@@ -9,7 +9,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from stockanalyzer import dailyreport, traders
+from stockanalyzer import costs, dailyreport, traders
 from stockanalyzer.bar_archive import last_finished_session
 from stockanalyzer.session import now_et
 
@@ -111,7 +111,8 @@ def render_reports(user_id: str) -> None:
     notes = [f"Day result: each bot is a {money(dailyreport.ACCOUNT_USD)} portfolio, and the "
              f"total is out of the {len(report['bots'])} that held or traded that day. A "
              "position held overnight counts from the previous close.",
-             f"P&L is after fees ({money(t['fees_usd'])} on closed trades)."]
+             f"P&L is after fees: {money(costs.ORDER_FEE)} per buy and "
+             f"{money(costs.ORDER_FEE)} per sell, {money(t['fees_usd'])} paid this day."]
     if t["ideas_closed"] < t["closed"]:
         notes.append(f"Several bots can trade one plan: {t['closed']} closed trades came "
                      f"from {t['ideas_closed']} separate ideas.")
