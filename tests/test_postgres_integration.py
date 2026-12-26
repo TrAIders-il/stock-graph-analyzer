@@ -236,3 +236,21 @@ def test_postgres_trade_query_sources(postgres_database):
         tq.SOURCES["events"] = original
     with postgres_database.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM trades")).scalar_one() == 1
+
+
+def test_postgres_daily_report_reads_the_book_and_is_saved(postgres_database):
+    from stockanalyzer import dailyreport, virtualbook
+
+    owner = AuthService().create_user("pg-report", "correct horse battery staple").id
+    day = date(2026, 12, 8)
+    start, _ = dailyreport.day_bounds(day)
+    trade = virtualbook.open_position(
+        ticker="AAA", trader="bot-GO", entry=100.0, stop=95.0, target=110.0,
+        snapshot={"setup": "pullback"}, now=start - 86400, user_id=owner)
+    virtualbook.close_position(trade["id"], 110.0, "target_hit", start + 50400, user_id=owner)
+    now = pd.Timestamp("2026-12-08 16:31", tz=dailyreport.ET).to_pydatetime()
+    dailyreport.write_due(now, lambda tickers: {})
+    report = dailyreport.report(day, user_id=owner)
+    assert report["updated_at"] == now
+    assert [(r["ticker"], r["setup"], r["carried"]) for r in report["closed"]] == [
+        ("AAA", "pullback", True)]

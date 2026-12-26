@@ -675,8 +675,10 @@ def main(argv: list[str] | None = None) -> int:
     # loop: it never touches the book, and a slow or unreachable gateway never delays
     # a radar cycle. It stops when run_forever returns.
     from stockanalyzer.brokers.poller import poller_thread
+    # The end-of-day report, on its own thread for the same reason: it only reads the book.
+    from stockanalyzer.dailyreport import report_thread
 
-    with poller_thread(threading.Event()):
+    with poller_thread(threading.Event()), report_thread(threading.Event()):
         return run_forever()
 
 

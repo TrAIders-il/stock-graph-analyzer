@@ -1,0 +1,151 @@
+"""The Reports page: one trading day, every bot and ticker. Read-only.
+
+``dailyreport`` holds the numbers; the pure helpers here only shape them into tables.
+"""
+from __future__ import annotations
+
+from datetime import date
+
+import pandas as pd
+import streamlit as st
+
+from stockanalyzer import costs, dailyreport, traders
+from stockanalyzer.bar_archive import last_finished_session
+from stockanalyzer.session import now_et
+
+_USD = st.column_config.NumberColumn(format="dollar")
+_COLUMNS = {
+    "realized $": _USD, "open P&L $": _USD, "fees $": _USD, "P&L $": _USD,
+    "day $": _USD, "money traded $": _USD, "most in use $": _USD,
+    "day %": st.column_config.NumberColumn(
+        format="%+.2f%%", help="Day result out of a $10,000 account per bot"),
+    "% of traded": st.column_config.NumberColumn(
+        format="%+.2f%%", help="Day result out of the money put into the day's positions"),
+    "win %": st.column_config.NumberColumn(format="%d%%"),
+    "P&L %": st.column_config.NumberColumn(format="%.2f%%"),
+}
+
+
+def money(value: float) -> str:
+    return f"{'-' if value < 0 else ''}${abs(value):,.2f}"
+
+
+def percent(value: float | None) -> str:
+    return "–" if value is None else f"{value:+.2f}%"
+
+
+def group_rows(groups: dict[str, dict], label: str) -> list[dict]:
+    """One line per bot (or ticker), best day first. A ticker has no account of its own."""
+    return [{label: name, **({} if label == "ticker" else {"day %": t["day_pct"]}),
+             "day $": t["day_usd"], "% of traded": t["traded_pct"],
+             "money traded $": t["traded_usd"], "opened": t["opened"], "closed": t["closed"],
+             "win %": t["win_rate"], "realized $": t["realized_usd"], "R": t["realized_r"],
+             "fees $": t["fees_usd"], "still held": t["held"],
+             "open P&L $": (None if t["held"] and t["unpriced"] == t["held"]
+                            else t["unrealized_usd"]),
+             "most in use $": t["peak_usd"]}
+            for name, t in sorted(groups.items(), key=lambda kv: (
+                -(kv[1]["day_usd"] or 0), -kv[1]["realized_usd"]))]
+
+
+def position_rows(rows: list[dict]) -> list[dict]:
+    return [{"ticker": r["ticker"], "bot": r["bot"], "setup": r["setup"],
+             "opened (ET)": r["opened"], "closed (ET)": r["closed"], "days": r["days_held"],
+             "entry": r["entry"], "exit / close": r["price"], "day $": r["day_usd"],
+             "P&L $": r["pnl_usd"],
+             "P&L %": r["pnl_pct"], "R": r["r"],
+             "why closed": r["reason"] and r["reason"].replace("_", " ")} for r in rows]
+
+
+def status_line(report: dict, day: date, last_finished: date) -> str:
+    at = report["updated_at"]
+    if at is not None:
+        when = pd.Timestamp(at).tz_convert(dailyreport.ET).strftime("%Y-%m-%d %H:%M")
+        return f"Final report, saved {when} ET by release {report['release']}."
+    if day > last_finished:
+        return ("The day is not finished: this is the book so far. The final report, with "
+                "closing prices, is saved about 30 minutes after the close.")
+    return ("No saved report for this day. Trades come from the book; positions held that "
+            "evening have no closing price.")
+
+
+def _table(rows: list[dict], empty: str) -> None:
+    if not rows:
+        st.caption(empty)
+        return
+    frame = pd.DataFrame(rows).dropna(axis=1, how="all")
+    st.dataframe(frame, hide_index=True, use_container_width=True, column_config=_COLUMNS)
+
+
+def render_reports(user_id: str) -> None:
+    st.header("Daily report")
+    last_finished, today = last_finished_session(), now_et().date()
+    day = st.date_input("Trading day (New York)", value=last_finished, max_value=today,
+                        key="report_day", width=220)
+    report = dailyreport.report(day, user_id=user_id)
+    st.caption(status_line(report, day, last_finished))
+
+    t = report["totals"]
+    if not (t["closed"] or t["opened"] or t["held"]):
+        st.info("No trades and no open positions on this day.")
+        return
+    first = st.columns(3)
+    first[0].metric("Day result", percent(t["day_pct"]),
+                    None if t["day_usd"] is None else money(t["day_usd"]),
+                    delta_color="off", delta_arrow="off")
+    first[1].metric("Out of money traded", percent(t["traded_pct"]),
+                    f"{money(t['traded_usd'])} traded", delta_color="off", delta_arrow="off")
+    first[2].metric("Bots up / down",
+                    f"{sum((b['day_usd'] or 0) > 0 for b in report['bots'].values())} / "
+                    f"{sum((b['day_usd'] or 0) < 0 for b in report['bots'].values())}")
+    cells = st.columns(5)
+    cells[0].metric("Realized", money(t["realized_usd"]), f"{t['realized_r']:+.2f}R",
+                    delta_color="off", delta_arrow="off")
+    cells[1].metric("Open P&L", "–" if t["unpriced"] == t["held"] and t["held"]
+                    else money(t["unrealized_usd"]))
+    cells[2].metric("Opened", t["opened"])
+    cells[3].metric("Closed", t["closed"],
+                    f"{t['wins']} won, {t['losses']} lost" if t["closed"] else None,
+                    delta_color="off", delta_arrow="off")
+    cells[4].metric("Still held", t["held"])
+    notes = [f"Day result: each bot is a {money(dailyreport.ACCOUNT_USD)} portfolio, and the "
+             f"total is out of the {len(report['bots'])} that held or traded that day. A "
+             "position held overnight counts from the previous close.",
+             f"P&L is after fees: {money(costs.ORDER_FEE)} per buy and "
+             f"{money(costs.ORDER_FEE)} per sell, {money(t['fees_usd'])} paid this day."]
+    if t["ideas_closed"] < t["closed"]:
+        notes.append(f"Several bots can trade one plan: {t['closed']} closed trades came "
+                     f"from {t['ideas_closed']} separate ideas.")
+    if t["unpriced"]:
+        notes.append("Held positions with no closing price, left out of the open P&L: "
+                     f"{t['unpriced']}.")
+    if t["day_unknown"]:
+        notes.append("Positions left out of the day result because a closing price is "
+                     f"missing: {t['day_unknown']}.")
+    over = [name for name, b in report["bots"].items() if b["peak_usd"] > b["account_usd"]]
+    if over:
+        notes.append("Held more than its account at one moment, so its % assumes borrowed "
+                     f"money: {', '.join(over)}.")
+    st.caption(" ".join(notes).replace("$", "\\$"))
+
+    st.subheader("Bots")
+    groups = {traders.CATEGORY_LABELS[c]: v for c, v in report["categories"].items()}
+    if len(groups) > 1:
+        _table(group_rows(groups, "kind"), "")
+    _table(group_rows(report["bots"], "bot"), "")
+    st.subheader("Tickers")
+    _table(group_rows(report["tickers"], "ticker"), "")
+
+    carried = [r for r in report["closed"] if r["carried"]]
+    st.subheader("Closed: held from earlier days")
+    _table(position_rows(carried), "No position from an earlier day was closed.")
+    st.subheader("Closed: opened the same day")
+    _table(position_rows([r for r in report["closed"] if not r["carried"]]),
+           "No same-day trade was closed.")
+    st.subheader("Still held")
+    _table(position_rows(report["held"]), "Nothing was held at the end of the day.")
+
+    st.download_button(
+        "Download positions (CSV)", icon=":material/download:",
+        data=pd.DataFrame(report["closed"] + report["held"]).to_csv(index=False),
+        file_name=f"trades-{day}.csv", mime="text/csv")
