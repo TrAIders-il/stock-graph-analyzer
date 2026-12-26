@@ -115,6 +115,8 @@ Each row is its own PR into `devel`, with tests and `python scripts/bump_version
 | 6 | none | | Staging paper run, 1 account then 2 | Go-live criteria below |
 | 7 | `devel` to `main` | | Production gateways, live settings | Owner's explicit approval |
 
+PR 1 comes before anyone besides the owner connects an account.
+
 For PR 5: `algo-gate`, a replay A/B, a dated `algolab/LEARNINGS.md` entry, and the
 `## ⚠️ ALGORITHM CHANGE` section.
 
@@ -153,6 +155,7 @@ shared.
 - Fees and slippage measured; each live bot judged on the idea-level view.
 - Each user has practised closing a position from IBKR Mobile.
 - Legal check and written agreement for friends' real money.
+- One successful test of the stop-all button.
 
 ## 9. What the owner does
 
@@ -175,10 +178,14 @@ The server cap (`BROKER_DAILY_LOSS_LIMIT_USD`) is the most anyone can choose.
 
 Answers:
 
+- Michael: $100 for paper testing; $30 stops the day after one loss.
+
 **T2. Which bots should trade first?**
 Suggested: day-trade bots only, because swing bots can hold for about 3 days.
 
 Answers:
+
+- Michael: Day-trade bots only at first.
 
 **T3. Login: are you fine logging in by hand every week, and after a server reboot?**
 Planned: no passwords stored on the server. Your bots cannot trade until you log
@@ -186,11 +193,15 @@ in. The server's owner can technically reach a logged-in session.
 
 Answers:
 
+- Michael: Yes, weekly manual login is fine.
+
 **T4. Do you want to trade real money later, or paper only?**
 Live mode is admin-only today, so real money for others needs a code change, a
 legal check and a written agreement.
 
 Answers:
+
+- Michael: Paper only for now; decide on real money after 4–6 clean weeks.
 
 **T5. Are you willing to share the server cost?**
 Up to 1 or 2 accounts may fit in the free allowance; 5 accounts needs paid
@@ -198,10 +209,16 @@ capacity. The price has not been checked yet.
 
 Answers:
 
+- Michael: Stay on the free allowance with 1–2 accounts, then check the price
+  before adding more.
+
 **T6. Do you agree with the go-live criteria in section 8?**
 Anything to add or change?
 
 Answers:
+
+- Michael: Agreed. Please add one successful test of the stop-all button.
+  Also: do account isolation (PR 1) before anyone else connects.
 
 ## 11. Open technical checks
 
