@@ -90,7 +90,7 @@ def test_worker_freezes_the_day_with_closing_prices(week):
     assert out["held"][0]["price"] == 104.0
     assert out["totals"]["unrealized_usd"] == pytest.approx(35)      # +$40 less the fee
     assert out["updated_at"] == at(TUE, "16:31")
-    assert asked[-1] == ["BBB"]
+    assert asked[-1] == ["AAA", "BBB"]      # AAA was sold, but its day starts at Monday's close
     assert dr.report(MON, user_id=week)["totals"]["unrealized_usd"] == pytest.approx(-10)
     assert dr.write_due(at(TUE, "16:40"), closes) == 0
 
@@ -104,7 +104,44 @@ def test_worker_freezes_the_day_with_closing_prices(week):
     out = dr.report(TUE, user_id=week)
     assert "EEE" in {r["ticker"] for r in out["closed"]}
     assert out["held"][0]["price"] == 104.0
+    assert out["held"][0]["day_usd"] == pytest.approx(50)
     assert dr.write_due(at(TUE, "20:10"), closes) == 0
+
+
+def test_the_day_result_is_a_percentage_of_the_account(week):
+    closes = {MON: {"AAA": 101.0, "BBB": 99.0}, TUE: {"BBB": 104.0}}
+    dr.write_due(at(TUE, "16:31"), lambda tickers: closes)
+    monday, tuesday = (dr.report(d, user_id=week) for d in (MON, TUE))
+    # AAA made $95 in all: $5 by Monday's close, $90 on Tuesday
+    assert monday["bots"]["bot-GO"]["day_usd"] == pytest.approx(5)
+    go = tuesday["bots"]["bot-GO"]
+    assert go["day_usd"] == pytest.approx(90) and go["realized_usd"] == pytest.approx(95)
+    assert go["day_pct"] == pytest.approx(0.9) and go["traded_pct"] == pytest.approx(9.0)
+    # all three bots: +90 (AAA) -55 (CCC) +50 (BBB, 99 to 104)
+    t = tuesday["totals"]
+    assert t["day_usd"] == pytest.approx(85) and t["account_usd"] == 30_000
+    assert t["day_pct"] == pytest.approx(0.28) and t["traded_usd"] == 3000
+    assert t["day_unknown"] == 0
+
+
+def test_an_unfinished_day_starts_from_the_saved_closes(week):
+    dr.write_due(at(TUE, "16:10"), lambda tickers: {MON: {"AAA": 101.0}})
+    out = dr.report(TUE, user_id=week)
+    assert out["updated_at"] is None
+    assert out["bots"]["bot-GO"]["day_usd"] == pytest.approx(90)
+    assert out["bots"]["bot-70"]["day_pct"] is None         # still held, no price: not zero
+    assert out["totals"]["day_unknown"] == 1
+
+
+def test_reused_money_is_counted_once_in_the_peak(owner):
+    for i in range(8):                  # eight $1,000 trades, one after the other
+        trade = buy(owner, f"T{i}", "bot-gap-mgd", et(TUE, f"1{i // 2}:{i % 2 * 30:02d}"))
+        virtualbook.close_position(trade, 101.75, "target_hit",
+                                   et(TUE, f"1{i // 2}:{i % 2 * 30 + 29}"), user_id=owner)
+    bot = dr.report(TUE, user_id=owner)["bots"]["bot-gap-mgd"]
+    assert bot["day_usd"] == pytest.approx(100)             # 8 x ($17.50 less the $5 fee)
+    assert bot["day_pct"] == pytest.approx(1.0) and bot["traded_pct"] == pytest.approx(1.25)
+    assert bot["traded_usd"] == 8000 and bot["peak_usd"] == 1000
 
 
 def test_weekends_and_holidays_have_no_report():
@@ -145,6 +182,7 @@ def test_page_helpers(week):
     dr.write_due(at(TUE, "16:31"), lambda tickers: {})
     assert "2026-12-08 16:31 ET" in page.status_line(dr.report(TUE, user_id=week), TUE, TUE)
     assert page.money(-3.5) == "-$3.50"
+    assert page.percent(1) == "+1.00%" and page.percent(None) == "–"
 
 
 def test_page_renders_a_day(week):
@@ -159,6 +197,7 @@ def test_page_renders_a_day(week):
 
     app = AppTest.from_function(script, args=(week, TUE)).run(timeout=30)
     assert not app.exception
-    assert [m.label for m in app.metric] == ["Realized", "Open P&L", "Opened", "Closed", "Still held"]
+    assert [m.label for m in app.metric] == [
+        "Day result", "Out of money traded", "Bots up / down", "Realized", "Open P&L", "Opened", "Closed", "Still held"]
     app = AppTest.from_function(script, args=(week, TUE - timedelta(days=30))).run(timeout=30)
     assert not app.exception and "No trades" in app.info[0].value

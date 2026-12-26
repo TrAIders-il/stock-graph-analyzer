@@ -11,6 +11,13 @@ order that never filled is not a trade) and as *closed* on the day it was sold, 
 day it was opened: a swing bought on Monday and sold on Thursday is in Thursday's closed
 list, marked ``carried``.
 
+Every bot is a portfolio of ``ACCOUNT_USD``. Its day result (``day_usd``) is what the day
+itself added: a position held overnight counts from the previous close, not from its entry,
+so a five-day swing does not put five days of profit on the day it is sold. It is shown as
+a percentage of the account (``day_pct``: eight $1,000 trades that made $100 are +1%) and
+of the money those trades used (``traded_pct``: $100 on $8,000 is +1.25%). The account is
+never compounded, so daily percentages add up to the week's.
+
 The report thread runs in the radar worker beside the radar loop. It only reads the
 book, and it never raises into the worker.
 
@@ -35,6 +42,7 @@ from stockanalyzer.version import release
 log = logging.getLogger(__name__)
 
 ET = "America/New_York"
+ACCOUNT_USD = 10_000.0          # what each bot's portfolio is assumed to hold
 TICK_S = 300.0                  # how often the worker looks for a day to report
 CATCH_UP_SESSIONS = 5           # a worker that was down fills in this many past sessions
 AFTER_HOURS_END = time(20, 0)   # manual trades can still close until then
@@ -52,7 +60,20 @@ def _et(ts: float) -> pd.Timestamp:
     return pd.Timestamp(ts, unit="s", tz="UTC").tz_convert(ET)
 
 
-def _row(trade: dict, start: float, end: float, close: float | None) -> dict:
+def previous_session(day: date) -> date:
+    day -= timedelta(days=1)
+    while not is_trading_day(day):
+        day -= timedelta(days=1)
+    return day
+
+
+def _open_pnl(trade: dict, price: float) -> float:
+    """Same rule as a close: net of the round-trip fee."""
+    return (price - trade["entry"]) * trade["shares"] - (trade["fee_usd"] or 0)
+
+
+def _row(trade: dict, start: float, end: float, close: float | None,
+         prev_close: float | None) -> dict:
     closed = trade["closed_ts"] is not None and trade["closed_ts"] < end
     filled = _et(trade["filled_ts"])
     until = _et(trade["closed_ts"] if closed else end - 1)
@@ -60,10 +81,17 @@ def _row(trade: dict, start: float, end: float, close: float | None) -> dict:
         price, pnl, pct = trade["exit_price"], trade["pnl_usd"], trade["pnl_pct"]
     elif close is None:
         price = pnl = pct = None
-    else:                           # same rule as a close: net of the round-trip fee
+    else:
         price = round(close, 4)
-        pnl = round((close - trade["entry"]) * trade["shares"] - (trade["fee_usd"] or 0), 2)
+        pnl = round(_open_pnl(trade, close), 2)
         pct = round(pnl / trade["stake"] * 100, 2) if trade["stake"] else None
+    carried = trade["filled_ts"] < start
+    if not carried:
+        prev_close, day_usd = None, pnl
+    elif pnl is None or prev_close is None:
+        day_usd = None
+    else:
+        day_usd = round(pnl - _open_pnl(trade, prev_close), 2)
     risk = (trade["entry"] - trade["init_stop"]) * trade["shares"]
     return {
         "id": trade["id"], "ticker": trade["ticker"], "bot": trade["trader"],
@@ -72,13 +100,27 @@ def _row(trade: dict, start: float, end: float, close: float | None) -> dict:
         "opened": filled.strftime("%Y-%m-%d %H:%M"),
         "closed": until.strftime("%Y-%m-%d %H:%M") if closed else None,
         "days_held": (until.date() - filled.date()).days,
-        "carried": trade["filled_ts"] < start,
+        "carried": carried,
         "entry": trade["entry"], "stop": trade["stop"], "target": trade["target"],
         "price": price, "stake": trade["stake"], "fee_usd": trade["fee_usd"] or 0.0,
         "pnl_usd": pnl, "pnl_pct": pct,
+        "prev_close": prev_close, "day_usd": day_usd,
+        "day_pct_of_account": None if day_usd is None else round(day_usd / ACCOUNT_USD * 100, 3),
         "r": round(pnl / risk, 2) if pnl is not None and risk > 0 else None,
         "reason": trade["close_reason"] if closed else None,
     }
+
+
+def _peak_usd(rows: list[dict]) -> float:
+    """The most money in positions at one moment; money freed in a minute is reusable in it."""
+    moves = [(r["opened"], 1, r["stake"]) for r in rows]
+    moves += [(r["closed"], 0 if r["closed"] > r["opened"] else 2, -r["stake"])
+              for r in rows if r["closed"]]
+    now = peak = 0.0
+    for *_, usd in sorted(moves):
+        now += usd
+        peak = max(peak, now)
+    return round(peak, 2)
 
 
 def _totals(rows: list[dict], opened: int) -> dict:
@@ -86,7 +128,16 @@ def _totals(rows: list[dict], opened: int) -> dict:
     held = [r for r in rows if not r["closed"]]
     priced = [r["pnl_usd"] for r in held if r["pnl_usd"] is not None]
     wins = sum(r["pnl_usd"] > 0 for r in closed)
+    known = [r for r in rows if r["day_usd"] is not None]
+    day_usd = round(sum(r["day_usd"] for r in known), 2) if known else None
+    traded = sum(r["stake"] for r in known)
+    account = ACCOUNT_USD * len({r["bot"] for r in rows})
     return {
+        "account_usd": account, "day_usd": day_usd,
+        "day_pct": round(day_usd / account * 100, 2) if known else None,
+        "traded_usd": round(traded, 2),
+        "traded_pct": round(day_usd / traded * 100, 2) if traded else None,
+        "day_unknown": len(rows) - len(known), "peak_usd": _peak_usd(rows),
         "opened": opened, "closed": len(closed), "wins": wins, "losses": len(closed) - wins,
         "win_rate": round(wins / len(closed) * 100) if closed else None,
         "realized_usd": round(sum(r["pnl_usd"] for r in closed), 2),
@@ -100,12 +151,16 @@ def _totals(rows: list[dict], opened: int) -> dict:
 
 
 def summarize(trades: Iterable[dict], start: float, end: float,
-              closes: dict[str, float] | None = None) -> dict:
+              closes: dict[str, float] | None = None,
+              prev_closes: dict[str, float] | None = None) -> dict:
     """The report of ``[start, end)``: totals, the same per bot, ticker and kind of
     trading, and the closed and still-held positions behind them. ``closes`` prices the
-    held positions; one without a price is counted in ``unpriced``, never as zero."""
-    closes = closes or {}
-    rows = [_row(t, start, end, closes.get(t["ticker"])) for t in trades]
+    held positions; one without a price is counted in ``unpriced``, never as zero.
+    ``prev_closes`` (the last session before ``start``) is where the result of positions
+    carried into the period begins; without it they are counted in ``day_unknown``."""
+    closes, prev_closes = closes or {}, prev_closes or {}
+    rows = [_row(t, start, end, closes.get(t["ticker"]), prev_closes.get(t["ticker"]))
+            for t in trades]
 
     def totals(items: list[dict]) -> dict:
         return _totals(items, opened=sum(not r["carried"] for r in items))
@@ -124,6 +179,13 @@ def summarize(trades: Iterable[dict], start: float, end: float,
     }
 
 
+def _saved_closes(user_id: str, day: date) -> dict[str, float]:
+    """The closing prices kept in the saved report of ``day``."""
+    saved = _REPOSITORY.get(user_id, day)
+    return {r["ticker"]: r["price"] for r in (saved or {}).get("held", [])
+            if r["price"] is not None}
+
+
 def report(day: date, *, user_id: str) -> dict:
     """The frozen report of ``day``; before it exists (today, or a day from before
     reports were kept) the same report from the book, with held positions unpriced and
@@ -133,7 +195,8 @@ def report(day: date, *, user_id: str) -> dict:
         return saved
     bounds = day_bounds(day)
     return {"day": day.isoformat(), "updated_at": None,
-            **summarize(_REPOSITORY.positions(user_id, *bounds), *bounds)}
+            **summarize(_REPOSITORY.positions(user_id, *bounds), *bounds,
+                        prev_closes=_saved_closes(user_id, previous_session(day)))}
 
 
 def daily_closes(tickers: list[str]) -> dict[date, dict[str, float]]:
@@ -160,9 +223,7 @@ def _due(now: datetime, saved_at: Callable[[date], datetime | None]) -> list[dat
         at = saved_at(day)
         if at is None or at < final <= now:
             due.append(day)
-        day -= timedelta(days=1)
-        while not is_trading_day(day):
-            day -= timedelta(days=1)
+        day = previous_session(day)
     return due[::-1]
 
 
@@ -184,8 +245,10 @@ def write_due(now: datetime | None = None,
                             _REPOSITORY.positions(user_id, *bounds)))
     if not pending:
         return 0
-    held = sorted({t["ticker"] for _, _, (_, end), _, rows in pending for t in rows
-                   if t["closed_ts"] is None or t["closed_ts"] >= end})
+    # held that evening (its close), or carried into the day (the close before it)
+    held = sorted({t["ticker"] for _, _, (start, end), _, rows in pending for t in rows
+                   if t["closed_ts"] is None or t["closed_ts"] >= end
+                   or t["filled_ts"] < start})
     closes: dict = {}
     if held:
         try:
@@ -195,8 +258,14 @@ def write_due(now: datetime | None = None,
     for user_id, day, bounds, saved, rows in pending:
         known = {r["ticker"]: r["price"] for r in (saved or {}).get("held", [])
                  if r["price"] is not None}
+        before = previous_session(day)
+        known_prev = {r["ticker"]: r["prev_close"]
+                      for r in (saved or {}).get("held", []) + (saved or {}).get("closed", [])
+                      if r["prev_close"] is not None}
         payload = {"day": day.isoformat(), "release": release(),
-                   **summarize(rows, *bounds, {**known, **closes.get(day, {})})}
+                   **summarize(rows, *bounds, {**known, **closes.get(day, {})},
+                               {**known_prev, **_saved_closes(user_id, before),
+                                **closes.get(before, {})})}
         _REPOSITORY.save(user_id, day, payload, now)
         log.info("daily report saved user=%s day=%s opened=%s closed=%s realized=%s",
                  user_id, day, payload["totals"]["opened"], payload["totals"]["closed"],
