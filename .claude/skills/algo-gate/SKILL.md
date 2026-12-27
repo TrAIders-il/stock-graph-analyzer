@@ -22,7 +22,7 @@ From the repo root (or a worktree), with the project venv:
 .venv/Scripts/python.exe scripts/algo_gate.py --report .local/algo-gate.md
 ```
 
-- `--base <ref>`: what to compare against. Default `origin/dev`, else `origin/master`. Run `git fetch` first.
+- `--base <ref>`: what to compare against. Default `origin/devel`, else `origin/dev`, else `origin/master`. Run `git fetch` first.
 - `--full-suite`: also run the whole `pytest` suite on both trees, and fail on any **new**
   failure. Use it before merging. It does **not** confirm an algorithm change.
 - It compares the **working tree**, uncommitted edits included, with the merge-base.

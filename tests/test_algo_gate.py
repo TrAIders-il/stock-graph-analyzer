@@ -174,3 +174,9 @@ def test_history_layer_blocks_on_existing_bots_and_renders_its_table():
     report = gate.render(ctx)
     assert "## 4. Real-history A/B: non-swing bots and setups" in report
     assert "Verdict: **TRADES DIFFER, no regression**" in report and "#### Per bot" in report
+
+
+def test_the_default_base_is_where_work_merges():
+    assert gate.default_base(["origin/dev", "origin/devel", "origin/master"]) == "origin/devel"
+    assert gate.default_base(["origin/dev", "origin/master"]) == "origin/dev"
+    assert gate.default_base([]) == "origin/master"
