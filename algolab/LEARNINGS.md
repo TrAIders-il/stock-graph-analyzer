@@ -1329,3 +1329,10 @@ managed trades, so Gap-and-Go ideas now include the lock's result: judge the exi
 the paired rows, not there.
 
 **How we'll know:** H22's row. A losing streak or a high win rate alone settles nothing.
+
+**Real-history A/B** (algo-gate `full`: 12 tickers, 2026-10-02 → 12-24, 144 of 708 ticker-days
+replayed for the bots): existing book identical, 210 trades, +5.88 R. `bot-gap-lock` 21 trades /
+11 dates, 67% win, +0.42 R (−$6.02 a trade after the $5 fee); `bot-gap-mgd` on the same entries
+48%, +2.11 R (−$1.78). Paired Δ −1.69 R (t −0.57, p 0.65): no measured difference. One date,
+2026-11-06, is −5.00 R: five names stopped the same morning before any resistance broke, which
+this rule cannot help. Without it Δ is +0.65 R; without the best date −2.59 R.
