@@ -99,6 +99,35 @@ services:
       start_period: 60s
       retries: 3
 
+  # Long-term portfolio bots (stockanalyzer.portfoliobots): after each close it
+  # downloads daily bars for the S&P 500, S&P 400 and Tel Aviv lists and brings
+  # the shared portfolio_bots accounts up to date. Idle the rest of the time.
+  portfolio-bots:
+    image: ${APP_IMAGE:-stock-graph-analyzer:local}
+    restart: unless-stopped
+    command: ["python", "-m", "stockanalyzer.portfoliobots", "loop"]
+    depends_on:
+      db:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      # The root filesystem is read-only: yfinance keeps its cache here.
+      XDG_CACHE_HOME: /tmp/.cache
+      PORTFOLIO_BOTS_INTERVAL_SECONDS: ${PORTFOLIO_BOTS_INTERVAL_SECONDS:-1800}
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - database
+      - egress
+
 networks:
   database:
     internal: true

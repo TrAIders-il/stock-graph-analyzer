@@ -14,6 +14,7 @@ import pandas as pd
 import streamlit as st
 
 from stockanalyzer import bot_switches, traders, virtualbook, workerstatus
+from stockanalyzer.ui.portfolio import render_portfolio_bots
 from stockanalyzer.version import release
 
 _PHASE_LABELS = {
@@ -282,3 +283,5 @@ def render_info(user_id: str) -> None:
             with st.expander(f"Retired ({len(retired_rows)}) — no new entries"):
                 st.dataframe(_frame(retired_rows), hide_index=True,
                              use_container_width=True)
+        if category == traders.LONG:
+            render_portfolio_bots()
