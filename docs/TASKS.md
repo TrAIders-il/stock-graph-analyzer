@@ -12,12 +12,12 @@ Ordered from most to least important. Facts were checked against `devel` at `edd
 |---|---|---|---|
 | T1 | Net % in the two-way report grid | done | no |
 | T2 | Fees as a share of gross profit | done | no |
-| T3 | Monthly loss limit in the broker router | decision | check with the gate |
-| T4 | Retire the "3M" setup | decision | yes |
-| T5 | Ticker archive | decision | no |
+| T3 | Monthly loss limit ($150), from stored fills | ready | check with the gate |
+| T4 | Suggest retiring a setup that failed for 3 months | ready | no |
+| T5 | Run the algo gate on the long bar archive | ready | no |
 | T6 | Document the idea-to-merge work flow | decision | no |
-| T7 | Swing setup: pullback to a moving average | decision | yes |
-| T8 | Add three trending tickers | decision | check with the gate |
+| T7 | Swing setup: reversion to the 20 EMA | waiting (T5) | yes |
+| T8 | Propose three trending tickers from data | ready | no |
 | T9 | IBKR paper orders | waiting (T3, #65) | yes |
 | T10 | Scale up the stake | waiting (T1, T3) | yes |
 
@@ -55,30 +55,45 @@ Ordered from most to least important. Facts were checked against `devel` at `edd
 **Done when:** each strategy row shows gross, fees, net and fee share.
 
 ## T3. Monthly loss limit in the broker router
-**Already there:** order cap and daily loss limit ($300 / $30 defaults) in `stockanalyzer/brokers/config.py` and `router.py`. The router is not wired into the bots.
+**Decided (2026-12-27):** $150 a month. Store every real fill in the database and count the month from it.
 
-**Decision needed:** the monthly amount, and whether the daily $30 stays.
+**Already there:** order cap and daily limit ($300 / $30) in `brokers/config.py` and `router.py`. The router is not wired into the bots.
 
-**Files:** `brokers/config.py` (`RouterSettings`), `brokers/router.py` (`realized_today`, `on_open`), `brokeraccounts.py`, `ui/broker.py`, `db/models.py` plus an Alembic revision if stored per account, `tests/test_brokers.py`, `tests/test_broker_accounts.py`.
+**Files:** `db/models.py` plus an Alembic revision, a new repository in `db/repositories/`, `brokers/config.py`, `brokers/router.py`, `brokers/poller.py` (check where fills can be collected), `brokeraccounts.py`, `ui/broker.py`, `tests/`.
 
 **Steps**
-- [x] Check how far back the connectors return fills: a full month is not guaranteed (`docs/plans/2026-12-27-backlog-batch-plan.md`, section 5).
-- [ ] Owner: choose a stored record of fills (schema change) or the virtual book as the source.
-- [ ] Add the limit to the settings; an account may only lower the server value.
-- [ ] Skip new entries when the month's realised loss reaches it. Exits must still work.
-- [ ] Tests: under the limit, at the limit, month rollover, exits while blocked.
+- [x] Check how far back the connectors return fills: a full month is not guaranteed.
+- [ ] Table of fills, unique per broker execution, scoped by user.
+- [ ] Record fills as they are seen; recording twice changes nothing.
+- [ ] `monthly_loss_limit_usd` (server default 150; an account may only lower it).
+- [ ] Refuse new entries at the limit. Exits and stop moves still work.
+- [ ] Tests: under, at, month rollover (New York), duplicates, exits while blocked, migration up and down.
 
-**Done when:** an entry is refused with a clear reason once the month's limit is hit.
+**Done when:** an entry is refused with a clear reason once the stored month's loss reaches the limit.
 
-## T4. Retire the "3M" setup
-**Decision needed:** what "3M" means. No module in `stockanalyzer/setups/` has that name. "Momentum 3 Markets" is a long-term portfolio bot added on 2026-12-27 (`docs/portfolio-bots.md`).
+## T4. Suggest retiring a setup that failed for 3 months
+**Decided:** "3M" means three months. Where a bot failed over that period, propose retiring its setup, above all when it is a variant of another setup. A suggestion only; retiring stays a separate `[ALGO]` pull request.
 
-**Done when:** the named item no longer opens new trades, past trades still show in reports, and there is a `algolab/LEARNINGS.md` entry.
+**Proposed rule (confirm in review):** last 90 days; net result after fees below zero; at least 30 trading days with a closed trade (`rangereport.MIN_DAYS`), otherwise "too early". For a variant, show its siblings' result beside it.
 
-## T5. Ticker archive
-**Already there:** a 5-minute bar archive (#57): `scripts/archive_bars.py`, `.claude/skills/bar-archive/`.
+**Files:** `stockanalyzer/rangereport.py` (`attention` or a new function), `stockanalyzer/ui/range_reports.py`, `traders.py` (which bot is which variant), `tests/test_rangereport.py`.
 
-**Decision needed:** is that the archive meant, or a list of parked tickers that leave the radar but keep their history?
+**Done when:** the Reports page lists the candidates with their numbers, and no bot changes.
+
+## T5. Run the algo gate on the long bar archive
+**Decided:** a full bar archive reaching back further than two months, so the gate can run on much more data.
+
+**Already there:** 5-minute archive back to 2020 (#57): `bar_archive.load`, `scripts/archive_bars.py`. `scripts/algo_replay_ab.py` reads yfinance only (about 60 sessions).
+
+**Known limits:** the archive has no pre-market bars (Silver Bullet reads them) and some volume glitches.
+
+**Steps**
+- [ ] Report coverage of the archive (`scripts/archive_bars.py status`); needs `BAR_ARCHIVE_URL`.
+- [ ] `algo_replay_ab.py --source archive`, with `--from/--to`; default stays yfinance.
+- [ ] Say in the report which source ran and which setups lack their input.
+- [ ] Tests on a small stored sample, no network.
+
+**Done when:** the gate replays months from before yfinance's window.
 
 ## T6. Document the idea-to-merge work flow
 **Already there:** skills `setup-scout`, `setup-lab`, `algo-gate`, `trade-query`; `[ALGO]` rules in `CLAUDE.md`.
@@ -92,25 +107,27 @@ Ordered from most to least important. Facts were checked against `devel` at `edd
 
 **Done when:** one page that a new session can follow.
 
-## T7. Swing setup: pullback to a moving average
-**Already there:** the swing plan detects "Pullback to 20-EMA" (`stockanalyzer/explain/swing.py`, `_detect_long_setup`).
+## T7. Swing setup: reversion to the 20 EMA
+**Decided:** a new setup, not the existing pullback. Daily bars, EMA 20. A stock that fell more than 20% below the average is traded back toward it, held as a swing.
 
-**Decision needed:** what "±25%" measures, from which average, and the stop and target.
+**To settle in the spec:** entry trigger (first green close is the proposal), stop (below the low of the fall), target (the average), maximum holding time.
 
-**Design check:** modules in `setups/` judge 5-minute bars with `SetupContext`. A multi-day swing may not fit; settle this before coding.
+**Design check:** `setups/` judges 5-minute bars through `SetupContext`; this one is daily. Design how it is tested before coding. "Rebound Select 50" (`docs/portfolio-bots.md`) is close: compare.
 
 **Steps**
-- [ ] Read `algolab/LEARNINGS.md` (ruled out and open hypotheses).
-- [ ] Spec card and pre-registered pass rule (`setup-lab`, sections 1 and 3).
-- [ ] Module, `SETUPS` entry, no-look-ahead test (`tests/test_setups.py`).
-- [ ] Backtest with a holdout. Keep it backtest-only; going live is a second pull request.
+- [ ] Read `algolab/LEARNINGS.md`.
+- [ ] Spec card and pre-registered pass rule (`setup-lab`).
+- [ ] Backtest with a holdout, backtest-only. Own `[ALGO]` pull request.
 
-**Done when:** the backtest result is recorded in `algolab/LEARNINGS.md`, pass or fail.
+**Done when:** the result is in `algolab/LEARNINGS.md`, pass or fail.
 
-## T8. Add three trending tickers
-**Decision needed:** which tickers, and where: the radar (stored in the database, per user, added in the app) or also `.claude/skills/bar-archive/tickers.txt`.
+## T8. Propose three trending tickers from data
+**Decided:** Claude proposes from data; the owner picks.
 
-**Done when:** the tickers are scanned and the date is noted for later comparison.
+**Steps**
+- [ ] Define the trend measure and the liquidity floor, and say them with the list.
+- [ ] Rank candidates on current daily bars (needs network access to market data).
+- [ ] Owner picks three; note the date.
 
 ## T9. IBKR paper orders
 **Already there:** connectors (#34), Broker page without orders (#36), plan in `docs/plans/2026-11-29-broker-integration-plan.md`, rollout plan and team questions in #65.
