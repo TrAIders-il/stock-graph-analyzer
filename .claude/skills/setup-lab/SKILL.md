@@ -125,3 +125,13 @@ that doesn't beat it has no timing edge, whatever its average says.
   just which setups exist.
 - Run the full `pytest` before declaring done; compare failures with the base
   branch rather than assuming they are yours or not.
+
+## 7. New versions and retiring old ones
+
+`stockanalyzer/traders.py` ("Names") has the rules; in short:
+- Never edit the rules of a variant that has traded, and never rename it or reuse its name.
+  Its stored trades would mix two strategies. Add a variant row under the same prefix
+  (`xfade-` = double bottom) and name its parent in `traders.BASED_ON`.
+- Run old and new side by side, then retire the loser by its LEARNINGS rule: out of
+  `LIVE_VARIANTS`, into `traders.RETIRED`, "(retired YYYY-MM-DD)" in its `TRADER_RULES` text.
+  Keep the `VARIANTS` row for backtests. Retiring is an `[ALGO]` change too.

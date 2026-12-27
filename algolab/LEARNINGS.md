@@ -113,6 +113,7 @@ again without materially more data:**
 | H19 | **Gap-fill reclaim (`gfr-2r`)**: after a ≥ +2% gap, a fill that holds the prior close and reclaims VWAP is support (Murphy ch. 4, role reversal). | 2026-11-29 screen, 18 tech tickers: latest 40 sessions +0.45 R (26 trades / 12 days, both halves > 0, null p < 0.005) but < 0 on ARM, LRCX, NBIS; holdout (20 before) −0.12 R (9 / 7). 11-27 alone is +10.7 R of +10.5 R over 60 sessions. **Failed its rule.** | **Backtest-only** (not in `LIVE_VARIANTS`). | Harness on sessions after 2026-11-27 only: keep if > 0 at ≥ 30 distinct dates and still > 0 without the best date; kill if ≤ 0 there. A sector-breadth filter (≥ 4 names firing the same morning) is a new variant, pre-registered before it is run. |
 | H20 | **Fading a 52-week (or all-time) high/low that sits at a round number works intraday**: entry 0.2% before the zone with no confirmation, stop 2% beyond it, breakeven at +1R, then trail beyond each broken support/resistance + 0.3% (`52w-s2-broken`). | 2026-12-20: last month ANT/SNDK/NVDA 10 trades / 9 days, +0.44 R net, 70% win; 10 large caps × 60 sessions 17 / 16 days, +0.22 R; both beat a same-day random-entry null (p ≤ 0.015). Small n; the shorts had a falling market behind them; 10 of the 17 large-cap trades are AAPL. | **Collecting live**: setup `level_fade`, bot `lvl-52w-s2` (paper, `LIVE_VARIANTS`) since 2026-12-21; screen in `algolab/screens/level_fade_2026_12_20/`. |  Sessions after 2026-12-18 only, rules unchanged: keep if > 0 at ≥ 30 distinct days, > 0 without the best day, null p < 0.05; check long and short apart. Kill if ≤ 0. |
 | H21 | **Sizing a day trade by an entry score with the sector's push in it beats a flat $1,000** (`bot-gap-score`, `xfade-score`: weak = skip, medium $1,000, strong $2,000). | 2026-12-23 first look, 60 sessions, six tickers: no support. `xfade`: strong −0.16 R (32) vs weak −0.17 (42), p 0.38; gap: strong −0.30 (9) vs weak +0.11 (5), p 0.90, 10 days. | Open: collecting on paper from 2026-12-23. | Live entries after 2026-12-23, against the original on the same entries, in R and in $ per $1,000 invested. After 43 sessions: keep only if strong beats weak by a day-clustered interval clear of 0; drop if strong ≤ weak on ≥ 30 distinct days. |
+| H23 | **Buying the double bottom when its second low is confirmed beats waiting for the neckline.** | 2026-12-27, 12 tickers × 60 sessions, fee gate on: same 1R target `xfade-early-1r` +0.18 R (50 trades / 25 days, null p 0.015, clustered t 1.1) vs `xfade-dbl-bottom` +0.05 R (94 / 39). With the neckline as target (`xfade-early`, `-tight`) no support: null p 0.34 / 0.19, < 0 without the best day. | **Collecting**: live paper bot `xfade-early-1r` (has not passed the rule). The neckline-target versions were not added. | Sessions after 2026-12-24 only, rules unchanged: keep `xfade-early-1r` if > 0 at ≥ 100 distinct dates and still > 0 without the best date; kill if ≤ 0. |
 
 (H7 is reserved for the `rev-gapfill` proposal in `docs/plans/2026-10-21-sndk-snapshot-review.md`.)
 
@@ -1285,3 +1286,55 @@ exits), so the gate never binds there.
 **How we'll know:** on sessions after 2026-12-23, `$ / trade` of the bots' net P&L beats
 the harness's `--no-cost-gate` run of the same sessions at ≥ 100 distinct ideas. If the
 refused trades would have made money after the fee there, lower or drop the minimum.
+
+---
+
+### 2026-12-27 — early double-bottom entry: the earlier entry helps a little, the neckline target does not: `xfade-early-1r` live on paper (ALGORITHM CHANGE)
+
+**Why:** the owner asked, after the ANTQ loss of 2026-12-23, for a quicker entry with a
+nearer target and maybe a tighter stop. One trade prompted it, so it is not evidence.
+
+**Spec, set before the first run** (`setups/double_bottom.py`): buy the close of the bar
+after P2 (its higher low is what makes the bottom visible). `xfade-early`: stop under the
+lows, target the neckline. `xfade-early-tight`: stop at 2/3 of that distance.
+`xfade-early-1r`: usual stop, 1R target, the control that isolates the entry. The 1R
+minimum applies. Only the control was added to the code; the other two were removed after
+this run. `find_entry` was split in two (`find_bottoms`); its rules are unchanged.
+
+**Result** (12 tickers fixed before the run: SNXX SNDQ NBIZ NBIS SNDK NVDA AMD INTC MU TSLA
+PLTR SMCI; 60 sessions 2026-10-01 → 12-24; fee gate on; net R after $0.02/share, $ per
+trade on $1,000 after the $5 fee):
+
+| Variant | Trades / days | Win % (after fee) | Net R | Halves | Best day out | Null p | $ / trade |
+|---|--:|--:|--:|---|--:|--:|--:|
+| `xfade-dbl-bottom` | 94 / 39 | 49 | +0.05 | +0.24 / −0.10 | −0.03 | 0.045 | −1.95 |
+| `xfade-early` | 32 / 23 | 28 | +0.04 | +0.78 / −0.40 | −0.22 | 0.335 | −3.66 |
+| `xfade-early-tight` | 39 / 27 | 33 | +0.08 | +0.40 / −0.15 | −0.05 | 0.185 | −3.77 |
+| `xfade-early-1r` | 50 / 25 | 56 | +0.18 | +0.30 / +0.04 | +0.13 | 0.015 | +0.63 |
+
+**Read this honestly:**
+- Without the fee gate `xfade-early` lost $7.43 a trade on the 73 of its 100 entries whose
+  neckline never broke. That is what the neckline wait avoids, and one winner hides it.
+- The gate shapes the neckline variants: they need a neckline both ≥ 1R and ≥ 1.5% away,
+  so they keep entries hugging the low (median stop 0.8–1.1%), and 59–67% are stopped.
+- `xfade-early-1r` is the control, so picking it is picking after the fact. Its clustered t
+  is 1.1, its 20-session holdout has 5 trades, and it is not > 0 on every ticker. It has
+  not passed the rule.
+
+**Against the current bot, nothing here is significant.** Resampling days, $ per trade minus
+`xfade-dbl-bottom`'s: `xfade-early` −1.71 (95% −13 to +10), `-tight` −1.83 (−12 to +8),
+`-1r` +2.58 (−6 to +11). So "worse" is not proven for the first two, nor "better" for the third.
+
+**Overlap:** the early bot and `xfade-dbl-bottom` often buy the same pattern at two prices.
+The book gives them separate `cohort_id`s, so compare them by ticker-day and never add their
+trades up as independent ideas.
+
+**Versions of a setup** (`traders.py`, "Names"): the name prefix is the setup, `BASED_ON` is the
+bot a version came from, and the Info tab lists the versions together. Rules are frozen once a
+bot trades; an optimization is a new name.
+
+**Gate** (`--history fast`, SNXX SNDQ NBIZ NBIS, 2026-10-02 → 12-24): 148 trades of the existing
+book identical (+2.40 R); `xfade-early-1r` adds 30 trades / 22 days, 63% wins, +5.90 R, +$2.31 a
+trade after the fee. Same period as the screen above, so it is not a second confirmation.
+
+**How we'll know:** H23's row.
