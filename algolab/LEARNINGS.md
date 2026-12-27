@@ -1302,7 +1302,8 @@ schedule changed.
 **Checked:** the real `process_analysis`, before and after, on the same bars (AMD, INTC,
 SOXL, NVDA, 16 sessions to 2026-12-24, 4,846 scans): the same 18 trades of 6 bots, field by
 field, and the same time per scan (53-56 ms). No reversal bot traded in that sample, so
-theirs is covered by the refusals only.
+theirs is covered by the refusals only. The real-history A/B (algo-gate `fast`, 236
+ticker-days to 2026-12-24) finds no trade difference: 148 trades, +2.40 R on both sides.
 
 **How to use it:** Reports → *Not traded* shows which rule stops each bot most. That is
 where to look before loosening a gate, but it is not evidence that the gate is wrong: a rule
