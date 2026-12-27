@@ -7,9 +7,9 @@ One pull request per step, each on its own branch from `devel` (or stacked until
 | Order | Task | Why here | Kind |
 |---|---|---|---|
 | 1 | T4 retire suggestions | small, read-only | report |
-| 2 | T5 archive in the gate | gives T7 its data | tooling |
+| - | T5 archive in the gate | skipped by the owner | |
 | 3 | T3 monthly limit | before any real money | schema change |
-| 4 | T7 reversion setup | needs T5 | `[ALGO]` |
+| 4 | T7 reversion setup | backtest on available data | `[ALGO]` |
 | 5 | T8 tickers | needs market data access | proposal |
 
 Each step: tests first for the new behaviour, full `pytest`, `ruff`, the algo gate, then a draft pull request.

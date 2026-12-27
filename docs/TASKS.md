@@ -6,7 +6,7 @@ Pick a task by ID ("do T2"), or ask for the next one. The orchestration steps ar
 Ordered from most to least important. Facts were checked against `devel` at `edd25e1`
 (2026-12-27) by reading code and pull requests. Nothing was run. Re-check before starting.
 
-**State:** `ready` can start now · `decision` needs the owner's answer first · `waiting` depends on another task · `done` finished.
+**State:** `ready` can start now · `decision` needs the owner's answer first · `waiting` depends on another task · `done` finished · `skipped` the owner dropped it for now.
 
 | ID | Task | State | Algorithm change |
 |---|---|---|---|
@@ -14,9 +14,9 @@ Ordered from most to least important. Facts were checked against `devel` at `edd
 | T2 | Fees as a share of gross profit | done | no |
 | T3 | Monthly loss limit ($150), from stored fills | ready | check with the gate |
 | T4 | Suggest retiring a setup that failed for 3 months | ready | no |
-| T5 | Run the algo gate on the long bar archive | ready | no |
+| T5 | Run the algo gate on the long bar archive | skipped | no |
 | T6 | Document the idea-to-merge work flow | decision | no |
-| T7 | Swing setup: reversion to the 20 EMA | waiting (T5) | yes |
+| T7 | Swing setup: reversion to the 20 EMA | ready | yes |
 | T8 | Propose three trending tickers from data | ready | no |
 | T9 | IBKR paper orders | waiting (T3, #65) | yes |
 | T10 | Scale up the stake | waiting (T1, T3) | yes |
@@ -81,6 +81,8 @@ Ordered from most to least important. Facts were checked against `devel` at `edd
 **Done when:** the Reports page lists the candidates with their numbers, and no bot changes.
 
 ## T5. Run the algo gate on the long bar archive
+**Skipped by the owner (2026-12-27).** T7 is tested on the data that is available without it.
+
 **Decided:** a full bar archive reaching back further than two months, so the gate can run on much more data.
 
 **Already there:** 5-minute archive back to 2020 (#57): `bar_archive.load`, `scripts/archive_bars.py`. `scripts/algo_replay_ab.py` reads yfinance only (about 60 sessions).
