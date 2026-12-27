@@ -117,6 +117,11 @@ services:
       # The root filesystem is read-only: yfinance keeps its cache here.
       XDG_CACHE_HOME: /tmp/.cache
       PORTFOLIO_BOTS_INTERVAL_SECONDS: ${PORTFOLIO_BOTS_INTERVAL_SECONDS:-1800}
+    # The image's own check asks the web app on port 8501, which does not run here, and
+    # a failing check fails the deploy. This loop has nothing to serve: if it exits,
+    # Docker restarts it.
+    healthcheck:
+      disable: true
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
