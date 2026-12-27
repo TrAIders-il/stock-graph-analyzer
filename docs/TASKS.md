@@ -6,12 +6,12 @@ Pick a task by ID ("do T2"), or ask for the next one. The orchestration steps ar
 Ordered from most to least important. Facts were checked against `devel` at `edd25e1`
 (2026-12-27) by reading code and pull requests. Nothing was run. Re-check before starting.
 
-**State:** `ready` can start now · `decision` needs the owner's answer first · `waiting` depends on another task.
+**State:** `ready` can start now · `decision` needs the owner's answer first · `waiting` depends on another task · `done` finished.
 
 | ID | Task | State | Algorithm change |
 |---|---|---|---|
-| T1 | Net % in the two-way report grid | ready | no |
-| T2 | Fees as a share of gross profit | ready | no |
+| T1 | Net % in the two-way report grid | done | no |
+| T2 | Fees as a share of gross profit | done | no |
 | T3 | Monthly loss limit in the broker router | decision | check with the gate |
 | T4 | Retire the "3M" setup | decision | yes |
 | T5 | Ticker archive | decision | no |
@@ -32,10 +32,10 @@ Ordered from most to least important. Facts were checked against `devel` at `edd
 **Files:** `stockanalyzer/rangereport.py` (`MEASURES`, `grid`), `stockanalyzer/ui/range_reports.py` (`_explore`), `tests/test_rangereport.py`.
 
 **Steps**
-- [ ] Check #72 and #73. #73 adds net % to the Bots, Tickers and Explore tables: do not duplicate it.
-- [ ] Add `range_pct` to `MEASURES`.
-- [ ] In `_explore`, format it as a percent and colour around 0.
-- [ ] Test that a grid cell equals the `range_pct` of the same filtered trades.
+- [x] Check #72 and #73. #73 adds net % to the group tables; it was not duplicated.
+- [x] Add `range_pct` to `MEASURES`.
+- [x] In `_explore`, format it as a percent and colour around 0.
+- [x] Test a grid cell against its own trades.
 
 **Done when:** Explore offers "Result %" for any two dimensions, and tests pass.
 
@@ -47,10 +47,10 @@ Ordered from most to least important. Facts were checked against `devel` at `edd
 **Files:** `stockanalyzer/rangereport.py` (`measure`, `MEASURES`), `stockanalyzer/ui/range_reports.py`, `tests/test_rangereport.py`.
 
 **Steps**
-- [ ] Add gross result (net + fees) and fee share (fees / gross) to `measure`.
-- [ ] Leave the share empty when gross is zero or negative.
-- [ ] Show both per strategy and per ticker.
-- [ ] Tests for profit, loss and no trades.
+- [x] Add gross result (net + fees) and fee share (fees / gross) to `measure`.
+- [x] Leave the share empty when gross is zero or negative.
+- [x] Show both per strategy and per ticker.
+- [x] Tests for profit, loss and no trades.
 
 **Done when:** each strategy row shows gross, fees, net and fee share.
 
@@ -62,7 +62,8 @@ Ordered from most to least important. Facts were checked against `devel` at `edd
 **Files:** `brokers/config.py` (`RouterSettings`), `brokers/router.py` (`realized_today`, `on_open`), `brokeraccounts.py`, `ui/broker.py`, `db/models.py` plus an Alembic revision if stored per account, `tests/test_brokers.py`, `tests/test_broker_accounts.py`.
 
 **Steps**
-- [ ] First check how far back each connector returns fills. If not a full month, design another source and ask.
+- [x] Check how far back the connectors return fills: a full month is not guaranteed (`docs/plans/2026-12-27-backlog-batch-plan.md`, section 5).
+- [ ] Owner: choose a stored record of fills (schema change) or the virtual book as the source.
 - [ ] Add the limit to the settings; an account may only lower the server value.
 - [ ] Skip new entries when the month's realised loss reaches it. Exits must still work.
 - [ ] Tests: under the limit, at the limit, month rollover, exits while blocked.
@@ -85,8 +86,9 @@ Ordered from most to least important. Facts were checked against `devel` at `edd
 **Decision needed:** what Astra does in this flow. Nothing in the repo mentions it.
 
 **Steps**
-- [ ] Write `docs/workflow.md`: idea, spec, backtest, gate, pull request, approval.
-- [ ] `scripts/algo_gate.py` defaults to `origin/dev` while the repo uses `devel`: document `--base origin/devel`, or fix the default in its own pull request.
+- [x] Write `docs/workflow.md`: idea, spec, backtest, gate, pull request, approval.
+- [x] `scripts/algo_gate.py` now compares with `origin/devel` by default.
+- [ ] Add where Astra fits.
 
 **Done when:** one page that a new session can follow.
 
