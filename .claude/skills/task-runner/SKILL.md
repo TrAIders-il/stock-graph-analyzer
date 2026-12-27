@@ -30,7 +30,7 @@ One task, one branch, one pull request.
 ## 5. Verify
 - `python -m pytest -q`
 - `ruff check --select E9,F .`
-- `python scripts/algo_gate.py --base origin/devel --report .local/algo-gate.md`
+- `python scripts/algo_gate.py --report .local/algo-gate.md`
 - `BLOCKED` in a task marked "no" means stop and report it.
 - UI changes: run the app as in `CLAUDE.md` and look at the page.
 

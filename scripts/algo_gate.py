@@ -19,7 +19,7 @@ in three layers, so it catches changes that never edit an "algorithm" file:
 Verdicts (exit code): PASS (0) · BLOCKED (1, algorithm change without
 confirmation) · FAIL (1, confirmed change that regresses) · ERROR (2).
 
-    python scripts/algo_gate.py [--base origin/dev] [--full-suite]
+    python scripts/algo_gate.py [--base origin/devel] [--full-suite]
                                 [--confirmed-algo-change] [--report out.md] [--keep-json DIR]
 """
 from __future__ import annotations
@@ -444,11 +444,19 @@ def history_moves(history: dict) -> list[str]:
     return sorted(b for b in history.get("changed_bots") or [] if b in base_bots)
 
 
+BASE_REFS = ("origin/devel", "origin/dev", "origin/master")   # devel is where work merges
+
+
+def default_base(refs: list[str]) -> str:
+    """The first of ``BASE_REFS`` this clone has; the last one when it has none."""
+    return next((r for r in BASE_REFS if r in refs), BASE_REFS[-1])
+
+
 # --------------------------------------------------------------------------- #
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--base", default=None, help="base ref (default: origin/dev, else origin/master)")
+    ap.add_argument("--base", default=None, help="base ref (default: the first of " + ", ".join(BASE_REFS) + ")")
     ap.add_argument("--confirmed-algo-change", action="store_true",
                     help="ONLY after the user explicitly confirmed this change is meant to "
                          "improve the algorithm: run the full no-regression verification")
@@ -467,7 +475,7 @@ def main() -> int:
     base = args.base
     if base is None:
         refs = git("branch", "-r", "--format=%(refname:short)", cwd=root).split()
-        base = "origin/dev" if "origin/dev" in refs else "origin/master"
+        base = default_base(refs)
     merge_base = git("merge-base", base, "HEAD", cwd=root)
     probe = Path(__file__).resolve().with_name("algo_probe.py")
 
