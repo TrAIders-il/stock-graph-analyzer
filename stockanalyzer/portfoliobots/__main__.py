@@ -33,6 +33,24 @@ def _seconds(name: str, default: float) -> float:
     return v if v > 0 else default
 
 
+MAX_RUN_SECONDS = 3600      # a run that takes longer than this counts as stuck
+
+
+def _beat(every: float) -> None:
+    """Date the heartbeat file at the latest time the loop should come round again; the
+    container's health check fails once that time has passed."""
+    path = os.environ.get("PORTFOLIO_BOTS_HEARTBEAT")
+    if not path:
+        return
+    try:
+        with open(path, "w", encoding="utf-8"):
+            pass
+        until = time.time() + every + MAX_RUN_SECONDS
+        os.utime(path, (until, until))
+    except OSError:
+        logger.exception("portfolio bots heartbeat not written")
+
+
 def loop() -> int:
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -41,6 +59,7 @@ def loop() -> int:
     retry = _seconds("PORTFOLIO_BOTS_RETRY_SECONDS", 7200)
     last_try = 0.0
     while not stop.is_set():
+        _beat(every)
         try:
             if pb.due() and time.time() - last_try >= retry:
                 last_try = time.time()
