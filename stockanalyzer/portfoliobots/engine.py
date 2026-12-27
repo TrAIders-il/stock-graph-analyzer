@@ -27,7 +27,7 @@ BOTS = {
     "rebound_select_50": dict(
         name="Rebound Select 50", kind="rebound", conc=0.5,
         about="S&P 500 stocks that gap up 2%+ and close up while still 20%+ under their 200-day "
-              "average on quiet volume; the day's cash split over the picks, max 50% each; "
+              "average on quiet volume; the day's cash split over the picks, max $2,000 each; "
               "2 ATR stop, 3 ATR trailing stop, 20 days max"),
     "momentum_10": dict(
         name="Momentum 10", kind="momentum", top=rules.TOP,

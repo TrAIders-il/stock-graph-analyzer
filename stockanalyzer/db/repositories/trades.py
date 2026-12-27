@@ -138,6 +138,13 @@ class TradeRepository:
                 Trade.user_id == user_id, Trade.trader == trader,
                 Trade.status.in_(("open", "pending")))))
 
+    def committed(self, user_id: str, trader: str) -> float:
+        """Money ``trader`` has in open positions and pending orders."""
+        with session_scope() as session:
+            return float(session.scalar(select(func.coalesce(func.sum(Trade.stake), 0.0)).where(
+                Trade.user_id == user_id, Trade.trader == trader,
+                Trade.status.in_(("open", "pending")))))
+
     def has_any_open(self, user_id: str, ticker: str) -> bool:
         with session_scope() as session:
             return session.scalar(select(Trade.id).where(

@@ -118,7 +118,7 @@ def equity_frame(state: dict) -> pd.DataFrame:
 
 def render_portfolio_bots() -> None:
     st.subheader("Long-term portfolio bots")
-    st.caption("$100,000 paper accounts that trade whole stock indexes on daily bars, separate from "
+    st.caption("\\$10,000 paper accounts that trade whole stock indexes on daily bars, separate from "
                "the virtual book. Updated after each close by the portfolio-bots worker.")
     try:
         accounts = pb.accounts()

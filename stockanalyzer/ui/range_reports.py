@@ -269,7 +269,7 @@ def _overview(rng: rr.Range, start: date, end: date) -> None:
     accounts = rr.portfolios(start, end)
     if accounts:
         st.subheader("Long-term portfolio bots")
-        st.caption("Separate \\$100,000 accounts: their % is out of that, and they are not in the "
+        st.caption("Separate \\$10,000 accounts: their % is out of that, and they are not in the "
                    "totals above. The filters do not apply to them.")
         _table([{"bot": a["bot"], "result %": a["pct"], "result $": a["usd"],
                  "account $": a["account_usd"], "closed": len(a["closed"]), "won": a["wins"],

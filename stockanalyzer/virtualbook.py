@@ -85,7 +85,10 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
     A bot's trade must be worth its fee: when the profit at target after the
     round-trip fee is too small (``costs.entry_check``) nothing is opened and None is
     returned. The bot is not used up for the day; a later, better entry may pass.
-    A person (``HUMAN_TRADERS``) is never refused. Every position carries the fee
+    A bot has ``costs.CAPITAL_USD`` to trade with: one entry takes at most
+    ``costs.MAX_ENTRY_USD`` of it, and an entry its open and pending positions leave
+    no money for is refused the same way.
+    A person (``HUMAN_TRADERS``) is never refused or cut. Every position carries the fee
     (``fee_usd``), and its P&L is net of it.
 
     ``snapshot`` carries the full decision context — signals, indicators,
@@ -96,9 +99,12 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
     now = now or time.time()
     status = "pending" if (kind == "breakout_wait" and trigger) else "open"
     stake = float(stake) if stake and stake > 0 else STAKE_USD
-    if (trader not in HUMAN_TRADERS
-            and not costs.entry_check(entry, stop, target, stake).ok):
-        return None
+    if trader not in HUMAN_TRADERS:
+        stake = min(stake, costs.MAX_ENTRY_USD)
+        if not costs.entry_check(entry, stop, target, stake).ok:
+            return None
+        if _REPOSITORY.committed(_owner(user_id), trader) + stake > costs.CAPITAL_USD:
+            return None
     trade = dict(
         id=uuid.uuid4().hex[:10], ticker=ticker.upper(), trader=trader,
         status=status, kind=kind,

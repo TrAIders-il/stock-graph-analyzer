@@ -30,6 +30,8 @@ ORDER_FEE = 2.5           # the user's broker fee per order (one buy or one sell
 ACCOUNT_FEE = 2 * ORDER_FEE        # per round trip, $
 ACCOUNT_STAKES = (300.0, 500.0, 1000.0)
 STAKE_USD = 1000.0        # the book's default stake per trade
+CAPITAL_USD = 10_000.0    # what every bot has to trade with
+MAX_ENTRY_USD = 2000.0    # the most any bot puts into one position
 MIN_NET_TO_FEE = 2.0      # profit at target, after the fee, must be >= this x the fee
 
 

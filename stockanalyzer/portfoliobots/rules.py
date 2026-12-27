@@ -10,7 +10,7 @@ Two kinds of bot:
   close, closes above its open and is still under its 200-day average, with all three
   grade points (20%+ under the 200d average, volume at most its prior 20-day average,
   SPY up less than 7.85% in 20 days). Bought at the next open with the free cash split
-  over that day's picks, max 50% of the account each. Stop 2 ATR under the entry,
+  over that day's picks, max 50% of the account and ``MAX_ENTRY_USD`` each. Stop 2 ATR under the entry,
   trailing 3 ATR under the highest close, sold after 20 days.
 * **Momentum** (``kind="momentum"``): the 10 stocks with the biggest 9-month
   (189-day) gain, re-picked at each month's last close and traded at the next open;
@@ -28,13 +28,18 @@ No order is so small that fees eat it: they may take at most ``MAX_FEE_SHARE`` (
 the money. A new position pays two fees, so it is at least ``MIN_BUY`` ($250); a top-up
 or a trim pays one, so it is at least ``MIN_ADJUST`` ($125). Smaller ones are not made and
 the cash waits.
+
+No position is too big either: a buy or a top-up never takes what was paid for a stock over
+``costs.MAX_ENTRY_USD`` ($2,000); the cash that leaves over waits. A position that grew past
+it is kept. Every account has ``costs.CAPITAL_USD`` ($10,000), like the day-trade bots; one
+that started with more is scaled down once (``resize``), its returns unchanged.
 """
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-from stockanalyzer.costs import ORDER_FEE
+from stockanalyzer.costs import MAX_ENTRY_USD, ORDER_FEE
 
 STOP_ATR, TRAIL_ATR, MAX_DAYS = 2.0, 3.0, 20
 MAX_FEE_SHARE = 0.02           # fees may take at most this share of an order's money
@@ -89,6 +94,25 @@ def equity(st: dict) -> float:
         return st["cash"] + sum(part_value(pt) for pt in st["parts"].values())
     return st["cash"] + sum(q["size"] for q in st.get("plan", [])) + sum(
         p["shares"] * p.get("last", p["entry"]) for p in st["positions"])
+
+
+def resize(st: dict, capital: float) -> None:
+    """Scale an account to ``capital`` of starting cash, history included: every dollar
+    amount and share count by the same factor, so all its returns stay as they were."""
+    k = capital / st["start_cash"]
+    parts = st.get("parts", {}).values()
+    rows = [(st, ("cash",))]
+    rows += [(p, ("shares", "size")) for p in st.get("positions", [])]
+    rows += [(p, ("shares", "size")) for pt in parts for p in pt["positions"]]
+    rows += [(q, ("size",)) for q in st.get("plan", [])]
+    rows += [(t, ("size", "pnl")) for t in st.get("closed", [])]
+    rows += [(e, ("size", "pnl", "amount")) for day in st.get("events", {}).values() for e in day]
+    rows += [(r, ("equity", "cash", *MARKETS)) for r in st.get("equity", [])]
+    for row, keys in rows:
+        for key in keys:
+            if row.get(key) is not None:
+                row[key] *= k
+    st["start_cash"] = capital
 
 
 def is_month_end(day: pd.Timestamp) -> bool:
@@ -155,11 +179,11 @@ def step_rebound(st: dict, day: str, bar, div) -> list[dict]:
 
 def plan_rebound(st: dict, day: str, cands: list[dict], conc: float) -> None:
     """cands: today's signals (tk, rank, atr). The free cash is split evenly over them, max
-    equity x conc each, best rank first; fills st['plan'] for the next open."""
+    equity x conc and MAX_ENTRY_USD each, best rank first; fills st['plan'] for the next open."""
     eq = equity(st)
     held = {p["tk"] for p in st["positions"]}
     cands = sorted((c for c in cands if c["tk"] not in held), key=lambda c: c["rank"], reverse=True)
-    each = min(eq * conc, st["cash"] / len(cands)) if cands else 0.0
+    each = min(eq * conc, st["cash"] / len(cands), MAX_ENTRY_USD) if cands else 0.0
     st["plan"], st["skipped"] = [], []
     for j, c in enumerate(cands):
         size = min(each, st["cash"])
@@ -216,18 +240,21 @@ def step_momentum(st: dict, day: str, bar, div) -> list[dict]:
         for tk in got:
             px = bar(tk)["open"]
             p = next((p for p in st["positions"] if p["tk"] == tk), None)
+            size = min(each, MAX_ENTRY_USD - (p["size"] if p else 0.0))
+            if p is not None and size < MIN_ADJUST:   # already as big as an entry may be
+                continue
+            st["cash"] -= size
             if p is None:
                 info = (mp or {}).get("why", {}).get(tk, "")
                 st["positions"].append(dict(tk=tk, signal_day=(mp or {}).get("day", ""), buy_day=day, entry=px,
-                                            shares=(each - ORDER_FEE) / px, size=each, last=px, days=0, why_in=info))
-                ev.append(dict(kind="buy", tk=tk, price=px, size=each, why=info))
+                                            shares=(size - ORDER_FEE) / px, size=size, last=px, days=0, why_in=info))
+                ev.append(dict(kind="buy", tk=tk, price=px, size=size, why=info))
             else:                                     # top-up: average the entry price
-                more = (each - ORDER_FEE) / px
+                more = (size - ORDER_FEE) / px
                 p["entry"] = (p["shares"] * p["entry"] + more * px) / (p["shares"] + more)
                 p["shares"] += more
-                p["size"] += each
-                ev.append(dict(kind="topup", tk=tk, price=px, size=each))
-        st["cash"] -= each * len(got)
+                p["size"] += size
+                ev.append(dict(kind="topup", tk=tk, price=px, size=size))
     for p in st["positions"]:
         p["last"] = bar(p["tk"])["close"]
         p["days"] = p.get("days", 0) + (p["buy_day"] != day)
@@ -343,7 +370,7 @@ def step_part(st: dict, mkt: str, day: str, bar, div, usd) -> list[dict]:
         stay_now = stay
         for p in keep:                                   # stayers to f x their value
             px = bar(p["tk"])["open"]
-            delta = val[p["tk"]] * (f - 1)
+            delta = min(val[p["tk"]] * (f - 1), max(0.0, MAX_ENTRY_USD - p["size"]))
             if abs(delta) < MIN_ADJUST:                  # too small for its fee
                 continue
             stay_now += delta
@@ -361,7 +388,7 @@ def step_part(st: dict, mkt: str, day: str, bar, div, usd) -> list[dict]:
                 st["cash"] += cut * usd(px) - ORDER_FEE
                 ev.append(dict(kind="trim", mkt=mkt, tk=p["tk"], size=-delta))
         # what the stayers left for each newcomer; a skipped trim leaves less cash
-        each = min(target - stay_now, st["cash"]) / len(new) if new else 0.0
+        each = min(min(target - stay_now, st["cash"]) / len(new), MAX_ENTRY_USD) if new else 0.0
         if each >= MIN_BUY:
             for tk in new:
                 px = bar(tk)["open"]

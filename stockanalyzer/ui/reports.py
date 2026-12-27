@@ -90,8 +90,8 @@ def _portfolios(portfolios: list[dict]) -> None:
     if not portfolios:
         return
     st.subheader("Long-term portfolio bots")
-    st.caption("Separate \\$100,000 accounts, not in the totals above. Day % is the change of the "
-               "whole account that day, out of the \\$100,000 it started with.")
+    st.caption("Separate \\$10,000 accounts, not in the totals above. Day % is the change of the "
+               "whole account that day, out of the \\$10,000 it started with.")
     rows = portfolio_rows(portfolios)
     if rows:
         _table(rows, "")

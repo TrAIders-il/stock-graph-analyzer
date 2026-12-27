@@ -23,7 +23,7 @@ on the day it is sold. A position still held has only paid for its buy.
 
 The long-term portfolio bots (``stockanalyzer.portfoliobots``) keep their own accounts,
 with the value of every day in them, so their part (``portfolios``) is read from there
-each time and never frozen. It is not in the totals: those accounts are $100,000 each.
+each time and never frozen. It is not in the totals: those accounts are kept apart from the book.
 
 The report thread runs in the radar worker beside the radar loop. It only reads the
 book, and it never raises into the worker.
@@ -41,7 +41,7 @@ from typing import Callable, Iterable, Iterator
 
 import pandas as pd
 
-from stockanalyzer import portfoliobots, traders, tradequality
+from stockanalyzer import costs, portfoliobots, traders, tradequality
 from stockanalyzer.bar_archive import is_trading_day, last_finished_session
 from stockanalyzer.data.market_session import Session, classify
 from stockanalyzer.db.repositories.daily_reports import DailyReportRepository
@@ -50,7 +50,7 @@ from stockanalyzer.version import release
 log = logging.getLogger(__name__)
 
 ET = "America/New_York"
-ACCOUNT_USD = 10_000.0          # what each bot's portfolio is assumed to hold
+ACCOUNT_USD = costs.CAPITAL_USD          # what each bot's portfolio holds
 TICK_S = 300.0                  # how often the worker looks for a day to report
 CATCH_UP_SESSIONS = 5           # a worker that was down fills in this many past sessions
 BACKFILL_SESSIONS = 20          # older sessions without a report, filled in per look

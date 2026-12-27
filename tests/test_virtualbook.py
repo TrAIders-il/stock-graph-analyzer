@@ -247,3 +247,26 @@ def test_entry_check_counts_the_fee_on_both_sides():
     # The fee is fixed: the same trade on a small stake isn't worth it.
     assert not costs.entry_check(100.0, 98.0, 104.0, 300.0).ok
     assert not costs.entry_check(0.0, 0.0, 0.0).ok
+
+
+# --------------------------------------------------------------------------- #
+# A bot's money: $2,000 per entry, $10,000 in all.
+# --------------------------------------------------------------------------- #
+def _buy(owner, ticker, trader="bot-70", **kw):
+    return vb.open_position(ticker=ticker, trader=trader, entry=100.0, stop=98.0,
+                            target=106.0, user_id=owner, **kw)
+
+
+def test_a_bot_entry_is_cut_to_the_cap_and_a_person_is_not(book_db, owner):
+    assert _buy(owner, "AAA", stake=5000.0)["stake"] == costs.MAX_ENTRY_USD == 2000.0
+    assert _buy(owner, "AAA", trader="me", stake=5000.0)["stake"] == 5000.0
+
+
+def test_a_bot_never_has_more_than_its_capital_at_work(book_db, owner):
+    first = [_buy(owner, f"T{i}", stake=2000.0) for i in range(4)][0]
+    assert _buy(owner, "PEND", kind="breakout_wait", trigger=101.0, stake=2000.0)   # an order holds money
+    assert _buy(owner, "FULL") is None
+    assert _buy(owner, "FULL", trader="bot-GO") is not None      # each bot has its own money
+    assert not vb.has_open("FULL", "bot-70", user_id=owner)      # refused, not used up for the day
+    vb.close_position(first["id"], 101.0, user_id=owner)
+    assert _buy(owner, "FULL", stake=2000.0) is not None
