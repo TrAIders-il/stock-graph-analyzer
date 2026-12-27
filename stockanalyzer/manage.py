@@ -158,11 +158,14 @@ def assess_position(position: dict, price: float, reports, verdict,
     return out
 
 
-# ── setups with their own exit (``level_fade``'s trail) ──────────────────────── #
+# ── bots with their own exit (``level_fade``'s and ``bot-gap-lock``'s trails) ─── #
 
 def setup_trail_config(trader: str):
-    """The setup config whose module runs its own trail for this trader, or None."""
-    from .setups import SETUPS
+    """(module, config) of the trail this trader runs instead of ``assess_position``,
+    or None."""
+    from .setups import SETUPS, orb
+    if trader == orb.GAP_LOCK.name:
+        return orb, orb.GAP_LOCK
     for mod in SETUPS.values():
         if getattr(mod, "MANAGED", False) and hasattr(mod, "trail_stop"):
             for cfg in mod.VARIANTS:

@@ -251,7 +251,7 @@ def test_toggles_off_means_signal_only(tmp_path):
 
 
 @pytest.mark.parametrize("key,expected", [
-    ("orb", {"bot-gap-mgd"}),
+    ("orb", {"bot-gap-mgd", "bot-gap-lock"}),
     ("rev", {"rev-trend-touch"}),
     ("swing", {"bot-GO"}),
 ])
@@ -302,14 +302,16 @@ def test_armed_swing_bots_reports_the_watch_only_chokepoint():
     assert replay.armed_swing_bots(_bar(0, go=False, score=40)) == ()
 
 
-def test_gap_and_go_is_one_managed_bot(tmp_path):
-    """bot-gap-fixed retired 2026-11-26: a Gap-and-Go fire opens only bot-gap-mgd,
-    with a managed exit."""
+def test_gap_and_go_is_two_bots_with_their_own_exits(tmp_path):
+    """bot-gap-fixed retired 2026-11-26. A Gap-and-Go fire opens bot-gap-mgd and
+    bot-gap-lock on the same plan, both managed, each by its own rules."""
     db = _db(tmp_path)
     replay.apply_bar(_session([_bar(0, gap_fired=True)]), 0,
                      {**_NO_BOTS, "orb": True}, db)
-    [row] = replay.load_book(db)
-    assert row["trader"] == "bot-gap-mgd" and row["managed"] == 1
+    rows = replay.load_book(db)
+    assert {r["trader"] for r in rows} == {"bot-gap-mgd", "bot-gap-lock"}
+    assert all(r["managed"] == 1 for r in rows)
+    assert len({(r["entry"], r["stop"], r["target"], r["cohort_id"]) for r in rows}) == 1
 
 
 def test_a_swing_bot_stands_aside_on_a_non_actionable_plan(tmp_path):
@@ -348,8 +350,8 @@ def test_scorecard_reports_per_trader_and_idea_level_views(tmp_path):
     replay.force_flat(sess, db)
 
     card = replay.scorecard(sess, db)
-    assert {r["trader"] for r in card["book"]} == {"bot-gap-mgd"}
-    assert set(card["stats"]["traders"]) == {"bot-gap-mgd"}
+    assert {r["trader"] for r in card["book"]} == {"bot-gap-mgd", "bot-gap-lock"}
+    assert set(card["stats"]["traders"]) == {"bot-gap-mgd", "bot-gap-lock"}
     # Two bots acting on one plan is ONE idea, not two — that dedupe is the whole
     # point of the idea-level view.
     assert len(card["ideas"]["ideas"]) == 1

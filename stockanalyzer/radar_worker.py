@@ -350,8 +350,9 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
             orange, _intraday_frame(reports), price, asof
         )
         if decision.fired:
+            # bot-gap-lock: the same entry, its own exit (orb.trail_stop).
             # bot-gap-fixed (the fixed-exit twin) retired 2026-11-26.
-            for trader, managed in (("bot-gap-mgd", True),):
+            for trader, managed in (("bot-gap-mgd", True), ("bot-gap-lock", True)):
                 trade = _open_position(
                     user_id,
                     ticker=ticker,
@@ -369,7 +370,7 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
                 if trade is not None:
                     opened.append(trade)
             twin = (scored_bots.live_verdict("bot-gap-mgd", ticker, reports, user_id, asof)
-                    if opened else None)
+                    if any(t["trader"] == "bot-gap-mgd" for t in opened) else None)
             if twin is not None:
                 trade = _open_position(
                     user_id,

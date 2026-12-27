@@ -43,6 +43,7 @@ CATEGORY_OF = {
     "xfade-dbl-bottom": DAY,
     "xfade-chop": DAY,
     "lvl-52w-s2": DAY,
+    "bot-gap-lock": DAY,
     "bot-gap-score": DAY,
     "xfade-score": DAY,
 }
@@ -73,6 +74,7 @@ ADDED = {
     "xfade-dbl-bottom": "2026-11-26",
     "xfade-chop": "2026-11-26",
     "lvl-52w-s2": "2026-12-20",
+    "bot-gap-lock": "2026-12-27",
     "bot-gap-score": "2026-12-23",
     "xfade-score": "2026-12-23",
 }

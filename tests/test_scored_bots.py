@@ -245,7 +245,7 @@ def test_worker_opens_the_gap_twin_with_the_managed_exit(owner, monkeypatch):
     for _ in range(2):
         worker.run_automatic_bots(owner, "AMD", plan, result, object(), _at("10:10").to_pydatetime())
     rows = {r["trader"]: r for r in virtualbook.load(user_id=owner)}
-    assert set(rows) == {GAP.base, GAP.name}
+    assert set(rows) == {GAP.base, GAP.name, "bot-gap-lock"}
     assert rows[GAP.name]["stake"] == 1000 and rows[GAP.name]["managed"] == rows[GAP.base]["managed"]
 
 
@@ -258,7 +258,7 @@ def test_replay_opens_both_twins_at_their_stake(tmp_path):
     gap = replace(_bar(0, gap_fired=True), scored=_verdict(GAP, 90))
     replay.apply_bar(_session([gap]), 0, _ALL_BOTS, _db(tmp_path))
     assert {r["trader"]: r["stake"] for r in replay.load_book(_db(tmp_path))} == {
-        GAP.base: 1000, GAP.name: 2000}
+        GAP.base: 1000, GAP.name: 2000, "bot-gap-lock": 1000}
     dbl = replace(_with_setup(_bar(0, low=102.0), stop=102.5, intrabar=True), scored=_verdict(XFADE, 50))
     replay.apply_setups(_session([dbl]), 0, {**_NO_BOTS, "setups": True}, _db(tmp_path, 2))
     rows = {r["trader"]: r for r in replay.load_book(_db(tmp_path, 2))}
@@ -270,8 +270,8 @@ def test_replay_skips_a_weak_twin_and_the_scan_lists_only_real_entries(tmp_path)
     from stockanalyzer import replay_scan
     weak, strong = (replace(_bar(0, gap_fired=True), scored=_verdict(GAP, s)) for s in (0, 90))
     replay.apply_bar(_session([weak]), 0, _ALL_BOTS, _db(tmp_path))
-    assert [r["trader"] for r in replay.load_book(_db(tmp_path))] == [GAP.base]
-    assert [b for _, b, _ in replay_scan.bar_signals(weak)] == [GAP.base]
+    assert [r["trader"] for r in replay.load_book(_db(tmp_path))] == [GAP.base, "bot-gap-lock"]
+    assert [b for _, b, _ in replay_scan.bar_signals(weak)] == [GAP.base, "bot-gap-lock"]
     assert ("orb", GAP.name, 104.0) in replay_scan.bar_signals(strong)
 
 

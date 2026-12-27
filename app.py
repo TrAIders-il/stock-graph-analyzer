@@ -1040,7 +1040,8 @@ def _opening_range(tk: str, res) -> dict | None:
 
 
 def _run_gap_bots(tk: str, reports, orange: dict | None, price: float | None) -> None:
-    """Open the Gap-and-Go bot (``bot-gap-mgd``, managed exit) when the ORB rules
+    """Open the Gap-and-Go bots (``bot-gap-mgd``, managed exit; ``bot-gap-lock``,
+    stop under each broken resistance) when the ORB rules
     line up: a real gap-up, inside the 9:45–11:30 window, price breaking the
     opening-range HIGH on >1.5× volume. Hard stop sits just below the opening-range
     LOW (Carter's ORB rule). Its fixed-exit twin ``bot-gap-fixed`` retired 2026-11-26."""
@@ -1054,7 +1055,7 @@ def _run_gap_bots(tk: str, reports, orange: dict | None, price: float | None) ->
     entry, init_stop, target, rvol = dec.entry, dec.stop, dec.target, dec.rvol
     snap = _gap_snapshot(orange, rvol, entry, init_stop, target)
     uid = st.session_state.auth_user_id
-    for trader, managed in (("bot-gap-mgd", True),):
+    for trader, managed in (("bot-gap-mgd", True), ("bot-gap-lock", True)):
         try:
             if not virtualbook.has_open(
                     tk, trader, user_id=st.session_state.auth_user_id):

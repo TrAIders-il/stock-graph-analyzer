@@ -113,6 +113,7 @@ again without materially more data:**
 | H19 | **Gap-fill reclaim (`gfr-2r`)**: after a ≥ +2% gap, a fill that holds the prior close and reclaims VWAP is support (Murphy ch. 4, role reversal). | 2026-11-29 screen, 18 tech tickers: latest 40 sessions +0.45 R (26 trades / 12 days, both halves > 0, null p < 0.005) but < 0 on ARM, LRCX, NBIS; holdout (20 before) −0.12 R (9 / 7). 11-27 alone is +10.7 R of +10.5 R over 60 sessions. **Failed its rule.** | **Backtest-only** (not in `LIVE_VARIANTS`). | Harness on sessions after 2026-11-27 only: keep if > 0 at ≥ 30 distinct dates and still > 0 without the best date; kill if ≤ 0 there. A sector-breadth filter (≥ 4 names firing the same morning) is a new variant, pre-registered before it is run. |
 | H20 | **Fading a 52-week (or all-time) high/low that sits at a round number works intraday**: entry 0.2% before the zone with no confirmation, stop 2% beyond it, breakeven at +1R, then trail beyond each broken support/resistance + 0.3% (`52w-s2-broken`). | 2026-12-20: last month ANT/SNDK/NVDA 10 trades / 9 days, +0.44 R net, 70% win; 10 large caps × 60 sessions 17 / 16 days, +0.22 R; both beat a same-day random-entry null (p ≤ 0.015). Small n; the shorts had a falling market behind them; 10 of the 17 large-cap trades are AAPL. | **Collecting live**: setup `level_fade`, bot `lvl-52w-s2` (paper, `LIVE_VARIANTS`) since 2026-12-21; screen in `algolab/screens/level_fade_2026_12_20/`. |  Sessions after 2026-12-18 only, rules unchanged: keep if > 0 at ≥ 30 distinct days, > 0 without the best day, null p < 0.05; check long and short apart. Kill if ≤ 0. |
 | H21 | **Sizing a day trade by an entry score with the sector's push in it beats a flat $1,000** (`bot-gap-score`, `xfade-score`: weak = skip, medium $1,000, strong $2,000). | 2026-12-23 first look, 60 sessions, six tickers: no support. `xfade`: strong −0.16 R (32) vs weak −0.17 (42), p 0.38; gap: strong −0.30 (9) vs weak +0.11 (5), p 0.90, 10 days. | Open: collecting on paper from 2026-12-23. | Live entries after 2026-12-23, against the original on the same entries, in R and in $ per $1,000 invested. After 43 sessions: keep only if strong beats weak by a day-clustered interval clear of 0; drop if strong ≤ weak on ≥ 30 distinct days. |
+| H22 | **Locking profit under each broken resistance beats `bot-gap-mgd`'s exit on the same Gap-and-Go entries** (`bot-gap-lock`). | 2026-12-27 screen, 364 entries / 255 dates (NVDA INTC SOXL since 2020, SNDK, 13 tickers × 60 days): win 70% vs 35%, but Δ only +0.012 R by date (t 0.47): −0.049 before 2024, +0.040 from 2024, +0.085 on the new tickers. | **Collecting**: live paper bot since 2026-12-27. | Paired by cohort with `bot-gap-mgd`, sessions after 2026-12-24 only: keep if mean Δ R > 0 with t ≥ 2 by date at ≥ 30 dates, and > 0 without the best date. Kill if ≤ 0 there. |
 
 (H7 is reserved for the `rev-gapfill` proposal in `docs/plans/2026-10-21-sndk-snapshot-review.md`.)
 
@@ -1285,3 +1286,46 @@ exits), so the gate never binds there.
 **How we'll know:** on sessions after 2026-12-23, `$ / trade` of the bots' net P&L beats
 the harness's `--no-cost-gate` run of the same sessions at ≥ 100 distinct ideas. If the
 refused trades would have made money after the fee there, lower or drop the minimum.
+
+### 2026-12-27 — `bot-gap-lock`: Gap-and-Go with the stop moved under each broken resistance (ALGORITHM CHANGE: bot added)
+
+**Idea (the owner's), from ANTC 2026-12-24:** entry ~58.26, stop 54.74, high 59.51, then
+back under the entry. Gap-and-Go is often in profit before it reverses, so lock the win
+once the trade covers its cost and breaks a resistance.
+
+**Why today's exit missed it:** the stop sits under the whole opening range, so 1R was 6%
+of the price. `bot-gap-mgd` moves to breakeven only at +1R and trails from +1.5R; the high
+was +0.35R. Its one early rule, tighten on a close under EMA8, closes most trades before
+they get anywhere (win 35%).
+
+**What:** a new bot on the same entry, stop, 2R target and $1,000 stake. When a completed 5-min bar
+closes above entry + $0.02 + the $5 fee and above a confirmed swing high of today over the
+entry, the stop goes 0.3% under that high, or to the cost if higher; again at each higher one
+(`orb.trail_stop`, run by `manage.assess_setup_trail`). Before that, the opening-range stop.
+`bot-gap-mgd`, `bot-gap-score` and all entries are unchanged.
+
+**Screen (`algolab/screens/gap_go_lock_2026_12_27/`, rules written first), net R per trade / $ on $1,000:**
+
+| Exit | Win % | before 2024 (138) | 2024 on (154) | 13 new tickers (72) | $ / trade, all |
+|---|---|---|---|---|---|
+| fixed stop, 2R | 50 | +0.180 | +0.014 | +0.105 | −0.00 |
+| `bot-gap-mgd` | 35 | +0.085 | −0.066 | +0.011 | −3.67 |
+| **lock** | 70 | +0.042 | −0.039 | +0.017 | −3.71 |
+
+**Read this honestly:** the lock doubles the win rate and does not make more money. Against
+the fixed exit it turned 73 of 183 losers into wins and saved $1,595 on losers, but gave up
+$2,946 on winners. The fixed exit is ahead of both managed exits (Δ about −0.07 R, t −1.8),
+which is evidence on H5 against active management. ANTC 12-24 itself, on 5-min closes: fixed −$42.78,
+`mgd` −$11.58, lock +$0.34.
+
+**Choices, disclosed:** the pre-registered pick (best Δ before 2024) was `half` (also
+breakeven at +0.5R), by 0.006 R. `lock` shipped instead because it is the owner's rule as
+stated and the gap is noise. No variant beat `bot-gap-mgd` in that window. Dropping the 2R
+target changed nothing (few trades reach it).
+
+**Also:** `bot-gap-score` is now opened only when `bot-gap-mgd` itself opened (before, "any gap
+bot opened"), so the new bot can't trigger it. The idea-level view averages a cohort's
+managed trades, so Gap-and-Go ideas now include the lock's result: judge the exits on
+the paired rows, not there.
+
+**How we'll know:** H22's row. A losing streak or a high win rate alone settles nothing.

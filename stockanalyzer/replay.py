@@ -54,7 +54,8 @@ _MEANREV_CHECKS = ("Bollinger", "overextended", "No chase", "Buying low",
 # (app.py) — isolation comes from the sandbox book, so identical names make a
 # replay scorecard directly comparable, row for row, with the live one.
 # bot-gap-fixed (the fixed-exit twin of bot-gap-mgd) retired 2026-11-26.
-GAP_BOTS = (("bot-gap-mgd", True),)
+# bot-gap-lock takes the same entry and exits by orb.trail_stop.
+GAP_BOTS = (("bot-gap-mgd", True), ("bot-gap-lock", True))
 
 # The swing family, mirroring app.py's `_BOTS` exactly — contrasting strategies so
 # the book shows which rules actually earn their place. bot-BRK (breakout_wait,
