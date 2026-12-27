@@ -332,3 +332,45 @@ def test_compose_runs_the_portfolio_bots_worker():
     assert svc["depends_on"]["app"]["condition"] == "service_healthy"
     assert svc["environment"]["XDG_CACHE_HOME"].startswith("/tmp/")
     assert "!stockanalyzer/portfoliobots/seed/*.json" in Path(".dockerignore").read_text()
+
+
+def test_the_loop_keeps_its_container_healthy(tmp_path, monkeypatch):
+    """Runs the check from compose.yaml itself against the file the real loop writes."""
+    import os
+    import subprocess
+    import sys
+    import threading
+    import time
+
+    from stockanalyzer.portfoliobots import __main__ as worker
+
+    svc = yaml.safe_load(Path("compose.yaml").read_text())["services"]["portfolio-bots"]
+    beat = tmp_path / "beat"
+    _, _, flag, code = svc["healthcheck"]["test"]
+    code = code.replace(svc["environment"]["PORTFOLIO_BOTS_HEARTBEAT"], beat.as_posix())
+    assert beat.as_posix() in code
+
+    def healthy():
+        return subprocess.run([sys.executable, flag, code], capture_output=True).returncode == 0
+
+    assert not healthy()                                    # never started
+    seen = []
+
+    class OneRound(threading.Event):
+        def wait(self, timeout=None):
+            seen.append(timeout)
+            self.set()
+
+    def broken():
+        raise RuntimeError("no database")
+
+    monkeypatch.setenv("PORTFOLIO_BOTS_HEARTBEAT", str(beat))
+    with monkeypatch.context() as m:                        # subprocess needs the real Event
+        m.setattr(worker.threading, "Event", OneRound)
+        m.setattr(worker.signal, "signal", lambda *a: None)
+        m.setattr(worker.pb, "due", broken)
+        assert worker.loop() == 0
+    assert healthy()
+    assert os.path.getmtime(beat) > time.time() + seen[0]   # still good for the whole wait
+    os.utime(beat, (time.time() - 1, time.time() - 1))
+    assert not healthy()                                    # stuck

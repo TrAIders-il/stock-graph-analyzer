@@ -117,6 +117,16 @@ services:
       # The root filesystem is read-only: yfinance keeps its cache here.
       XDG_CACHE_HOME: /tmp/.cache
       PORTFOLIO_BOTS_INTERVAL_SECONDS: ${PORTFOLIO_BOTS_INTERVAL_SECONDS:-1800}
+      PORTFOLIO_BOTS_HEARTBEAT: /tmp/portfolio-bots-heartbeat
+    # The image's own check asks the web app on port 8501, which does not run here. The
+    # loop dates this file at the time by which it must have come round again. Turning
+    # the check off instead makes ``docker compose up --wait`` fail the deploy.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(os.path.getmtime('/tmp/portfolio-bots-heartbeat') < time.time())"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m

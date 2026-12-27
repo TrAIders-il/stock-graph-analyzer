@@ -829,6 +829,10 @@ def _tape_body(sess, period: float, per_tick: int) -> None:
 
 
 def render() -> None:
+    if opening := st.session_state.pop("rp_opening", None):
+        # A pop-up stays on screen until the page is complete, and a session takes seconds
+        # to rebuild. A toast is drawn in the same place, so it closes the trade's pop-up now.
+        st.toast(opening, icon=":material/play_circle:")
     ss = st.session_state
     ss.setdefault("rp_speed", _DEFAULT_SPEED)
     ss.setdefault("rp_ivl", 5)
