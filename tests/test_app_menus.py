@@ -10,7 +10,8 @@ PASSWORD = "correct horse battery staple"
 
 
 def _signed_in(tmp_path, monkeypatch, page="history"):
-    """A signed-in app on a page that needs no market data."""
+    """A signed-in app. On the Analyzer page nothing is tracked or analyzed yet, so
+    no page here needs market data."""
     database_url = f"sqlite:///{tmp_path / 'ui-menus.db'}"
     monkeypatch.setenv("DATABASE_URL", database_url)
     monkeypatch.setenv("APP_ENV", "development")
@@ -26,9 +27,9 @@ def _signed_in(tmp_path, monkeypatch, page="history"):
     return app, engine, user.id
 
 
-def test_search_row_is_on_every_page_and_the_sidebar_has_no_ticker_box(tmp_path, monkeypatch):
-    app, engine, _ = _signed_in(tmp_path, monkeypatch)
-    assert app.session_state.page == "history"
+def test_search_row_is_on_the_analyzer_page_and_not_in_the_sidebar(tmp_path, monkeypatch):
+    app, engine, _ = _signed_in(tmp_path, monkeypatch, page="analyze")
+    assert app.session_state.page == "analyze"
     assert "Ticker symbol" in [t.label for t in app.text_input]
     assert [t.label for t in app.sidebar.text_input] == []
     assert any(b.label == "Analyze" for b in app.button)
@@ -36,8 +37,24 @@ def test_search_row_is_on_every_page_and_the_sidebar_has_no_ticker_box(tmp_path,
     engine.dispose()
 
 
+def test_other_pages_have_no_search_row_and_keep_the_typed_ticker(tmp_path, monkeypatch):
+    app, engine, _ = _signed_in(tmp_path, monkeypatch, page="analyze")
+    next(t for t in app.text_input if t.label == "Ticker symbol").set_value("NVDA")
+    app.session_state.submitted = False
+    for page in ("history", "info", "history"):
+        app.button(key=f"nav_{page}").click().run(timeout=30)
+        app.session_state.submitted = False      # Enter analyzes; no market data here
+        assert app.session_state.page == page
+        assert "Ticker symbol" not in [t.label for t in app.text_input]
+        assert not any(b.label in ("Analyze", "Follow", "Following") for b in app.button)
+        assert app.session_state.ticker == "NVDA"
+    app.button(key="nav_analyze").click().run(timeout=30)
+    assert next(t for t in app.text_input if t.label == "Ticker symbol").value == "NVDA"
+    engine.dispose()
+
+
 def test_follow_button_adds_a_chip_for_the_typed_ticker(tmp_path, monkeypatch):
-    app, engine, user_id = _signed_in(tmp_path, monkeypatch)
+    app, engine, user_id = _signed_in(tmp_path, monkeypatch, page="analyze")
     assert watchlist.load(user_id=user_id) == []
     next(b for b in app.button if b.label == "Follow").click().run(timeout=30)
     assert watchlist.load(user_id=user_id) == ["MSFT"]      # the default ticker

@@ -500,14 +500,12 @@ def _top_bar() -> None:
 
 
 def _submit_ticker() -> None:
-    """Enter in the search box: analyze what was typed, on the Analyzer page."""
-    ss = st.session_state
-    ss.submitted = True
-    ss.page = "analyze"
+    """Enter in the search box: analyze what was typed."""
+    st.session_state.submitted = True
 
 
 def _search_bar() -> None:
-    """The main action, on every page: pick a stock and analyze it."""
+    """The Analyzer page's main action: pick a stock and analyze it."""
     ss = st.session_state
     uid = ss.auth_user_id
     with st.container(horizontal=True, key="sa_search", vertical_alignment="center"):
@@ -556,7 +554,9 @@ def _radar_add_row(tracked: list[str]) -> None:
 
 def main() -> None:
     ss = st.session_state
-    ss.setdefault("ticker", "MSFT")
+    # Written back each run: Streamlit drops a widget's value once a run does not
+    # draw it, and the search box is only on the Analyzer page.
+    ss.ticker = ss.get("ticker", "MSFT")
     ss.setdefault("submitted", False)
     # The page lives in the URL so a reload (or the theme switch) lands on it.
     wanted = st.query_params.get("page", "analyze")
@@ -573,7 +573,8 @@ def main() -> None:
         ss.page = "analyze"
 
     _top_bar()
-    _search_bar()
+    if ss.page == "analyze":
+        _search_bar()
     if st.query_params.get("page") != ss.page:
         st.query_params["page"] = ss.page
 
