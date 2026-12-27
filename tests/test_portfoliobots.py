@@ -57,13 +57,15 @@ def test_rebound_buys_at_the_open_then_trails_and_stops():
     ev = rules.step_rebound(st, "2026-01-05", _bar(A=dict(open=100, high=104, low=99, close=103, atr=2.0)), _no_div)
     p = st["positions"][0]
     assert [e["kind"] for e in ev][:1] == ["buy"]
-    assert p["entry"] == 100 and p["shares"] == 100 and p["init_stop"] == 96   # 2 ATR under the entry
+    assert p["entry"] == 100 and p["shares"] == pytest.approx(99.975) and p["init_stop"] == 96   # 2 ATR under the entry
     assert p["stop"] == 97                                        # trailing: 103 - 3 ATR
     rules.step_rebound(st, "2026-01-06", _bar(A=dict(open=98, high=99, low=95, close=96, atr=2.0)), _no_div)
     assert st["positions"] == []
     t = st["closed"][0]
     assert t["sell_px"] == 97 and t["why"] == "trailing stop hit"
-    assert t["pnl"] == pytest.approx(100 * (97 - rules.SPREAD) - 10_000)
+    # $2.50 out of the $10,000 buys 99.975 shares; $2.50 more goes on the sale
+    assert t["pnl"] == pytest.approx(99.975 * 97 - 2.5 - 10_000)
+    assert st["cash"] == pytest.approx(100_000 + t["pnl"])
 
 
 def test_rebound_gap_below_the_stop_sells_at_the_open_and_time_limit_at_the_close():
@@ -107,9 +109,23 @@ def test_momentum_repicks_at_the_month_end_and_trades_at_the_next_open():
     rules.step_momentum(st, "2027-01-04", _bar(OLD=dict(open=12, close=12), NEW=dict(open=5, close=6),
                                                KEEP=dict(open=10, close=10)), _no_div)
     assert [p["tk"] for p in st["positions"]] == ["NEW", "KEEP"]
-    proceeds = 1000 * (12 - rules.SPREAD)
+    proceeds = 1000 * 12 - 2.5
     assert st["positions"][0]["size"] == pytest.approx(proceeds / 2)
     assert st["cash"] == pytest.approx(0.0)
+    assert rules.equity(st) == pytest.approx((proceeds / 2 - 2.5) * 6 / 5 + proceeds / 2 - 2.5)
+
+
+def test_a_top_up_pays_one_fee_and_dust_is_not_spent_on_fees():
+    st = _fresh()
+    st["positions"] = [dict(tk="A", buy_day="2026-01-02", entry=10, shares=100, size=1000, last=10)]
+    st["cash"] = 102.5
+    rules.step_momentum(st, "2026-01-05", _bar(A=dict(open=20, close=20)), _no_div)
+    p = st["positions"][0]
+    assert p["shares"] == pytest.approx(105) and p["size"] == pytest.approx(1102.5)
+    assert p["entry"] == pytest.approx((1000 + 100) / 105)         # prices only, no fee in it
+    st = dict(_fresh(cash=2.0), mom_plan=dict(day="2026-01-02", sell=[], buy=["A"], why={}))
+    rules.step_momentum(st, "2026-01-05", _bar(A=dict(open=20, close=20)), _no_div)
+    assert st["positions"] == [] and st["cash"] == 2.0
 
 
 def test_momentum_scores_skip_stale_stocks_and_short_histories():
@@ -134,10 +150,32 @@ def test_three_markets_resets_each_part_to_a_third():
                                              last=10, last_usd=10)], mom_plan=None, last_day="2026-11-30")
     st["parts"]["us"]["mom_plan"] = dict(day="2026-11-30", sell=["us1"], buy=["us2"], why={})
     rules.step_part(st, "us", "2026-12-01", _bar(us1=dict(open=10, close=10), us2=dict(open=20, close=20)),
-                    _no_div, lambda x: x, 0.0)
+                    _no_div, lambda x: x)
     total = rules.equity(st)
-    assert total == pytest.approx(70_000.0)
-    assert rules.part_value(st["parts"]["us"]) == pytest.approx(total / 3)
+    assert total == pytest.approx(70_000.0 - 5)                    # one sale, one buy
+    assert rules.part_value(st["parts"]["us"]) == pytest.approx((70_000 - 2.5) / 3 - 2.5)
+
+
+def test_three_markets_charges_every_order_and_never_overdraws():
+    def account(cash, other):
+        pos = [dict(tk=t, buy_day="2026-11-16", entry=10, shares=1000, size=10_000, last=10, last_usd=10)
+               for t in ("KEEP1", "KEEP2", "OUT")]
+        far = [dict(tk="X", buy_day="2026-11-16", entry=10, shares=other / 10, size=other, last=10, last_usd=10)]
+        return dict(start_cash=90_000.0, cash=cash, closed=[], fx0=3.0, parts={
+            "ta": dict(positions=pos, mom_plan=dict(day="d", sell=["OUT"], buy=["IN"], why={}), last_day="d"),
+            "us": dict(positions=far, mom_plan=None, last_day="d"),
+            "sp400": dict(positions=copy.deepcopy(far), mom_plan=None, last_day="d")})
+    flat = dict(open=10, close=10)
+    # stayers trimmed (small other parts), topped up (cash to spare), and no spare cash at all
+    for cash, other, kind in ((0.0, 20_000, "trim"), (30_000.0, 30_000, "topup"), (0.0, 60_000, None)):
+        st = account(cash, other)
+        before = rules.equity(st)
+        ev = rules.step_part(st, "ta", "2026-12-01", _bar(KEEP1=flat, KEEP2=flat, OUT=flat, IN=flat),
+                             _no_div, lambda x: x)
+        kinds = [e["kind"] for e in ev]
+        assert kinds.count(kind) == (2 if kind else 0)
+        assert rules.equity(st) == pytest.approx(before - 2.5 * len(ev))
+        assert st["cash"] >= -1e-6
 
 
 # ----------------------------------------------------------------------------- engine

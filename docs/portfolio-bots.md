@@ -10,7 +10,9 @@ marks, and nothing in `virtualbook`, the swing plan or the setups changes.
 | **Momentum 10** | S&P 500 | The 10 stocks with the biggest 189-day (9-month) gain, re-picked at each month's last close and traded at the next open. Stayers are kept, leavers sold, their cash split over the newcomers. |
 | **Momentum 3 Markets** | S&P 500, S&P 400, Tel Aviv (125 largest) | Momentum 10 in each market, a third of the account each, reset to thirds at each part's re-pick. The Tel Aviv third was changed into shekels once at the start rate (`fx0`) and is counted at that rate, so there is no daily currency effect. |
 
-Costs: $0.02 a share on every US sale. Dividends are paid in cash on the ex-day.
+Costs: $2.50 on every order (a buy, a sale, a top-up or a trim, in every market), the same
+`costs.ORDER_FEE` as the rest of the app. The bundled history from before the accounts were
+added here paid $0.02 a share on US sales instead and is kept as it was. Dividends are paid in cash on the ex-day.
 The stock lists are frozen as they were when the accounts started
 (`stockanalyzer/portfoliobots/universe/*.csv`).
 
@@ -56,7 +58,8 @@ To replace an account with a fresher export of its history:
 ## How we know the rules are the same
 
 The accounts ran outside the app from October / November 2026. On the same daily
-prices, this code and the original paper-account code produce identical accounts,
+prices, and with the cost the accounts had then ($0.02 a share on US sales), this code and
+the original paper-account code produce identical accounts,
 to the cent, for all three bots from 2026-11-20 to 2026-12-21 (every trade, every
 holding, every daily equity value, including the 30 November re-pick).
 `tests/test_portfoliobots.py` covers the rules, catch-up, splits, storage, the
