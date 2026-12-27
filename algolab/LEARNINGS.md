@@ -1337,3 +1337,11 @@ managed trades, so Gap-and-Go ideas now include this bot's result: judge the exi
 the paired rows, not there.
 
 **How we'll know:** H22's row.
+
+**Real-history A/B of the shipped rule** (algo-gate `full`: 12 tickers, 2026-10-02 → 12-24, 144 of
+708 ticker-days replayed for the bots): existing book identical, 210 trades, +5.88 R.
+`bot-gap-lock` 21 trades / 11 dates, 43% win, −2.75 R; `bot-gap-mgd` on the same entries 48%,
++2.11 R; the tight first try had +0.42 R. Paired Δ −4.86 R (t −1.31, p 0.21): no measured
+difference, but the point estimate is against the new rule, without the best date −6.62 R and
+without the worst (2026-11-06, five names stopped before any break) −2.52 R. The recent
+regime does not support H22; the case for it rests on the older data (B).
