@@ -215,7 +215,8 @@ def test_only_the_web_app_uses_the_images_health_check():
     others = {name: s for name, s in services.items()
               if s["image"] == services["app"]["image"] and s.get("command")}
     assert {"radar-worker", "portfolio-bots"} <= set(others)
-    assert [name for name, s in others.items() if "healthcheck" not in s] == []
+    # turned off is no better: --wait refuses a container whose check is disabled
+    assert [name for name, s in others.items() if not s.get("healthcheck", {}).get("test")] == []
 
 
 def test_compose_runs_private_background_radar_worker():
