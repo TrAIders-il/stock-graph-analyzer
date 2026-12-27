@@ -57,6 +57,7 @@ def open_in_replay(row: dict, day: str) -> None:
                                          "closed_ts", "pnl_usd", "reason")} | {
         "day": day, "exit": row["price"] if row["closed"] else None}
     ss.pop("rp_sess", None)                             # start at the entry even on the same day
+    ss["rp_opening"] = f"Opening {row['ticker']} on {day}"
     ss["page"] = "replay"
 
 
@@ -193,15 +194,20 @@ def _quality(row: dict) -> None:
 
 def render(user_id: str, row: dict) -> None:
     detail = _REPO.detail(user_id, row["id"]) or {"guidance": None, "failed_checks": None, "events": []}
-    st.subheader(f"{row['ticker']} · {row['bot']}")
+    st.subheader(f"{row['ticker']} · {row['bot']} · {row['setup']}")
     cells = st.columns(4)
-    cells[0].metric("P&L", money(row["pnl_usd"]),
-                    f"{row['pnl_pct']:+.2f}%" if _known(row["pnl_pct"]) else None, delta_color="off",
-                    delta_arrow="off")
-    cells[1].metric("In R", _r(row["r"]))
-    cells[2].metric("Entry → exit", f"{row['entry']:,.2f} → "
-                    + (f"{row['price']:,.2f}" if _known(row["price"]) else "–"))
-    cells[3].metric("Stop / target", f"{row['stop']:,.2f} / {row['target']:,.2f}")
+    plain = {"delta_color": "off", "delta_arrow": "off"}
+    held = "" if row["closed"] else " so far"
+    cells[0].metric(f"Net profit{held}", money(row["pnl_usd"]), f"after {money(row['fee_usd'])} fees",
+                    **plain)
+    cells[1].metric(f"Net %{held}", f"{row['pnl_pct']:+.2f}%" if _known(row["pnl_pct"]) else "–",
+                    f"of {money(row['stake'])} invested", **plain)
+    cells[2].metric("Entry → exit" if row["closed"] else "Entry → last close",
+                    f"{row['entry']:,.2f} → " + (f"{row['price']:,.2f}" if _known(row["price"]) else "–"),
+                    f"{row['opened'][5:]} → {row['closed'][5:]} ET" if row["closed"]
+                    else f"{row['opened'][5:]} ET, still held", **plain)
+    cells[3].metric("Stop / target", f"{row['stop']:,.2f} / {row['target']:,.2f}",
+                    _r(row["r"]) if _known(row["r"]) else None, **plain)
     _replay_buttons(row)
     _chart(row, detail["events"])
     _quality(row)

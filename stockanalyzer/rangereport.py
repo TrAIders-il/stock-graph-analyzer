@@ -24,7 +24,7 @@ import pandas as pd
 
 from stockanalyzer import dailyreport as dr
 from stockanalyzer import portfoliobots, traders
-from stockanalyzer.bar_archive import is_trading_day
+from stockanalyzer.bar_archive import is_trading_day, last_finished_session
 from stockanalyzer.db.repositories.trade_quality import TradeQualityRepository
 
 MIN_DAYS = 30           # distinct trading days before a line may be judged
@@ -249,6 +249,20 @@ def load(start: date, end: date, *, user_id: str) -> Range:
                  _QUALITY.outcomes(user_id, bounds[0]))
 
 
+def one(trade_id: str, *, user_id: str) -> dict | None:
+    """One trade as it stands now: a line of ``Range.rows``; a held one at its last close."""
+    repo = dr._REPOSITORY
+    trade = repo.position(user_id, trade_id)
+    if trade is None:
+        return None
+    start = _day(trade["filled_ts"])
+    end = max(start, last_finished_session(),
+              _day(trade["closed_ts"]) if trade["closed_ts"] is not None else start)
+    closes = repo.closes(user_id, dr.previous_session(start), end)
+    outcomes = _QUALITY.outcomes(user_id, trade["filled_ts"])
+    return build([trade], start, end, closes, outcomes).rows.iloc[0].to_dict()
+
+
 # ----------------------------------------------------------------------------- measuring
 def likely_range(wins: int, n: int) -> tuple[int, int] | None:
     """95% Wilson interval of a win rate, in whole percent."""
@@ -293,6 +307,8 @@ def measure(rows: pd.DataFrame, ledger: pd.DataFrame) -> dict:
         return {"range_usd": 0.0, "range_pct": 0.0, "account_usd": 0.0, "opened": 0, "closed": 0,
                 "held": 0, "wins": 0, "losses": 0, "win_rate": None, "ideas": 0, "win_low": None,
                 "win_high": None, "avg_r": None, "avg_usd": None, "profit_factor": None,
+                "net_usd": None, "net_pct": None, "invested_usd": 0.0,
+                "net_fees_usd": 0.0,
                 "worst_fall_usd": 0.0, "fees_usd": 0.0, "longest_losing": 0, "losing_now": 0,
                 "days": 0, "early": True, "unknown": 0, "measured": 0, "stop_slip_usd": 0.0,
                 **dict.fromkeys(QUALITY)}
@@ -308,7 +324,12 @@ def measure(rows: pd.DataFrame, ledger: pd.DataFrame) -> dict:
     longest, current = losing_streaks(won)
     days = closed["closed"].str[:10].nunique()
     total = round(float(usd.sum()), 2)
+    net, invested = float(closed["pnl_usd"].sum()), float(closed["stake"].sum())
     return {
+        # the closed trades alone: profit after fees, out of the money put into them
+        "net_usd": round(net, 2) if len(closed) else None, "invested_usd": round(invested, 2),
+        "net_pct": round(net / invested * 100, 2) if invested else None,
+        "net_fees_usd": round(float(closed["fee_usd"].sum()), 2),
         "range_usd": total, "range_pct": round(total / account * 100, 2), "account_usd": account,
         "opened": int((~rows["carried"].astype(bool)).sum()), "closed": len(closed),
         "held": len(rows) - len(closed), "wins": int(won.sum()), "losses": int((~won).sum()),
