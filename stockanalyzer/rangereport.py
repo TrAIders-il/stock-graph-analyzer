@@ -25,25 +25,35 @@ import pandas as pd
 from stockanalyzer import dailyreport as dr
 from stockanalyzer import portfoliobots, traders
 from stockanalyzer.bar_archive import is_trading_day
+from stockanalyzer.db.repositories.trade_quality import TradeQualityRepository
 
 MIN_DAYS = 30           # distinct trading days before a line may be judged
 STREAK = 5              # losing trades in a row worth a look
 _ET = ZoneInfo(dr.ET)
 UNKNOWN = "unknown"
+_QUALITY = TradeQualityRepository()
 
 # What a table can be split by: column of ``Range.rows`` -> its name on the page.
 DIMENSIONS = {
     "bot": "Bot", "setup": "Strategy", "ticker": "Ticker", "kind": "Kind",
     "weekday": "Weekday (entry)", "entry_time": "Entry time", "score_band": "Score",
-    "reason": "Why closed", "hold": "Held",
+    "reason": "Why closed", "hold": "Held", "market": "Market that day", "gap": "Gap",
+    "volume": "Volume at entry", "release": "App version",
 }
 MEASURES = {
     "range_usd": "Result $", "win_rate": "Win %", "avg_r": "Average R",
     "closed": "Closed trades", "ideas": "Ideas", "profit_factor": "Won per $1 lost",
-    "fees_usd": "Fees $",
+    "fees_usd": "Fees $", "best_r": "Best reached, R", "worst_r": "Worst reached, R",
+    "after_60_r": "60 min after exit, R",
 }
+# Averages over the trades that could be measured (``tradequality``).
+QUALITY = ("best_r", "worst_r", "best_after_min", "held_min", "after_30_r", "after_60_r",
+           "after_close_r")
 _ORDER = {"weekday": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-          "score_band": ["<60", "60-69", "70-79", "80+", "none"]}
+          "score_band": ["<60", "60-69", "70-79", "80+", "none"],
+          "market": ["down 1%+", "down", "flat", "up", "up 1%+", UNKNOWN],
+          "gap": ["down 2%+", "small", "up 2-5%", "up 5%+", UNKNOWN],
+          "volume": ["under 1x", "1-2x", "2x+", UNKNOWN]}
 
 
 @dataclass(frozen=True)
@@ -176,6 +186,23 @@ def _score_band(score) -> str:
     return "80+" if value >= 80 else "70-79" if value >= 70 else "60-69" if value >= 60 else "<60"
 
 
+def _band(value: float | None, edges: tuple[float, ...], names: tuple[str, ...]) -> str:
+    return UNKNOWN if value is None else names[sum(value >= e for e in edges)]
+
+
+def _conditions(outcome: dict) -> dict:
+    """The market that day, the stock's gap and its volume at entry, as groups."""
+    return {
+        "market": _band(outcome.get("market_day_pct"), (-1, -.25, .25, 1),
+                        ("down 1%+", "down", "flat", "up", "up 1%+")),
+        "gap": _band(outcome.get("gap_pct"), (-2, 2, 5), ("down 2%+", "small", "up 2-5%", "up 5%+")),
+        "volume": _band(outcome.get("rvol"), (1, 2), ("under 1x", "1-2x", "2x+")),
+        **{k: outcome.get(k) for k in (*QUALITY, "best_r_max", "worst_r_max", "kept_pct",
+                                       "stop_slip_usd", "gap_pct", "rvol", "market_day_pct")},
+        "unmeasured": outcome.get("missing"),
+    }
+
+
 def _describe(trade: dict, row: dict) -> dict:
     """The columns a table can be split by."""
     filled = datetime.fromtimestamp(trade["filled_ts"], _ET)
@@ -184,14 +211,16 @@ def _describe(trade: dict, row: dict) -> dict:
         "entry_time": f"{filled:%H}:{filled.minute // 30 * 30:02d}",
         "score_band": _score_band(trade.get("score")),
         "hold": "Overnight" if row["days_held"] else "Same day",
+        "release": trade.get("release") or UNKNOWN,
         "reason": row["reason"] or ("still held" if not row["closed"] else UNKNOWN),
         "won": (row["pnl_usd"] > 0) if row["closed"] else None,
     }
 
 
 def build(trades: Iterable[dict], start: date, end: date,
-          closes: dict[date, dict[str, float]]) -> Range:
-    """``closes``: closing prices per day, from the last session before ``start`` on."""
+          closes: dict[date, dict[str, float]], outcomes: dict[str, dict] | None = None) -> Range:
+    """``closes``: closing prices per day, from the last session before ``start`` on.
+    ``outcomes``: ``tradequality`` results by trade id."""
     trades, days = list(trades), sessions(start, end)
     bounds = dr.day_bounds(start)[0], dr.day_bounds(end)[1]
     first = closes.get(dr.previous_session(start), {})
@@ -203,6 +232,9 @@ def build(trades: Iterable[dict], start: date, end: date,
         lines += mine
         known = [m["usd"] for m in mine if m["usd"] is not None]
         rows.append({**row, **_describe(trade, row),
+                     **_conditions((outcomes or {}).get(trade["id"], {})),
+                     "filled_ts": trade["filled_ts"], "init_stop": trade["init_stop"],
+                     "closed_ts": trade["closed_ts"] if row["closed"] else None,
                      "range_usd": round(sum(known), 2) if known else None,
                      "unknown_days": len(mine) - len(known)})
     return Range(start, end, pd.DataFrame(rows),
@@ -213,7 +245,8 @@ def load(start: date, end: date, *, user_id: str) -> Range:
     repo = dr._REPOSITORY
     bounds = dr.day_bounds(start)[0], dr.day_bounds(end)[1]
     return build(repo.positions(user_id, *bounds), start, end,
-                 repo.closes(user_id, dr.previous_session(start), end))
+                 repo.closes(user_id, dr.previous_session(start), end),
+                 _QUALITY.outcomes(user_id, bounds[0]))
 
 
 # ----------------------------------------------------------------------------- measuring
@@ -246,6 +279,14 @@ def losing_streaks(won: Iterable[bool]) -> tuple[int, int]:
     return longest, run
 
 
+def _quality(closed: pd.DataFrame) -> dict:
+    """Averages of the measured trades; an unmeasured one is left out, not counted as 0."""
+    means = {k: closed[k].dropna().astype(float).mean() for k in QUALITY}
+    return {"measured": int(closed["best_r"].notna().sum()),
+            "stop_slip_usd": round(float(closed["stop_slip_usd"].dropna().astype(float).sum()), 2),
+            **{k: None if pd.isna(v) else round(float(v), 2) for k, v in means.items()}}
+
+
 def measure(rows: pd.DataFrame, ledger: pd.DataFrame) -> dict:
     """Every number of one line of a table: a bot, a ticker, an hour, or everything."""
     if rows.empty:
@@ -253,7 +294,8 @@ def measure(rows: pd.DataFrame, ledger: pd.DataFrame) -> dict:
                 "held": 0, "wins": 0, "losses": 0, "win_rate": None, "ideas": 0, "win_low": None,
                 "win_high": None, "avg_r": None, "avg_usd": None, "profit_factor": None,
                 "worst_fall_usd": 0.0, "fees_usd": 0.0, "longest_losing": 0, "losing_now": 0,
-                "days": 0, "early": True, "unknown": 0}
+                "days": 0, "early": True, "unknown": 0, "measured": 0, "stop_slip_usd": 0.0,
+                **dict.fromkeys(QUALITY)}
     closed = rows[rows["closed"].notna()].sort_values("closed")
     won = closed["pnl_usd"] > 0
     ideas = closed.groupby("idea")["pnl_usd"].sum() > 0
@@ -278,6 +320,7 @@ def measure(rows: pd.DataFrame, ledger: pd.DataFrame) -> dict:
         "profit_factor": round(gain / loss, 2) if loss > 0 else None,
         "worst_fall_usd": worst_fall(daily), "fees_usd": round(float(ledger["fee_usd"].sum()), 2),
         "longest_losing": longest, "losing_now": current,
+        **_quality(closed),
         "days": days, "early": days < MIN_DAYS, "unknown": int((rows["unknown_days"] > 0).sum()),
     }
 

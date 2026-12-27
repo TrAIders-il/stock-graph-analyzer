@@ -197,10 +197,11 @@ def _page(owner, **state):
     return app
 
 
-@pytest.mark.parametrize("section", ["Overview", "Bots", "Tickers", "Explore", "Trades", "One day"])
+@pytest.mark.parametrize("section", ["Overview", "Bots", "Tickers", "Explore", "Trades", "Quality",
+                                     "Not traded", "Health", "One day"])
 def test_every_section_renders(book, section):
     app = _page(book, rr_section=section)
-    if section != "One day":
+    if section not in ("One day", "Not traded", "Health"):
         assert app.metric[0].label == "Result" and app.metric[0].value == "+0.39%"
 
 
@@ -225,7 +226,8 @@ def test_choices_survive_a_look_at_one_day(book):
 
 
 def test_a_user_without_trades_sees_an_empty_page(owner):
-    for section in ("Overview", "Bots", "Tickers", "Explore", "Trades"):
+    for section in ("Overview", "Bots", "Tickers", "Explore", "Trades", "Quality", "Not traded",
+                    "Health"):
         _page(owner, rr_section=section)
 
 

@@ -357,6 +357,46 @@ class Trade(Base):
     hold_weekend: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # Round-trip broker fee charged to this trade's P&L; 0 = opened before fees were booked.
     fee_usd: Mapped[float] = mapped_column(Float, default=0, server_default="0", nullable=False)
+    # App version that opened the trade; NULL = opened before versions were recorded.
+    release: Mapped[str | None] = mapped_column(String(32))
+
+
+class TradeOutcome(Base):
+    """What 5-minute bars say about a closed trade (``tradequality``), or why they can't."""
+    __tablename__ = "trade_outcomes"
+    trade_id: Mapped[str] = mapped_column(ForeignKey("trades.id", ondelete="CASCADE"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class BotDecision(Base):
+    """One bot's day on one ticker: how far it got and what stopped it, counted.
+
+    A daily summary, because the worker asks every bot about every ticker each scan."""
+    __tablename__ = "bot_decisions"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    ticker: Mapped[str] = mapped_column(String(32), primary_key=True)
+    bot: Mapped[str] = mapped_column(String(64), primary_key=True)
+    stage: Mapped[str] = mapped_column(String(16), nullable=False)      # no_signal | blocked | opened
+    reason: Mapped[str] = mapped_column(Text, nullable=False)           # the last one, in words
+    counts: Mapped[dict] = mapped_column(JSON, nullable=False)          # {reason: scans}
+    first_ts: Mapped[float] = mapped_column(Float, nullable=False)
+    last_ts: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class WorkerSession(Base):
+    """When the radar worker really scanned on a day, so "no trades" and "was down" differ."""
+    __tablename__ = "worker_sessions"
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    first_scan: Mapped[float] = mapped_column(Float, nullable=False)
+    last_scan: Mapped[float] = mapped_column(Float, nullable=False)
+    scans: Mapped[int] = mapped_column(Integer, nullable=False)
+    failures: Mapped[int] = mapped_column(Integer, nullable=False)
+    covered_s: Mapped[float] = mapped_column(Float, nullable=False)
+    longest_gap_s: Mapped[float] = mapped_column(Float, nullable=False)
+    release: Mapped[str] = mapped_column(String(32), nullable=False)
 
 
 class TradeEvent(Base):

@@ -97,6 +97,85 @@ def _load_session(ticker: str, day: pd.Timestamp, hist: dict) -> None:
     ss.rp_events = []
     ss.rp_attempt = replay.next_attempt(_ROOT, ticker, day)
     ss.rp_db = replay.replay_db_path(_ROOT, ticker, day, ss.rp_attempt)
+    real = _real_trade(sess)
+    if real:                            # opened from a report: start just before it happens
+        first = _real_bar(sess, real["filled_ts"])
+        if first is None:               # bought on an earlier day
+            first = _real_bar(sess, real["closed_ts"])
+        if first is not None:
+            _jump(sess, max(first - 3, 0))
+
+
+# --------------------------------------------------------------------------- #
+# A real trade opened from the Reports page, drawn on the tape.
+# --------------------------------------------------------------------------- #
+def _real_trade(sess) -> dict | None:
+    """The trade the Reports page sent here, while its ticker and day are loaded."""
+    real = st.session_state.get("rp_real")
+    same = real and real["ticker"] == sess.ticker and real["day"] == f"{sess.day:%Y-%m-%d}"
+    return real if same else None
+
+
+def _wall(ts: float) -> pd.Timestamp:
+    """New York clock time, without a zone."""
+    return pd.Timestamp(ts, unit="s", tz="UTC").tz_convert("America/New_York").tz_localize(None)
+
+
+def _real_bar(sess, ts: float | None) -> int | None:
+    """The bar in which ``ts`` falls; None on another day."""
+    if ts is None:
+        return None
+    at = _wall(ts)
+    walls = [b.t.tz_localize(None) if b.t.tzinfo else b.t for b in sess.bars]
+    if at.date() != walls[0].date():
+        return None
+    return max((i for i, t in enumerate(walls) if t <= at), default=0)
+
+
+def _jump(sess, i: int) -> None:
+    """Move the tape to bar ``i``; the bots trade every bar on the way, as in playback."""
+    ss = st.session_state
+    if i > ss.rp_applied:
+        _apply_through(sess, i)
+    ss.rp_i, ss.rp_play = i, False
+
+
+def _real_banner(sess) -> None:
+    real = _real_trade(sess)
+    if not real:
+        return
+    entry, out = (_real_bar(sess, real[k]) for k in ("filled_ts", "closed_ts"))
+    text, *cells = st.columns([3, 1, 1])
+    parts = [f"**Real trade: {real['bot']}**", f"bought at \\${real['entry']:,.2f}"
+             + (f" ({_wall(real['filled_ts']):%H:%M})" if entry is not None else " on an earlier day")]
+    if real["exit"] is not None:
+        parts.append(f"sold at \\${real['exit']:,.2f}"
+                     + (f" ({_wall(real['closed_ts']):%H:%M})" if out is not None else " on a later day"))
+        parts.append(f"{str(real['reason']).replace('_', ' ')}, "
+                     f"{'-' if real['pnl_usd'] < 0 else '+'}\\${abs(real['pnl_usd']):,.2f}")
+    text.markdown(" · ".join(parts))
+    for cell, label, i in zip(cells, ("Go to entry", "Go to exit"), (entry, out)):
+        if cell.button(label, key=f"rp_{label}", disabled=i is None, use_container_width=True):
+            _jump(sess, i)
+            st.rerun(scope="app")
+
+
+def _draw_real(fig, sess, upto: int) -> None:
+    """The real entry and exit, only once the tape has reached them."""
+    real = _real_trade(sess)
+    if not real:
+        return
+    entry, out = (_real_bar(sess, real[k]) for k in ("filled_ts", "closed_ts"))
+    pal = theme.pal()
+    for i, price, name, symbol, color in (
+            (entry, real["entry"], "real entry", "triangle-up", pal["info"]),
+            (out, real["exit"], "real exit", "x", pal["ink"])):
+        if i is None or price is None or i > upto:
+            continue
+        fig.add_trace(go.Scatter(
+            x=[sess.bars[i].t], y=[price], mode="markers+text", name=name, text=[name],
+            textposition="top center", marker=dict(symbol=symbol, size=14, color=color),
+            showlegend=False), row=1, col=1)
 
 
 def _setup_row() -> None:
@@ -294,6 +373,7 @@ def _chart(sess, bar, minutes: int, rows) -> None:
     _plan_lines(fig, rows, bar)
     _markers(fig, sess, bar.i)
     _my_entries(fig, sess, rows)
+    _draw_real(fig, sess, bar.i)
     ui_common.apply_focus(fig, _focus(rep.df, bar, minutes, keep))
     st.plotly_chart(fig, use_container_width=True, config=ui_common.PLOTLY_CFG)
 
@@ -633,6 +713,7 @@ def _review(sess) -> None:
     fig.update_layout(uirevision=f"replay-review|{sess.ticker}|{sess.day:%Y%m%d}")
     for row in card["book"]:
         _trade_overlay(fig, sess, row)
+    _draw_real(fig, sess, sess.last)
     ui_common.apply_focus(fig, _focus(last.d1.df, last, ss.rp_ivl,
                                       [r.get("entry") for r in card["book"]]))
     st.plotly_chart(fig, use_container_width=True, config=ui_common.PLOTLY_CFG)
@@ -722,6 +803,7 @@ def _tape_body(sess, period: float, per_tick: int) -> None:
     bar = sess.bar_at(ss.rp_i)
     reviewing = ss.rp_i < ss.rp_applied
 
+    _real_banner(sess)
     _transport(sess, bar)
     rows = replay.load_book(ss.rp_db)
     rows = [r for r in rows if (r.get("ticker") or "").upper() == sess.ticker]

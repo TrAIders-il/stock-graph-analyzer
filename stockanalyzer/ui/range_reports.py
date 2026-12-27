@@ -14,7 +14,7 @@ import streamlit as st
 from stockanalyzer import dailyreport, traders
 from stockanalyzer import rangereport as rr
 from stockanalyzer.session import now_et
-from stockanalyzer.ui import theme
+from stockanalyzer.ui import activity, theme, trade_story
 
 _REPO = dailyreport._REPOSITORY
 _USD = st.column_config.NumberColumn(format="dollar")
@@ -79,7 +79,8 @@ def trade_rows(rows: pd.DataFrame) -> pd.DataFrame:
         "ticker": out["ticker"], "bot": out["bot"], "strategy": out["setup"],
         "opened (ET)": out["opened"], "closed (ET)": out["closed"], "in range $": out["range_usd"],
         "P&L $": out["pnl_usd"], "P&L %": out["pnl_pct"], "R": out["r"], "entry": out["entry"],
-        "exit / last": out["price"], "why closed": out["reason"].str.replace("_", " "),
+        "exit / last": out["price"], "best R": out["best_r"], "after 60 min R": out["after_60_r"],
+        "why closed": out["reason"].str.replace("_", " "),
         "id": out["id"],
     }).reset_index(drop=True)
 
@@ -312,30 +313,35 @@ def _explore(rng: rr.Range) -> None:
     _download(table.reset_index(names=down), f"{down}-by-{across}", "rr_dl_grid")
 
 
-def trade_story(user_id: str, row: dict) -> None:
-    """One trade: the numbers, why it was opened, what moved its stop, why it closed."""
-    detail = _REPO.detail(user_id, row["id"])
-    st.subheader(f"{row['ticker']} · {row['bot']}")
-    cells = st.columns(4)
-    cells[0].metric("P&L", money(row["pnl_usd"]), percent(row["pnl_pct"]), delta_color="off",
-                    delta_arrow="off")
-    cells[1].metric("In R", "–" if pd.isna(row["r"]) else f"{row['r']:+.2f}")
-    cells[2].metric("Entry → exit", f"{row['entry']:,.2f} → "
-                    + ("–" if pd.isna(row["price"]) else f"{row['price']:,.2f}"))
-    cells[3].metric("Stop / target", f"{row['stop']:,.2f} / {row['target']:,.2f}")
-    if detail is None:
+def quality_rows(groups: dict[str, dict], label: str) -> list[dict]:
+    return [{
+        label: name, "measured": m["measured"], "best reached R": m["best_r"],
+        "worst reached R": m["worst_r"], "result R": m["avg_r"],
+        "min to best": m["best_after_min"], "min held": m["held_min"],
+        "30 min after exit R": m["after_30_r"], "60 min after exit R": m["after_60_r"],
+        "at the close R": m["after_close_r"], "worse stop fills $": m["stop_slip_usd"],
+    } for name, m in groups.items() if m["measured"]]
+
+
+def _quality(rng: rr.Range) -> None:
+    choices = ("bot", "setup", "ticker", "market", "gap", "volume", "entry_time")
+    by = st.selectbox("Split by", choices, format_func=rr.DIMENSIONS.get, key="rr_quality", width=240)
+    total = rr.measure(rng.rows, rng.ledger)
+    st.caption(f"Averages per closed trade; {total['measured']} of {total['closed']} could be measured "
+               "from 5-minute bars.")
+    rows = quality_rows(rr.split(rng, by), rr.DIMENSIONS[by].lower())
+    if not rows:
+        st.info("No measured trades in this range. Trades are measured after the market closes, "
+                "back to 60 days.")
         return
-    if detail["guidance"]:
-        st.markdown(f"**Why it was opened:** {theme.md(detail['guidance'])}")
-    if detail["failed_checks"]:
-        st.markdown("**Checks that were not met:** "
-                    + theme.md(", ".join(map(str, detail["failed_checks"]))))
-    if row["closed"]:
-        st.markdown(f"**Why it closed:** {str(row['reason']).replace('_', ' ')}, {row['closed']} ET")
-    if detail["events"]:
-        _table([{"when (ET)": e["at"], "what": e["kind"].replace("_", " "), "price": e["price"],
-                 "stop before": e["old_stop"], "stop after": e["new_stop"], "why": e["detail"]}
-                for e in detail["events"]], "")
+    _table(rows, "")
+    st.markdown("""
+- **Best reached well above the result:** the entries work, the exits give it back.
+- **Best reached near zero:** the entries are the problem.
+- **After the exit above zero:** the price kept going up, so it was sold early. Below zero: a good exit.
+- **Worse stop fills:** what real orders would have lost on top, because the price opened below the stop.
+""".replace("$", "\\$"))
+    _download(pd.DataFrame(rows), f"quality-by-{by}", "rr_dl_quality")
 
 
 def _trades(rng: rr.Range, user_id: str, name: str) -> None:
@@ -350,12 +356,13 @@ def _trades(rng: rr.Range, user_id: str, name: str) -> None:
     if picked and picked[0] < len(table):
         chosen = table.iloc[picked[0]]["id"]
         with st.container(border=True):
-            trade_story(user_id, rng.rows.set_index("id", drop=False).loc[chosen].to_dict())
+            trade_story.render(user_id, rng.rows.set_index("id", drop=False).loc[chosen].to_dict())
     _download(rng.rows, name, "rr_dl_trades")
 
 
 _KEPT = ("rr_period", "rr_dates", "rr_bots", "rr_setups", "rr_tickers", "rr_kinds", "rr_result",
-         "rr_down", "rr_across", "rr_measure", "rr_retired", "report_day")
+         "rr_down", "rr_across", "rr_measure", "rr_retired",
+         "rr_quality", "report_day")
 
 
 def keep_choices() -> None:
@@ -365,7 +372,7 @@ def keep_choices() -> None:
             st.session_state[key] = st.session_state[key]
 
 
-SECTIONS = ("Overview", "Bots", "Tickers", "Explore", "Trades")
+SECTIONS = ("Overview", "Bots", "Tickers", "Explore", "Trades", "Quality", "Not traded", "Health")
 
 
 def render_range(user_id: str, section: str) -> None:
@@ -381,6 +388,12 @@ def render_range(user_id: str, section: str) -> None:
                  f"{0 if rng.rows.empty else rng.rows['bot'].nunique()} that held or traded.")
     with right:
         _views(user_id, filters)
+    if section == "Not traded":
+        activity.render_not_traded(user_id, start, end, filters)
+        return
+    if section == "Health":
+        activity.render_health(user_id, start, end, whole)
+        return
     before = _load(user_id, *rr.previous_period(start, end)).filtered(filters)
     _headline(rr.measure(rng.rows, rng.ledger), rr.measure(before.rows, before.ledger))
     if section == "Overview":
@@ -391,5 +404,7 @@ def render_range(user_id: str, section: str) -> None:
         _tickers(rng)
     elif section == "Explore":
         _explore(rng)
+    elif section == "Quality":
+        _quality(rng)
     else:
         _trades(rng, user_id, f"trades-{start}-{end}")
