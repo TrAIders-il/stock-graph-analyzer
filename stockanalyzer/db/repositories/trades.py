@@ -62,6 +62,7 @@ def _dict(row: Trade) -> dict:
         "mae_pct": row.mae_pct, "stop_moves": row.stop_moves,
         "managed": row.managed, "entry_rvol": row.entry_rvol,
         "hold_weekend": row.hold_weekend, "fee_usd": row.fee_usd,
+        "release": row.release,
     }
 
 
