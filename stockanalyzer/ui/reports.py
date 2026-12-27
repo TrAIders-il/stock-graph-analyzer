@@ -12,7 +12,7 @@ import streamlit as st
 from stockanalyzer import costs, dailyreport, traders
 from stockanalyzer.bar_archive import last_finished_session
 from stockanalyzer.session import now_et
-from stockanalyzer.ui import range_reports
+from stockanalyzer.ui import range_reports, trade_list
 
 _USD = st.column_config.NumberColumn(format="dollar")
 _COLUMNS = {
@@ -49,15 +49,6 @@ def group_rows(groups: dict[str, dict], label: str) -> list[dict]:
              "most in use $": t["peak_usd"]}
             for name, t in sorted(groups.items(), key=lambda kv: (
                 -(kv[1]["day_usd"] or 0), -kv[1]["realized_usd"]))]
-
-
-def position_rows(rows: list[dict]) -> list[dict]:
-    return [{"ticker": r["ticker"], "bot": r["bot"], "setup": r["setup"],
-             "opened (ET)": r["opened"], "closed (ET)": r["closed"], "days": r["days_held"],
-             "entry": r["entry"], "exit / close": r["price"], "day $": r["day_usd"],
-             "P&L $": r["pnl_usd"],
-             "P&L %": r["pnl_pct"], "R": r["r"],
-             "why closed": r["reason"] and r["reason"].replace("_", " ")} for r in rows]
 
 
 def portfolio_rows(portfolios: list[dict]) -> list[dict]:
@@ -121,6 +112,7 @@ def render_reports(user_id: str) -> None:
         render_day(user_id)
     else:
         range_reports.render_range(user_id, section or range_reports.SECTIONS[0])
+    trade_list.show_opened(user_id)
 
 
 def render_day(user_id: str) -> None:
@@ -135,25 +127,29 @@ def render_day(user_id: str) -> None:
         st.info("No trades and no open positions on this day.")
         _portfolios(report["portfolios"])
         return
-    first = st.columns(3)
-    first[0].metric("Day result", percent(t["day_pct"]),
+    closed = pd.DataFrame(report["closed"])
+    line = trade_list.net(closed)
+    first = st.columns(5)
+    first[0].metric("Net profit, closed trades", money(line["usd"] or 0.0),
+                    f"after {money(line['fees'])} fees", delta_color="off", delta_arrow="off")
+    first[1].metric("Net % of those trades", percent(line["pct"]),
+                    f"{money(line['invested'])} put in", delta_color="off", delta_arrow="off")
+    first[2].metric("Day result", percent(t["day_pct"]),
                     None if t["day_usd"] is None else money(t["day_usd"]),
                     delta_color="off", delta_arrow="off")
-    first[1].metric("Out of money traded", percent(t["traded_pct"]),
+    first[3].metric("Out of money traded", percent(t["traded_pct"]),
                     f"{money(t['traded_usd'])} traded", delta_color="off", delta_arrow="off")
-    first[2].metric("Bots up / down",
+    first[4].metric("Bots up / down",
                     f"{sum((b['day_usd'] or 0) > 0 for b in report['bots'].values())} / "
                     f"{sum((b['day_usd'] or 0) < 0 for b in report['bots'].values())}")
-    cells = st.columns(5)
-    cells[0].metric("Realized", money(t["realized_usd"]), f"{t['realized_r']:+.2f}R",
-                    delta_color="off", delta_arrow="off")
-    cells[1].metric("Open P&L", "–" if t["unpriced"] == t["held"] and t["held"]
+    cells = st.columns(4)
+    cells[0].metric("Open P&L", "–" if t["unpriced"] == t["held"] and t["held"]
                     else money(t["unrealized_usd"]))
-    cells[2].metric("Opened", t["opened"])
-    cells[3].metric("Closed", t["closed"],
+    cells[1].metric("Opened", t["opened"])
+    cells[2].metric("Closed", t["closed"],
                     f"{t['wins']} won, {t['losses']} lost" if t["closed"] else None,
                     delta_color="off", delta_arrow="off")
-    cells[4].metric("Still held", t["held"])
+    cells[3].metric("Still held", t["held"])
     notes = [f"Day result: each bot is a {money(dailyreport.ACCOUNT_USD)} portfolio, and the "
              f"total is out of the {len(report['bots'])} that held or traded that day. A "
              "position held overnight counts from the previous close.",
@@ -174,6 +170,14 @@ def render_day(user_id: str) -> None:
                      f"money: {', '.join(over)}.")
     st.caption(" ".join(notes).replace("$", "\\$"))
 
+    st.subheader("Closed trades")
+    st.caption("Click a trade to see its chart, or to replay it in the simulator.")
+    extra = {"day_usd": "day $", "days_held": "days held", "r": "R"}
+    trade_list.render(closed, "day_closed", "No trade was closed on this day.", extra)
+    st.subheader("Still held")
+    trade_list.render(pd.DataFrame(report["held"]), "day_held",
+                      "Nothing was held at the end of the day.", extra)
+
     st.subheader("Bots")
     groups = {traders.CATEGORY_LABELS[c]: v for c, v in report["categories"].items()}
     if len(groups) > 1:
@@ -182,15 +186,6 @@ def render_day(user_id: str) -> None:
     _portfolios(report["portfolios"])
     st.subheader("Tickers")
     _table(group_rows(report["tickers"], "ticker"), "")
-
-    carried = [r for r in report["closed"] if r["carried"]]
-    st.subheader("Closed: held from earlier days")
-    _table(position_rows(carried), "No position from an earlier day was closed.")
-    st.subheader("Closed: opened the same day")
-    _table(position_rows([r for r in report["closed"] if not r["carried"]]),
-           "No same-day trade was closed.")
-    st.subheader("Still held")
-    _table(position_rows(report["held"]), "Nothing was held at the end of the day.")
 
     st.download_button(
         "Download positions (CSV)", icon=":material/download:",

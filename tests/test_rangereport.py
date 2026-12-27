@@ -223,17 +223,20 @@ def _page(owner, **state):
 def test_every_section_renders(book, section):
     app = _page(book, rr_section=section)
     if section not in ("One day", "Not traded", "Health"):
-        assert app.metric[0].label == "Result" and app.metric[0].value == "+0.39%"
+        shown = {m.label: m.value for m in app.metric}
+        # closed: +75 -55 +55 +55 out of four trades of $1,000
+        assert shown["Net profit"] == "$130.00" and shown["Net % of the trades"] == "+3.25%"
+        assert shown["Out of the accounts"] == "+0.39%"
 
 
 def test_the_page_filters_splits_and_opens_a_saved_view(book):
     app = _page(book, rr_section="Explore", rr_across="bot", rr_bots=["bot-GO"])
-    assert app.metric[0].value == "+0.75%"
+    assert app.metric[1].value == "+7.50%"
     dr._REPOSITORY.save_view(book, "gap bot", {"bots": ["bot-gap-mgd"], "period": "Custom"})
     app = _page(book)
     app.selectbox(key="rr_view").set_value("gap bot").run(timeout=60)
     assert not app.exception and app.multiselect(key="rr_bots").value == ["bot-gap-mgd"]
-    assert app.metric[0].value == "+0.00%"                       # -55 and +55
+    assert app.metric[0].value == "$0.00"                        # -55 and +55
 
 
 def test_choices_survive_a_look_at_one_day(book):
@@ -243,7 +246,7 @@ def test_choices_survive_a_look_at_one_day(book):
     app.session_state["rr_section"] = "Bots"
     app.run(timeout=60)
     assert not app.exception and app.multiselect(key="rr_bots").value == ["bot-GO"]
-    assert app.metric[0].value == "+0.75%"
+    assert app.metric[1].value == "+7.50%"
 
 
 def test_a_user_without_trades_sees_an_empty_page(owner):

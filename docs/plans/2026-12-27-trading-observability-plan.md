@@ -199,5 +199,8 @@ Differences from the proposal:
 - **From a trade to the simulator.** A trade's page opens Replay on the same ticker and day,
   with the same bot switched on, three bars before the entry, and draws the real entry and
   exit when the tape reaches them. Only the last 60 days, like the rest of Replay.
+- **The trades come first.** Overview and One day open with the closed trades' net profit, in $
+  and out of the money put into them, and one shared list of trades (`ui/trade_list.py`). A
+  click on any cell opens the trade in a pop-up with its chart and the way to the simulator.
 - **Slow downloads wait for the close.** Past closing prices and trade quality are fetched only
   outside regular hours, so they never compete with the live prices the bots read.
