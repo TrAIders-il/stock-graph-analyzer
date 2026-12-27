@@ -1,5 +1,5 @@
-"""``bot-gap-lock``: Gap-and-Go's entry with the stop moved under each broken
-resistance. The worked case is ANTC 2026-12-24, the trade the rule came from."""
+"""``bot-gap-lock``: Gap-and-Go's entry with its own exit: the opening-range
+stop until a break of resistance has held, then a trail on VWAP. The worked case is ANTC 2026-12-24, the trade the rule came from."""
 from __future__ import annotations
 
 from types import SimpleNamespace as NS
@@ -35,57 +35,67 @@ def _at(clock):
     return pd.Timestamp(f"2026-12-24 {clock}", tz=ET).timestamp()
 
 
-def _stop(bars, entry=ENTRY, cur=STOP):
-    return orb.trail_stop(entry, STOP, cur, bars, bars)
+def _stop(bars, cur=STOP, fill=11):
+    """The stop after ``bars`` for the trade filled on bar ``fill`` (10:25)."""
+    return orb.trail_stop(ENTRY, STOP, cur, bars.iloc[fill - 1:], bars)
 
 
-def test_antc_locks_a_covered_win_when_the_swing_high_breaks():
-    s = _antc()
-    assert _stop(s.loc[:"2026-12-24 11:05"]) is None        # nothing above cost is broken yet
-    new, why = _stop(s.loc[:"2026-12-24 11:10"])            # 59.48 closes over 58.84
-    assert new == pytest.approx(58.84 * 0.997, abs=1e-4) and "58.84" in why
-    assert new > orb.covered_price(ENTRY)
-    assert _stop(s, cur=new) is None                        # never moves down
+def _upto(clock):
+    return _antc().loc[:f"2026-12-24 {clock}"]
 
 
-def test_a_moved_stop_is_never_under_the_trades_cost():
-    s = _antc().loc[:"2026-12-24 11:10"]
-    entry = 58.70                                           # 58.84 - 0.3% would be a loss
-    new, _ = _stop(s, entry=entry)
-    assert new == pytest.approx(orb.covered_price(entry), abs=1e-4)
-    assert (new - entry) / entry * 1000 >= 5                # pays the $5 round trip
+def test_the_stop_waits_until_the_break_has_held_for_two_closes():
+    assert _stop(_upto("11:00")) is None           # first close over the 58.41 swing high
+    assert _stop(_upto("11:20")) is None           # secured at 11:05, no half hour since
 
 
-def test_a_break_that_does_not_cover_the_cost_moves_nothing():
-    assert _stop(_antc().loc[:"2026-12-24 11:10"], entry=59.30) is None
+def test_a_secured_break_moves_the_stop_to_vwap_on_the_half_hour():
+    s = _upto("11:20")
+    s.loc[pd.Timestamp("2026-12-24 11:25", tz=ET)] = [59.0, 59.1, 58.9, 59.0, 1e3]
+    new, why = _stop(s)
+    assert new == pytest.approx(orb.session_vwap(s).iloc[-1], abs=1e-4) and "VWAP" in why
+    assert STOP < new < 58.84 * 0.997              # room: well under the broken resistance
+    assert _stop(s, cur=new) is None               # never moves down
 
 
-def test_the_bar_before_the_fill_cannot_move_the_stop():
-    s = _antc().loc[:"2026-12-24 11:10"]
-    assert orb.trail_stop(ENTRY, STOP, STOP, s.iloc[-1:], s) is None
+def test_one_close_over_the_level_is_not_a_secured_break():
+    s = _upto("11:25")
+    for clock in ("11:05", "11:15", "11:20"):      # every other close falls back under 58.41
+        s.loc[pd.Timestamp(f"2026-12-24 {clock}", tz=ET), "close"] = 58.30
+    assert _stop(s) is None
 
 
-def test_the_book_locks_the_antc_trade_and_the_managed_bot_keeps_its_rules(owner):
-    snap = {"setup": "gap_and_go_orb"}
+def test_closes_before_the_fill_do_not_count():
+    s = _upto("11:25")
+    assert _stop(s, fill=22) is None               # filled on 11:20: one close since
+
+
+def test_a_stop_is_never_set_above_the_last_price():
+    s = _upto("11:25")
+    s.loc[pd.Timestamp("2026-12-24 11:30", tz=ET)] = [57.0, 57.1, 56.0, 56.1, 1e3]
+    assert _stop(s) is None
+
+
+def test_the_book_trails_the_lock_bot_and_the_managed_bot_keeps_its_rules(owner):
     for trader in ("bot-gap-mgd", "bot-gap-lock"):
         assert virtualbook.open_position(
             ticker="ANTC", trader=trader, entry=ENTRY, stop=STOP, target=TARGET, managed=True,
-            init_stop=STOP, horizon_days=1, now=_at("10:26"), snapshot=snap, user_id=owner)
+            init_stop=STOP, horizon_days=1, now=_at("10:26"),
+            snapshot={"setup": "gap_and_go_orb"}, user_id=owner)
     reports = {Timeframe.D1: NS(df=_antc())}
 
     def book():
         return {r["trader"]: r for r in virtualbook.load(user_id=owner)}
 
-    # 11:14: the 11:10 bar is still forming, so its break does not count yet
-    virtualbook.manage("ANTC", 59.4, reports, None, now=_at("11:14"), user_id=owner)
+    # 11:29: the 11:25 bar is still forming
+    virtualbook.manage("ANTC", 58.6, reports, None, now=_at("11:29"), user_id=owner)
     assert book()["bot-gap-lock"]["stop"] == pytest.approx(STOP, abs=1e-3)
-    virtualbook.manage("ANTC", 59.5, reports, None, now=_at("11:15"), user_id=owner)
-    rows = book()
-    assert rows["bot-gap-lock"]["stop"] == pytest.approx(58.6635, abs=1e-3)
+    virtualbook.manage("ANTC", 58.57, reports, None, now=_at("11:30"), user_id=owner)
+    rows, vwap = book(), orb.session_vwap(_antc()).iloc[-1]
+    assert rows["bot-gap-lock"]["stop"] == pytest.approx(vwap, abs=1e-3)
     assert rows["bot-gap-mgd"]["stop"] == pytest.approx(STOP, abs=1e-3)
-    virtualbook.mark("ANTC", 58.60, now=_at("11:26"), user_id=owner)
-    row = book()["bot-gap-lock"]
-    assert row["close_reason"] == "stop_hit" and row["pnl_usd"] > 0      # after the fee
+    virtualbook.mark("ANTC", vwap - 0.05, now=_at("11:45"), user_id=owner)
+    assert book()["bot-gap-lock"]["close_reason"] == "stop_hit"
 
 
 def test_only_the_lock_bot_takes_the_new_exit():

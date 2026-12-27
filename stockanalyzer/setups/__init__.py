@@ -1,7 +1,7 @@
 """Intraday setups — one file per setup, all in this package.
 
 - ``orb.py``        Gap-and-Go opening-range breakout (live bots ``bot-gap-*``)
-  and the profit-lock exit of ``bot-gap-lock``.
+  and the VWAP trail of ``bot-gap-lock``.
 - ``reversal.py``   reversal-at-support family (live bots ``rev-*``).
 - ``silver_bullet.py``, ``double_bottom.py``, ``gap_fill.py``, ``level_fade.py``  setups built on the shared contract
   in ``base.py`` (``signal(SetupContext, cfg) -> SetupDecision``). ``harness.py``

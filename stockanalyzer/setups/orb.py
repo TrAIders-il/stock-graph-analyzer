@@ -12,7 +12,7 @@ unit-tested.
   whether an ORB entry fires, returning every check's outcome (not just a bool)
   so callers can explain *why* it did or didn't.
 - ``trail_stop`` — the exit of ``bot-gap-lock``: the same entry as ``bot-gap-mgd``,
-  but the stop moves up under each broken resistance, never below the trade's cost.
+  but once a break of resistance has held, the stop follows the session's VWAP.
 """
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from .. import costs
 from ..data.market_session import _to_et, regular_open
 from ..session import is_orb_window, market_phase
 from ..analysis.daycard import _session_bars
@@ -146,20 +145,23 @@ def gap_and_go_signal(orange: OpeningRange | None, intraday_df: pd.DataFrame | N
         entry=entry, stop=stop, target=target, rr=rr)
 
 
-# ── the profit-lock exit (bot-gap-lock) ─────────────────────────────────────── #
+# ── the exit of bot-gap-lock: room first, then a trail on VWAP ──────────────── #
 
 @dataclass(frozen=True)
 class GapLockConfig:
     name: str
-    pad: float = 0.003         # the stop sits 0.3% under the broken resistance
+    hold: int = 2                      # closes in a row above a resistance that secure it
+    marks: tuple[int, ...] = (25, 55)  # bars that end on the half hour move the stop
 
 
 GAP_LOCK = GapLockConfig("bot-gap-lock")
 
 
-def covered_price(entry: float) -> float:
-    """The price at which selling pays back the spread and the round-trip fee."""
-    return entry + costs.PER_SHARE + entry * costs.ACCOUNT_FEE / costs.STAKE_USD
+def session_vwap(session: pd.DataFrame) -> pd.Series:
+    """Volume-weighted average price of the regular session, bar by bar."""
+    typical = (session["high"] + session["low"] + session["close"]) / 3
+    volume = session["volume"]
+    return (typical * volume).cumsum() / volume.cumsum()
 
 
 def trail_stop(entry: float, init_stop: float, cur_stop: float,
@@ -167,25 +169,24 @@ def trail_stop(entry: float, init_stop: float, cur_stop: float,
                cfg: GapLockConfig = GAP_LOCK) -> tuple[float, str] | None:
     """The new (higher) stop for a long and why, or None.
 
-    The opening-range stop holds until a completed 5-minute bar closes above both the
-    trade's cost and a resistance over the entry (a confirmed swing high of today). The
-    stop then goes ``pad`` under that resistance, or to the cost if that is higher, so a
-    moved stop is never a loss. Each higher resistance broken lifts it again.
+    The opening-range stop holds, as in any trade, until a break of resistance is
+    secured: ``hold`` completed closes in a row above a confirmed swing high of today
+    that lies over the entry. From then on the stop follows the session's VWAP, read only
+    on the half hour, so the chop in between can't shake the trade out. It only moves up,
+    and only to a price under that bar's close.
 
     ``session``: today's completed regular bars. ``after_fill``: those from the bar
-    before the fill on (``manage.assess_setup_trail``), so one bar alone closed before
-    the trade existed and cannot move its stop."""
-    if len(after_fill) < 2:
+    before the fill bar on (``manage.assess_setup_trail``); closes count after the fill
+    bar, the second one."""
+    first = len(session) - len(after_fill) + 2
+    highs, closes = (session[c].to_numpy(dtype=float) for c in ("high", "close"))
+    vwap = session_vwap(session).round(4).to_numpy(dtype=float)
+    new, secured = cur_stop, False
+    for k in range(first + cfg.hold - 1, len(session)):
+        held = closes[k - cfg.hold + 1:k + 1].min()
+        secured = secured or any(entry < p < held for p in pivot_highs(highs[:k]))
+        if secured and session.index[k].minute in cfg.marks and new < vwap[k] < closes[k]:
+            new = float(vwap[k])
+    if new <= cur_stop or new >= closes[-1]:
         return None
-    last, floor = float(session["close"].iloc[-1]), covered_price(entry)
-    if last <= floor:
-        return None
-    broken = [p for p in pivot_highs(session["high"].to_numpy(dtype=float))
-              if entry < p < last]
-    if not broken:
-        return None
-    level = max(broken)
-    new = round(max(floor, level * (1 - cfg.pad)), 4)
-    if new <= cur_stop + 1e-9:
-        return None
-    return new, f"closed above the {level:.2f} resistance: profit locked at {new:.2f}"
+    return new, f"the break held: stop follows VWAP at {new:.2f}"

@@ -1041,7 +1041,7 @@ def _opening_range(tk: str, res) -> dict | None:
 
 def _run_gap_bots(tk: str, reports, orange: dict | None, price: float | None) -> None:
     """Open the Gap-and-Go bots (``bot-gap-mgd``, managed exit; ``bot-gap-lock``,
-    stop under each broken resistance) when the ORB rules
+    VWAP trail once a break has held) when the ORB rules
     line up: a real gap-up, inside the 9:45–11:30 window, price breaking the
     opening-range HIGH on >1.5× volume. Hard stop sits just below the opening-range
     LOW (Carter's ORB rule). Its fixed-exit twin ``bot-gap-fixed`` retired 2026-11-26."""
