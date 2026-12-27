@@ -207,6 +207,17 @@ def test_read_only_app_container_has_a_writable_replay_folder():
     assert "WORKDIR /app\n" in Path("Dockerfile").read_text()   # app.py, hence .replay, is here
 
 
+def test_only_the_web_app_uses_the_images_health_check():
+    """The image checks port 8501. A service that runs another command there never turns
+    healthy, and ``docker compose up --wait`` then fails the whole deploy."""
+    assert "8501/_stcore/health" in Path("Dockerfile").read_text()
+    services = yaml.safe_load(Path("compose.yaml").read_text())["services"]
+    others = {name: s for name, s in services.items()
+              if s["image"] == services["app"]["image"] and s.get("command")}
+    assert {"radar-worker", "portfolio-bots"} <= set(others)
+    assert [name for name, s in others.items() if "healthcheck" not in s] == []
+
+
 def test_compose_runs_private_background_radar_worker():
     compose = yaml.safe_load(Path("compose.yaml").read_text())
     worker = compose["services"]["radar-worker"]
