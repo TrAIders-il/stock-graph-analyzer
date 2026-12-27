@@ -179,7 +179,6 @@ def test_page_helpers(week):
     rows = page.group_rows(out["bots"], "bot")
     assert rows[0]["bot"] == "bot-GO"                   # best result first
     assert next(r for r in rows if r["bot"] == "bot-70")["open P&L $"] is None
-    assert page.position_rows(out["closed"])[0]["why closed"] in ("target hit", "stop hit")
     assert "not finished" in page.status_line(out, TUE, MON)
     assert "No saved report" in page.status_line(out, TUE, TUE)
     dr.write_due(at(TUE, "16:31"), lambda tickers: {})
@@ -201,7 +200,8 @@ def test_page_renders_a_day(week):
     app = AppTest.from_function(script, args=(week, TUE)).run(timeout=30)
     assert not app.exception
     assert [m.label for m in app.metric] == [
-        "Day result", "Out of money traded", "Bots up / down", "Realized", "Open P&L", "Opened", "Closed", "Still held"]
+        "Net profit, closed trades", "Net % of those trades", "Day result",
+            "Out of money traded", "Bots up / down", "Open P&L", "Opened", "Closed", "Still held"]
     portfoliobots.import_state("momentum_10", portfoliobots.seed_state("momentum_10"))
     app = AppTest.from_function(script, args=(week, TUE)).run(timeout=30)
     assert not app.exception

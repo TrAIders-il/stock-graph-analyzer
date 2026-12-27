@@ -14,13 +14,19 @@ import streamlit as st
 from stockanalyzer import dailyreport, traders
 from stockanalyzer import rangereport as rr
 from stockanalyzer.session import now_et
-from stockanalyzer.ui import activity, theme, trade_story
+from stockanalyzer.ui import activity, theme, trade_list
 
 _REPO = dailyreport._REPOSITORY
 _USD = st.column_config.NumberColumn(format="dollar")
 _PCT = st.column_config.NumberColumn(format="%+.2f%%")
 _INT_PCT = st.column_config.NumberColumn(format="%d%%")
 COLUMNS = {
+    "net profit $": st.column_config.NumberColumn(format="dollar", help="Closed trades, after fees"),
+    "net %": st.column_config.NumberColumn(format="%+.2f%%", help="Net profit out of the money put "
+                                           "into the closed trades"),
+    "put in $": _USD, "account %": _PCT,
+    "with held $": st.column_config.NumberColumn(format="dollar", help="What these days added, "
+                                                 "positions still held included"),
     "result $": _USD, "result %": _PCT, "total $": _USD, "fees $": _USD, "P&L $": _USD,
     "per trade $": _USD, "in range $": _USD, "worst fall $": _USD, "account $": _USD,
     "P&L %": _PCT, "win %": _INT_PCT,
@@ -54,8 +60,9 @@ def likely(m: dict) -> str:
 def metric_rows(groups: dict[str, dict], label: str, *, account: bool) -> list[dict]:
     """One line per group, best result first. ``account``: each has a $10,000 of its own."""
     return [{
-        label: name, **({"result %": m["range_pct"]} if account else {}),
-        "result $": m["range_usd"], "closed": m["closed"], "win %": m["win_rate"],
+        label: name, "net profit $": m["net_usd"], "net %": m["net_pct"], "closed": m["closed"],
+        "win %": m["win_rate"], "put in $": m["invested_usd"],
+        **({"account %": m["range_pct"]} if account else {}), "with held $": m["range_usd"],
         "likely win %": likely(m), "average R": m["avg_r"], "per trade $": m["avg_usd"],
         "won per $1 lost": m["profit_factor"], "worst fall $": m["worst_fall_usd"],
         "longest losing run": m["longest_losing"], "fees $": m["fees_usd"],
@@ -69,20 +76,6 @@ def day_rows(days: list[dict]) -> list[dict]:
              "total $": d["total_usd"], "opened": d["opened"], "closed": d["closed"],
              "won": d["wins"], "best bot": d["best"], "worst bot": d["worst"],
              "missing prices": d["unknown"] or None} for d in reversed(days)]
-
-
-def trade_rows(rows: pd.DataFrame) -> pd.DataFrame:
-    if rows.empty:
-        return pd.DataFrame()
-    out = rows.sort_values("opened", ascending=False)
-    return pd.DataFrame({
-        "ticker": out["ticker"], "bot": out["bot"], "strategy": out["setup"],
-        "opened (ET)": out["opened"], "closed (ET)": out["closed"], "in range $": out["range_usd"],
-        "P&L $": out["pnl_usd"], "P&L %": out["pnl_pct"], "R": out["r"], "entry": out["entry"],
-        "exit / last": out["price"], "best R": out["best_r"], "after 60 min R": out["after_60_r"],
-        "why closed": out["reason"].str.replace("_", " "),
-        "id": out["id"],
-    }).reset_index(drop=True)
 
 
 def cell_colors(table: pd.DataFrame, middle: float):
@@ -187,24 +180,26 @@ def _views(user_id: str, filters: rr.Filters) -> None:
 
 # ----------------------------------------------------------------------------- sections
 def _headline(now: dict, before: dict) -> None:
-    """The range in six numbers, against as many trading days before it."""
+    """The bottom line first: the closed trades after fees. Then the accounts, held positions
+    included, against as many trading days before."""
     cells = st.columns(6)
     known = bool(before["closed"] or before["held"])
-    cells[0].metric("Result", percent(now["range_pct"]), money(now["range_usd"]),
-                    delta_color="off", delta_arrow="off")
-    cells[1].metric("Period before", percent(before["range_pct"]) if known else "–",
-                    money(before["range_usd"]) if known else None, delta_color="off",
-                    delta_arrow="off")
-    cells[2].metric("Win rate", "–" if now["win_rate"] is None else f"{now['win_rate']}%",
-                    f"likely {likely(now)}" if now["closed"] else None, delta_color="off",
-                    delta_arrow="off")
-    cells[3].metric("Average trade", "–" if now["avg_r"] is None else f"{now['avg_r']:+.2f}R",
-                    None if now["avg_usd"] is None else money(now["avg_usd"]), delta_color="off",
-                    delta_arrow="off")
-    cells[4].metric("Worst fall", money(now["worst_fall_usd"]), f"{money(now['fees_usd'])} fees",
-                    delta_color="off", delta_arrow="off")
-    cells[5].metric("Closed trades", now["closed"], f"{now['ideas']} ideas, {now['held']} held",
-                    delta_color="off", delta_arrow="off")
+    plain = {"delta_color": "off", "delta_arrow": "off"}
+    cells[0].metric("Net profit", money(now["net_usd"]), f"after {money(now['net_fees_usd'])} fees", **plain,
+                    help="Closed trades only, after the fees of every buy and sell.")
+    cells[1].metric("Net % of the trades", percent(now["net_pct"]),
+                    f"{dollars(now['invested_usd'])} put in", **plain,
+                    help="Net profit out of all the money put into the closed trades. The same "
+                         "$1,000 used in two trades counts twice.")
+    cells[2].metric("Trades won", "–" if now["win_rate"] is None else f"{now['win_rate']}%",
+                    f"{now['wins']} of {now['closed']}, {now['held']} still held", **plain)
+    cells[3].metric("Out of the accounts", percent(now["range_pct"]), money(now["range_usd"]), **plain,
+                    help="Everything these days added, positions still held included, out of a "
+                         "$10,000 account per bot.")
+    cells[4].metric("Period before", percent(before["range_pct"]) if known else "–",
+                    money(before["range_usd"]) if known else None, **plain,
+                    help="Out of the accounts, over as many trading days right before.")
+    cells[5].metric("Worst fall", money(now["worst_fall_usd"]))
 
 
 def daily_figure(days: list[dict]) -> go.Figure:
@@ -233,13 +228,21 @@ def _open_day(days: list[dict]) -> None:
 
 
 def _overview(rng: rr.Range, start: date, end: date) -> None:
+    st.subheader("Trades")
+    st.caption("Click a trade to see its chart, or to replay it in the simulator.")
+    trade_list.render(rng.rows, "rr_overview_trades", "No trades with these filters.")
+    bots = rr.split(rng, "bot")
+    if bots:
+        st.subheader("Which bot made it")
+        keep = ("bot", "net profit $", "net %", "closed", "win %", "put in $", "fees $", "still held")
+        _table([{k: line[k] for k in keep} for line in metric_rows(bots, "bot", account=True)], "")
+    st.subheader("Day by day")
     days = rr.daily(rng)
     if len(days) > 1:
         st.plotly_chart(daily_figure(days), width="stretch", config={"displayModeBar": False})
     notes = rr.attention(rng)
     if notes:
         st.warning("\n".join(f"- {theme.md(n)}" for n in notes))
-    st.subheader("Days")
     st.caption("Select a day to open its report.")
     _table(day_rows(days), "No trading day in this range.", key="rr_days",
            on_select=lambda: _open_day(days), selection_mode="single-row")
@@ -344,19 +347,12 @@ def _quality(rng: rr.Range) -> None:
     _download(pd.DataFrame(rows), f"quality-by-{by}", "rr_dl_quality")
 
 
-def _trades(rng: rr.Range, user_id: str, name: str) -> None:
-    table = trade_rows(rng.rows)
-    st.caption("Select a trade to see its story. “In range” is the part of its result that "
-               "belongs to these days.")
-    event = _table(table, "No trades with these filters.", key="rr_trades", on_select="rerun",
-                   selection_mode="single-row")
-    if table.empty:
-        return
-    picked = event.selection.rows
-    if picked and picked[0] < len(table):
-        chosen = table.iloc[picked[0]]["id"]
-        with st.container(border=True):
-            trade_story.render(user_id, rng.rows.set_index("id", drop=False).loc[chosen].to_dict())
+def _trades(rng: rr.Range, name: str) -> None:
+    st.caption("Click a trade to see its chart. “In range” is the part of its result that belongs "
+               "to these days.")
+    trade_list.render(rng.rows, "rr_trades", "No trades with these filters.",
+                      {"range_usd": "in range $", "r": "R", "best_r": "best R",
+                       "after_60_r": "after 60 min R"})
     _download(rng.rows, name, "rr_dl_trades")
 
 
@@ -372,7 +368,7 @@ def keep_choices() -> None:
             st.session_state[key] = st.session_state[key]
 
 
-SECTIONS = ("Overview", "Bots", "Tickers", "Explore", "Trades", "Quality", "Not traded", "Health")
+SECTIONS = ("Overview", "Trades", "Bots", "Tickers", "Explore", "Quality", "Not traded", "Health")
 
 
 def render_range(user_id: str, section: str) -> None:
@@ -407,4 +403,4 @@ def render_range(user_id: str, section: str) -> None:
     elif section == "Quality":
         _quality(rng)
     else:
-        _trades(rng, user_id, f"trades-{start}-{end}")
+        _trades(rng, f"trades-{start}-{end}")

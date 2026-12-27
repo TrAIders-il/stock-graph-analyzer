@@ -47,6 +47,14 @@ class DailyReportRepository:
             ).order_by(_FILLED, Trade.id))
             return [dict(row._mapping) for row in rows]
 
+    def position(self, user_id: str, trade_id: str) -> dict | None:
+        """One position, in the shape of ``positions``."""
+        with session_scope() as s:
+            row = s.execute(select(*_COLUMNS).where(
+                Trade.user_id == user_id, Trade.id == trade_id,
+                Trade.status.in_(("open", "closed")))).first()
+            return dict(row._mapping) if row else None
+
     def get(self, user_id: str, day: date) -> dict | None:
         with session_scope() as s:
             row = s.get(DailyReport, (user_id, day))
