@@ -24,6 +24,7 @@ import uuid
 
 from . import costs
 from .db.repositories.trades import TradeRepository, _agg, trade_stats
+from .version import release
 
 STAKE_USD = costs.STAKE_USD
 
@@ -115,6 +116,7 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
         snapshot=snapshot or {},
         exit_price=None, close_reason=None, closed=None,
         pnl_pct=0.0, pnl_usd=0.0, fee_usd=costs.ACCOUNT_FEE,
+        release=release(),
     )
     _REPOSITORY.insert(_owner(user_id), trade, context=snapshot)
     return trade
