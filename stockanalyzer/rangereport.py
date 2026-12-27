@@ -41,7 +41,7 @@ DIMENSIONS = {
     "volume": "Volume at entry", "release": "App version",
 }
 MEASURES = {
-    "range_usd": "Result $", "win_rate": "Win %", "avg_r": "Average R",
+    "range_usd": "Result $", "range_pct": "Result %", "win_rate": "Win %", "avg_r": "Average R",
     "closed": "Closed trades", "ideas": "Ideas", "profit_factor": "Won per $1 lost",
     "fees_usd": "Fees $", "best_r": "Best reached, R", "worst_r": "Worst reached, R",
     "after_60_r": "60 min after exit, R",

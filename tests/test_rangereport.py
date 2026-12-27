@@ -74,6 +74,15 @@ def test_every_split_adds_up_to_the_total(book, dimension):
     assert cells.sum().sum() == pytest.approx(total["range_usd"])
 
 
+def test_the_percent_grid_is_each_cells_own_percent(book):
+    rng = rr.load(MON, FRI, user_id=book)
+    cells = rr.grid(rng, "ticker", "bot", "range_pct")
+    # DDD by bot-gap-mgd: +$55 out of that one bot's $10,000
+    assert cells.loc["DDD", "bot-gap-mgd"] == pytest.approx(0.55)
+    assert pd.isna(cells.loc["DDD", "bot-GO"])
+    assert rr.MEASURES["range_pct"] == "Result %"
+
+
 def test_a_range_starts_from_the_close_before_it(book):
     wed = rr.load(WED, WED, user_id=book)
     aaa = wed.rows.set_index("ticker").loc["AAA"]

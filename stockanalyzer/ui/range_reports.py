@@ -47,6 +47,15 @@ def percent(value: float | None) -> str:
     return "–" if value is None else f"{value:+.2f}%"
 
 
+def grid_format(value: str):
+    """How one measure of the two-way table is written."""
+    if value.endswith("usd"):
+        return dollars
+    if value.endswith("pct"):
+        return "{:+.2f}%"
+    return "{:,.2f}" if value in ("avg_r", "profit_factor") else "{:,.0f}"
+
+
 def likely(m: dict) -> str:
     return "–" if m["win_low"] is None else f"{m['win_low']}-{m['win_high']}%"
 
@@ -301,12 +310,12 @@ def _explore(rng: rr.Range) -> None:
     if table.empty:
         st.caption("No trades with these filters.")
         return
-    middle = {"range_usd": 0.0, "avg_r": 0.0, "win_rate": 50.0, "profit_factor": 1.0}.get(value)
-    shown = table.style.format(
-        dollars if value.endswith("usd") else
-        "{:,.2f}" if value in ("avg_r", "profit_factor") else "{:,.0f}", na_rep="")
+    middle = {"range_usd": 0.0, "range_pct": 0.0, "avg_r": 0.0, "win_rate": 50.0, "profit_factor": 1.0}.get(value)
+    shown = table.style.format(grid_format(value), na_rep="")
     st.dataframe(shown.map(cell_colors(table, middle)) if middle is not None else shown,
                  width="stretch")
+    if value == "range_pct":
+        st.caption("Out of a \\$10,000 account for each bot that traded in that cell.")
     counts = rr.grid(rng, down, across, "closed")
     with st.expander("How many closed trades are behind each cell"):
         st.dataframe(counts.style.format("{:,.0f}", na_rep=""), width="stretch")
