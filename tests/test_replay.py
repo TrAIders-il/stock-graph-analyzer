@@ -334,3 +334,34 @@ def test_every_bar_reads_every_setup_variant_on_a_full_session(sess, hist):
     for bar in full:
         assert {d.variant for d in bar.bots.setups} == names
         assert all(d.reason for d in bar.bots.setups)      # a fire or a stand-aside reason
+
+
+# --------------------------------------------------------------------------- #
+# A real trade opened from the Reports page.
+# --------------------------------------------------------------------------- #
+def test_a_real_trade_is_found_on_the_tape_and_hidden_until_reached(sess, monkeypatch):
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+
+    import replay_page
+
+    def stamp(bar):
+        t = bar.t if bar.t.tzinfo else bar.t.tz_localize("America/New_York")
+        return t.timestamp() + 60                       # a minute into that bar
+
+    entry, out = sess.bars[5], sess.bars[9]
+    real = {"ticker": sess.ticker, "day": f"{sess.day:%Y-%m-%d}", "bot": "bot-gap-mgd", "entry": 100.0,
+            "exit": 101.0, "filled_ts": stamp(entry), "closed_ts": stamp(out)}
+    state = {"rp_real": real}
+    monkeypatch.setattr(replay_page.st, "session_state", state)
+    assert replay_page._real_bar(sess, real["filled_ts"]) == 5
+    assert replay_page._real_bar(sess, real["filled_ts"] - 5 * 86400) is None
+
+    def drawn(upto):
+        fig = make_subplots(rows=1, cols=1)
+        replay_page._draw_real(fig, sess, upto)
+        return [t.name for t in fig.data if isinstance(t, go.Scatter)]
+
+    assert (drawn(4), drawn(5), drawn(9)) == ([], ["real entry"], ["real entry", "real exit"])
+    state["rp_real"] = {**real, "ticker": "OTHER"}
+    assert drawn(9) == []

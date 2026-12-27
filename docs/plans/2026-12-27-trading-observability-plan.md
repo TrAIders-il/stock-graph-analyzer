@@ -196,3 +196,8 @@ Differences from the proposal:
 - **Older days fill themselves in.** The report thread writes about 20 missing past days per
   look, back to the first trade, so the running numbers of old overnight positions are known.
   Prices are taken as they traded that day (splits undone).
+- **From a trade to the simulator.** A trade's page opens Replay on the same ticker and day,
+  with the same bot switched on, three bars before the entry, and draws the real entry and
+  exit when the tape reaches them. Only the last 60 days, like the rest of Replay.
+- **Slow downloads wait for the close.** Past closing prices and trade quality are fetched only
+  outside regular hours, so they never compete with the live prices the bots read.

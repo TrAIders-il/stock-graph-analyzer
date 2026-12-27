@@ -23,7 +23,7 @@ _COLUMNS = (
     Trade.init_stop, Trade.shares, Trade.stake, Trade.fee_usd, Trade.exit_price,
     Trade.close_reason, Trade.closed_ts, Trade.pnl_usd, Trade.pnl_pct, Trade.cohort_id,
     _FILLED.label("filled_ts"), Trade.snapshot["setup"].as_string().label("setup"),
-    Trade.snapshot["score"].as_string().label("score"),
+    Trade.snapshot["score"].as_string().label("score"), Trade.release,
 )
 
 
