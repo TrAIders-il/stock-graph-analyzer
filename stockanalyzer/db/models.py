@@ -205,6 +205,14 @@ class DailyReport(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class ReportView(Base):
+    """A filter set of the Reports page that its owner saved by name."""
+    __tablename__ = "report_views"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    settings: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
 class ProviderRateLimit(Base):
     __tablename__ = "provider_rate_limits"
     provider: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -313,6 +321,7 @@ class Trade(Base):
             postgresql_where=text("status IN ('open', 'pending')"),
             sqlite_where=text("status IN ('open', 'pending')"),
         ),
+        Index("ix_trades_user_closed", "user_id", "closed_ts"),
     )
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)

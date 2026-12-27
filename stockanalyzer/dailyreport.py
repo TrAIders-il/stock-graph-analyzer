@@ -52,6 +52,7 @@ ET = "America/New_York"
 ACCOUNT_USD = 10_000.0          # what each bot's portfolio is assumed to hold
 TICK_S = 300.0                  # how often the worker looks for a day to report
 CATCH_UP_SESSIONS = 5           # a worker that was down fills in this many past sessions
+BACKFILL_SESSIONS = 20          # older sessions without a report, filled in per look
 AFTER_HOURS_END = time(20, 0)   # manual trades can still close until then
 
 _REPOSITORY = DailyReportRepository()
@@ -258,17 +259,27 @@ def report(day: date, *, user_id: str) -> dict:
                         prev_closes=_saved_closes(user_id, previous_session(day)))}
 
 
-def daily_closes(tickers: list[str]) -> dict[date, dict[str, float]]:
-    """Regular-session closes of the last sessions, ``{day: {ticker: close}}``."""
+def as_traded(close: pd.DataFrame, splits: pd.DataFrame) -> pd.DataFrame:
+    """Undo the provider's split adjustment: the prices the book saw on those days."""
+    ratio = splits.reindex_like(close).fillna(0.0).replace(0.0, 1.0)
+    later = ratio[::-1].cumprod()[::-1].shift(-1).fillna(1.0)       # splits after each day
+    return close * later
+
+
+def daily_closes(tickers: list[str], since: date | None = None) -> dict[date, dict[str, float]]:
+    """Regular-session closes from ``since`` (default: the last sessions) to now,
+    ``{day: {ticker: close}}``, as they traded that day."""
     import yfinance as yf
 
-    frame = yf.download(tickers, period="10d", interval="1d", auto_adjust=False,
-                        progress=False, threads=False)
+    span = {"period": "10d"} if since is None else {"start": since.isoformat()}
+    frame = yf.download(tickers, interval="1d", auto_adjust=False, actions=True,
+                        progress=False, threads=False, **span)
     if frame is None or frame.empty:
         return {}
-    close = frame["Close"]
+    close, splits = frame["Close"], frame["Stock Splits"]
     if isinstance(close, pd.Series):
-        close = close.to_frame(tickers[0])
+        close, splits = close.to_frame(tickers[0]), splits.to_frame(tickers[0])
+    close = as_traded(close, splits)
     return {pd.Timestamp(ts).date(): {str(t): float(v) for t, v in row.dropna().items()}
             for ts, row in close.iterrows()}
 
@@ -284,6 +295,12 @@ def _due(now: datetime, saved_at: Callable[[date], datetime | None]) -> list[dat
             due.append(day)
         day = previous_session(day)
     return due[::-1]
+
+
+def _to_price(days: Iterable[tuple[list[dict], tuple[float, float]]]) -> list[str]:
+    """Tickers that need a close: held that evening, or carried into the day."""
+    return sorted({t["ticker"] for rows, (start, end) in days for t in rows
+                   if t["closed_ts"] is None or t["closed_ts"] >= end or t["filled_ts"] < start})
 
 
 def write_due(now: datetime | None = None,
@@ -304,10 +321,7 @@ def write_due(now: datetime | None = None,
                             _REPOSITORY.positions(user_id, *bounds)))
     if not pending:
         return 0
-    # held that evening (its close), or carried into the day (the close before it)
-    held = sorted({t["ticker"] for _, _, (start, end), _, rows in pending for t in rows
-                   if t["closed_ts"] is None or t["closed_ts"] >= end
-                   or t["filled_ts"] < start})
+    held = _to_price((rows, bounds) for _, _, bounds, _, rows in pending)
     closes: dict = {}
     if held:
         try:
@@ -332,9 +346,52 @@ def write_due(now: datetime | None = None,
     return len(pending)
 
 
+def backfill(now: datetime | None = None,
+             load_closes: Callable[[list[str], date], dict] = daily_closes) -> int:
+    """Write reports of sessions from before reports were kept, newest first, a batch per
+    look, back to each user's first trade. Nothing is written when prices don't arrive:
+    unlike today's report, an old day can wait. Returns how many."""
+    now = now or datetime.now(timezone.utc)
+    recent, pending = last_finished_session(now), []
+    for _ in range(CATCH_UP_SESSIONS - 1):              # write_due's days
+        recent = previous_session(recent)
+    for user_id in _REPOSITORY.owners():
+        first = _REPOSITORY.first_fill(user_id)
+        if first is None:
+            continue
+        saved, day, left = _REPOSITORY.saved_days(user_id), previous_session(recent), BACKFILL_SESSIONS
+        while day >= _et(first).date() and left:
+            if day not in saved:
+                bounds = day_bounds(day)
+                pending.append((user_id, day, bounds, _REPOSITORY.positions(user_id, *bounds)))
+                left -= 1
+            day = previous_session(day)
+    if not pending:
+        return 0
+    held = _to_price((rows, bounds) for _, _, bounds, rows in pending)
+    closes = {}
+    if held:
+        oldest = previous_session(min(day for _, day, _, _ in pending))
+        closes = load_closes(held, oldest)
+        if not closes:
+            return 0
+    for user_id, day, bounds, rows in pending:
+        payload = {"day": day.isoformat(), "release": release(),
+                   **summarize(rows, *bounds, closes.get(day, {}),
+                               closes.get(previous_session(day), {}))}
+        _REPOSITORY.save(user_id, day, payload, now)
+    log.info("daily report: %s older days filled in", len(pending))
+    return len(pending)
+
+
+def look() -> int:
+    """One look of the report thread."""
+    return write_due() + backfill()
+
+
 @contextmanager
 def report_thread(stop: threading.Event, tick_s: float = TICK_S,
-                  write: Callable[[], int] = write_due) -> Iterator[threading.Thread]:
+                  write: Callable[[], int] = look) -> Iterator[threading.Thread]:
     """Write due reports on a daemon thread until ``stop`` is set."""
     def run() -> None:
         while not stop.wait(tick_s):

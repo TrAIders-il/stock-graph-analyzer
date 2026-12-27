@@ -194,9 +194,9 @@ def test_page_renders_a_day(week):
     def script(user_id, day):
         import streamlit as st
 
-        from stockanalyzer.ui.reports import render_reports
+        from stockanalyzer.ui.reports import render_day
         st.session_state.setdefault("report_day", day)
-        render_reports(user_id)
+        render_day(user_id)
 
     app = AppTest.from_function(script, args=(week, TUE)).run(timeout=30)
     assert not app.exception
