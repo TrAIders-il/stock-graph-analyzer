@@ -21,6 +21,10 @@ never compounded, so daily percentages add up to the week's.
 Fees are paid per order: half of a trade's round-trip fee on the day it is bought and half
 on the day it is sold. A position still held has only paid for its buy.
 
+The long-term portfolio bots (``stockanalyzer.portfoliobots``) keep their own accounts,
+with the value of every day in them, so their part (``portfolios``) is read from there
+each time and never frozen. It is not in the totals: those accounts are $100,000 each.
+
 The report thread runs in the radar worker beside the radar loop. It only reads the
 book, and it never raises into the worker.
 
@@ -37,7 +41,7 @@ from typing import Callable, Iterable, Iterator
 
 import pandas as pd
 
-from stockanalyzer import traders
+from stockanalyzer import portfoliobots, traders
 from stockanalyzer.bar_archive import is_trading_day, last_finished_session
 from stockanalyzer.db.repositories.daily_reports import DailyReportRepository
 from stockanalyzer.version import release
@@ -188,6 +192,52 @@ def summarize(trades: Iterable[dict], start: float, end: float,
     }
 
 
+def portfolio_day(account: dict, day: date) -> dict | None:
+    """What one long-term portfolio bot did on ``day``; None before it started.
+    ``day_usd`` is the change of the whole account since its previous day, dividends and
+    costs included, and ``day_pct`` is that out of the starting cash, as for the other
+    bots. Both are None while the account has no prices of that day (``prices_of``)."""
+    state, ds = account["state"], day.isoformat()
+    if ds < state["start_day"]:
+        return None
+    # a day can be stored twice (Tel Aviv closes first): the last one is the full day
+    value = {row["day"]: row["equity"] for row in state.get("equity", [])}
+    before = [d for d in sorted(value) if d < ds]
+    start = state["start_cash"]
+    day_usd = None
+    if ds in value:
+        day_usd = round(value[ds] - (value[before[-1]] if before else start), 2)
+    held = ([p for part in state["parts"].values() for p in part["positions"]]
+            if "parts" in state else state["positions"])
+    sold = state.get("closed", [])
+    closed = [{
+        "ticker": t["tk"], "bot": account["name"], "opened": t["buy_day"], "closed": t["sell_day"],
+        "days_held": (date.fromisoformat(t["sell_day"]) - date.fromisoformat(t["buy_day"])).days,
+        "stake": round(t["size"], 2), "pnl_usd": round(t["pnl"], 2), "pnl_pct": round(t["pct"], 2),
+        "reason": t["why"]} for t in sold if t["sell_day"] == ds]
+    return {
+        "bot": account["name"], "prices_of": account["last_day"],
+        "day_usd": day_usd, "day_pct": None if day_usd is None else round(day_usd / start * 100, 2),
+        "value_usd": round(value[ds], 2) if ds in value else None,
+        "total_pct": round((value[ds] / start - 1) * 100, 2) if ds in value else None,
+        "opened": sum(p["buy_day"] == ds for p in held + sold), "closed": closed,
+        "realized_usd": round(sum(t["pnl_usd"] for t in closed), 2),
+        "held": (sum(p["buy_day"] <= ds for p in held)
+                 + sum(t["buy_day"] <= ds < t["sell_day"] for t in sold)),
+    }
+
+
+def portfolios(day: date) -> list[dict]:
+    rows = (portfolio_day(account, day) for account in portfoliobots.accounts())
+    return [row for row in rows if row is not None]
+
+
+def positions_frame(report: dict) -> pd.DataFrame:
+    """Every closed and held position of a report, for the CSV."""
+    return pd.DataFrame(report["closed"] + [t for p in report["portfolios"] for t in p["closed"]]
+                        + report["held"])
+
+
 def _saved_closes(user_id: str, day: date) -> dict[str, float]:
     """The closing prices kept in the saved report of ``day``."""
     saved = _REPOSITORY.get(user_id, day)
@@ -201,9 +251,9 @@ def report(day: date, *, user_id: str) -> dict:
     ``updated_at`` None."""
     saved = _REPOSITORY.get(user_id, day)
     if saved is not None:
-        return saved
+        return {**saved, "portfolios": portfolios(day)}
     bounds = day_bounds(day)
-    return {"day": day.isoformat(), "updated_at": None,
+    return {"day": day.isoformat(), "updated_at": None, "portfolios": portfolios(day),
             **summarize(_REPOSITORY.positions(user_id, *bounds), *bounds,
                         prev_closes=_saved_closes(user_id, previous_session(day)))}
 
@@ -325,7 +375,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"no user {args.user!r}")
     out = report(args.day or last_finished_session(), user_id=user_id)
     if args.csv:
-        print(pd.DataFrame(out["closed"] + out["held"]).to_csv(index=False), end="")
+        print(positions_frame(out).to_csv(index=False), end="")
     else:
         print(json.dumps(out, indent=2, default=str))
     return 0
