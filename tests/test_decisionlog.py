@@ -102,6 +102,16 @@ def test_worker_time_and_gaps(owner):
     assert health["state"] == "gaps" and health["covered"] == 85
 
 
+def test_every_cycle_is_a_scan():
+    def analyze(ticker):
+        if ticker == "BAD":
+            raise RuntimeError("no data")
+
+    radar_worker.run_cycle(SimpleNamespace(list_assignments=lambda: [("u", "AAA"), ("u", "BAD")]),
+                           analyze=analyze, process=lambda *a: None, asof=datetime(2026, 12, 7, 10, 30))
+    assert [failures for _, failures in dl._scans] == [1]
+
+
 def test_a_late_start_counts_as_away_since_the_open(owner):
     dl.scan(0, et(MON, "10:30"))
     dl.scan(0, et(MON, "10:31"))

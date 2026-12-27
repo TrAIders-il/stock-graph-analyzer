@@ -156,6 +156,7 @@ def run_cycle(
         except Exception:
             failures += 1
             logger.exception("radar processing failed user=%s ticker=%s", user_id, ticker)
+    decisionlog.scan(failures)
     return CycleReport(len(assignments), len(results), failures)
 
 
@@ -663,7 +664,6 @@ def run_forever() -> int:
                         report.tickers_analyzed,
                         report.failures,
                     )
-                    decisionlog.scan(report.failures)
                 stop.wait(interval)
     logger.info("radar worker stopped")
     return 0
