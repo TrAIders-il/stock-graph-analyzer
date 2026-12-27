@@ -22,7 +22,7 @@ _PCT = st.column_config.NumberColumn(format="%+.2f%%")
 _INT_PCT = st.column_config.NumberColumn(format="%d%%")
 COLUMNS = {
     "result $": _USD, "result %": _PCT, "total $": _USD, "fees $": _USD, "P&L $": _USD,
-    "per trade $": _USD, "in range $": _USD, "worst fall $": _USD, "account $": _USD,
+    "before fees $": _USD, "fees % of gross": _INT_PCT, "per trade $": _USD, "in range $": _USD, "worst fall $": _USD, "account $": _USD,
     "P&L %": _PCT, "win %": _INT_PCT,
     "won per $1 lost": st.column_config.NumberColumn(
         format="%.2f", help="Money won for every dollar lost. Under 1 loses money."),
@@ -53,6 +53,8 @@ def grid_format(value: str):
         return dollars
     if value.endswith("pct"):
         return "{:+.2f}%"
+    if value == "fee_share":
+        return "{:.0f}%"
     return "{:,.2f}" if value in ("avg_r", "profit_factor") else "{:,.0f}"
 
 
@@ -67,7 +69,8 @@ def metric_rows(groups: dict[str, dict], label: str, *, account: bool) -> list[d
         "result $": m["range_usd"], "closed": m["closed"], "win %": m["win_rate"],
         "likely win %": likely(m), "average R": m["avg_r"], "per trade $": m["avg_usd"],
         "won per $1 lost": m["profit_factor"], "worst fall $": m["worst_fall_usd"],
-        "longest losing run": m["longest_losing"], "fees $": m["fees_usd"],
+        "longest losing run": m["longest_losing"], "before fees $": m["gross_usd"],
+        "fees $": m["fees_usd"], "fees % of gross": m["fee_share"],
         "still held": m["held"], "ideas": m["ideas"],
         "judge": "too early" if m["early"] else "enough days",
     } for name, m in sorted(groups.items(), key=lambda kv: -kv[1]["range_usd"])]

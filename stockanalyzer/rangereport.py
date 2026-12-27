@@ -43,7 +43,8 @@ DIMENSIONS = {
 MEASURES = {
     "range_usd": "Result $", "range_pct": "Result %", "win_rate": "Win %", "avg_r": "Average R",
     "closed": "Closed trades", "ideas": "Ideas", "profit_factor": "Won per $1 lost",
-    "fees_usd": "Fees $", "best_r": "Best reached, R", "worst_r": "Worst reached, R",
+    "fees_usd": "Fees $", "gross_usd": "Before fees $", "fee_share": "Fees % of gross",
+    "best_r": "Best reached, R", "worst_r": "Worst reached, R",
     "after_60_r": "60 min after exit, R",
 }
 # Averages over the trades that could be measured (``tradequality``).
@@ -293,7 +294,8 @@ def measure(rows: pd.DataFrame, ledger: pd.DataFrame) -> dict:
         return {"range_usd": 0.0, "range_pct": 0.0, "account_usd": 0.0, "opened": 0, "closed": 0,
                 "held": 0, "wins": 0, "losses": 0, "win_rate": None, "ideas": 0, "win_low": None,
                 "win_high": None, "avg_r": None, "avg_usd": None, "profit_factor": None,
-                "worst_fall_usd": 0.0, "fees_usd": 0.0, "longest_losing": 0, "losing_now": 0,
+                "worst_fall_usd": 0.0, "fees_usd": 0.0, "gross_usd": 0.0, "fee_share": None,
+                "longest_losing": 0, "losing_now": 0,
                 "days": 0, "early": True, "unknown": 0, "measured": 0, "stop_slip_usd": 0.0,
                 **dict.fromkeys(QUALITY)}
     closed = rows[rows["closed"].notna()].sort_values("closed")
@@ -308,6 +310,8 @@ def measure(rows: pd.DataFrame, ledger: pd.DataFrame) -> dict:
     longest, current = losing_streaks(won)
     days = closed["closed"].str[:10].nunique()
     total = round(float(usd.sum()), 2)
+    fees = round(float(ledger["fee_usd"].sum()), 2)
+    gross = round(total + fees, 2)          # the same lines, before their fees
     return {
         "range_usd": total, "range_pct": round(total / account * 100, 2), "account_usd": account,
         "opened": int((~rows["carried"].astype(bool)).sum()), "closed": len(closed),
@@ -318,7 +322,9 @@ def measure(rows: pd.DataFrame, ledger: pd.DataFrame) -> dict:
         "avg_r": round(float(r.mean()), 2) if len(r) else None,
         "avg_usd": round(float(closed["pnl_usd"].mean()), 2) if len(closed) else None,
         "profit_factor": round(gain / loss, 2) if loss > 0 else None,
-        "worst_fall_usd": worst_fall(daily), "fees_usd": round(float(ledger["fee_usd"].sum()), 2),
+        "worst_fall_usd": worst_fall(daily), "fees_usd": fees,
+        "gross_usd": gross,
+        "fee_share": round(fees / gross * 100) if gross > 0 else None,
         "longest_losing": longest, "losing_now": current,
         **_quality(closed),
         "days": days, "early": days < MIN_DAYS, "unknown": int((rows["unknown_days"] > 0).sum()),
