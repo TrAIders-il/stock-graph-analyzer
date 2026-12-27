@@ -1,4 +1,4 @@
-"""The Reports page: one trading day, every bot and ticker. Read-only.
+"""The Reports page: a range of days (``ui.range_reports``) or one trading day. Read-only.
 
 ``dailyreport`` holds the numbers; the pure helpers here only shape them into tables.
 """
@@ -12,6 +12,7 @@ import streamlit as st
 from stockanalyzer import costs, dailyreport, traders
 from stockanalyzer.bar_archive import last_finished_session
 from stockanalyzer.session import now_et
+from stockanalyzer.ui import range_reports
 
 _USD = st.column_config.NumberColumn(format="dollar")
 _COLUMNS = {
@@ -111,10 +112,21 @@ def _portfolios(portfolios: list[dict]) -> None:
 
 
 def render_reports(user_id: str) -> None:
-    st.header("Daily report")
+    st.header("Reports")
+    range_reports.keep_choices()
+    st.session_state.setdefault("rr_section", range_reports.SECTIONS[0])
+    section = st.segmented_control("Section", (*range_reports.SECTIONS, "One day"),
+                                   key="rr_section", label_visibility="collapsed")
+    if section == "One day":
+        render_day(user_id)
+    else:
+        range_reports.render_range(user_id, section or range_reports.SECTIONS[0])
+
+
+def render_day(user_id: str) -> None:
     last_finished, today = last_finished_session(), now_et().date()
-    day = st.date_input("Trading day (New York)", value=last_finished, max_value=today,
-                        key="report_day", width=220)
+    st.session_state.setdefault("report_day", last_finished)
+    day = st.date_input("Trading day (New York)", max_value=today, key="report_day", width=220)
     report = dailyreport.report(day, user_id=user_id)
     st.caption(status_line(report, day, last_finished))
 

@@ -465,7 +465,7 @@ _NAV = [
     ("movers", "Top movers", "Today's 10 most-active stocks — suggested swing candidates"),
     ("replay", "Replay", "Trade a past session bar by bar, with the future hidden"),
     ("history", "History", "Every analysis you have run"),
-    ("reports", "Reports", "Each trading day: what every bot opened, closed and still holds"),
+    ("reports", "Reports", "Any range of days: results per bot, ticker and strategy, and every trade"),
     ("info", "Info", "Version, the background worker, every trader "
                      "(day trade / long term) and their on/off switches"),
     ("broker", "Broker", "Connect a broker account (IBKR) and link bots to it"),
