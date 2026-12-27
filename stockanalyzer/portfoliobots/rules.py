@@ -23,6 +23,11 @@ a sale, a top-up or a trim, in every market; no other slippage. A buy's fee come
 the money set aside for it, so ``size`` is what the position cost and its P&L is net of
 both fees. (The history from before the accounts were added here paid $0.02 a share on US
 sales instead, and stays as it was.)
+
+No order is so small that fees eat it: they may take at most ``MAX_FEE_SHARE`` (2%) of
+the money. A new position pays two fees, so it is at least ``MIN_BUY`` ($250); a top-up
+or a trim pays one, so it is at least ``MIN_ADJUST`` ($125). Smaller ones are not made and
+the cash waits.
 """
 from __future__ import annotations
 
@@ -31,7 +36,10 @@ import pandas as pd
 
 from stockanalyzer.costs import ORDER_FEE
 
-STOP_ATR, TRAIL_ATR, MAX_DAYS, MIN_SIZE = 2.0, 3.0, 20, 50.0
+STOP_ATR, TRAIL_ATR, MAX_DAYS = 2.0, 3.0, 20
+MAX_FEE_SHARE = 0.02           # fees may take at most this share of an order's money
+MIN_BUY = 2 * ORDER_FEE / MAX_FEE_SHARE      # $250: a new position pays to buy and to sell
+MIN_ADJUST = ORDER_FEE / MAX_FEE_SHARE       # $125: a top-up or a trim is one order
 GAP = 1.02                     # rebound: open at least 2% over the prior close
 MOM_CASH = 0.01                # momentum: idle cash above 1% of the account is reinvested
 TOP, LOOK = 10, 189            # momentum: top 10 by the 189-day (9-month) gain
@@ -155,7 +163,7 @@ def plan_rebound(st: dict, day: str, cands: list[dict], conc: float) -> None:
     st["plan"], st["skipped"] = [], []
     for j, c in enumerate(cands):
         size = min(each, st["cash"])
-        if size < MIN_SIZE:
+        if size < MIN_BUY:
             st["skipped"] = [x["tk"] for x in cands[j:]]
             break
         st["cash"] -= size
@@ -203,7 +211,7 @@ def step_momentum(st: dict, day: str, bar, div) -> list[dict]:
     if new or (st["positions"] and st["cash"] > MOM_CASH * eq0):
         got = new or [p["tk"] for p in st["positions"]]
         each = st["cash"] / len(got)
-        if each <= ORDER_FEE:                         # nothing left to buy after the fee
+        if each < (MIN_BUY if new else MIN_ADJUST):   # too small for its fees: the cash waits
             got = []
         for tk in got:
             px = bar(tk)["open"]
@@ -332,11 +340,13 @@ def step_part(st: dict, mkt: str, day: str, bar, div, usd) -> list[dict]:
         # never more than the cash can pay, the stayers' own fees included
         target = min((st["cash"] + stay + others) / 3, stay + st["cash"] - ORDER_FEE * len(keep))
         f = target / (stay + proceeds) if new and stay + proceeds > 0 else (target / stay if stay > 0 else 0.0)
+        stay_now = stay
         for p in keep:                                   # stayers to f x their value
             px = bar(p["tk"])["open"]
             delta = val[p["tk"]] * (f - 1)
-            if abs(delta) <= ORDER_FEE:                  # not worth its fee
+            if abs(delta) < MIN_ADJUST:                  # too small for its fee
                 continue
+            stay_now += delta
             if delta > 0:
                 more = (delta - ORDER_FEE) / usd(px)
                 p["entry"] = (p["shares"] * p["entry"] + more * px) / (p["shares"] + more)
@@ -350,8 +360,9 @@ def step_part(st: dict, mkt: str, day: str, bar, div, usd) -> list[dict]:
                 p["shares"] -= cut
                 st["cash"] += cut * usd(px) - ORDER_FEE
                 ev.append(dict(kind="trim", mkt=mkt, tk=p["tk"], size=-delta))
-        if new:
-            each = (target - stay * f) / len(new)
+        # what the stayers left for each newcomer; a skipped trim leaves less cash
+        each = min(target - stay_now, st["cash"]) / len(new) if new else 0.0
+        if each >= MIN_BUY:
             for tk in new:
                 px = bar(tk)["open"]
                 info = mp.get("why", {}).get(tk, "")
