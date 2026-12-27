@@ -12,7 +12,9 @@ marks, and nothing in `virtualbook`, the swing plan or the setups changes.
 
 Costs: $2.50 on every order (a buy, a sale, a top-up or a trim, in every market), the same
 `costs.ORDER_FEE` as the rest of the app. The bundled history from before the accounts were
-added here paid $0.02 a share on US sales instead and is kept as it was. Dividends are paid in cash on the ex-day.
+added here paid $0.02 a share on US sales instead and is kept as it was. Fees may take at most 2%
+of an order, so a new position is at least $250 (it pays to buy and to sell) and a top-up or
+a trim at least $125; anything smaller is not made and the cash waits. Dividends are paid in cash on the ex-day.
 The stock lists are frozen as they were when the accounts started
 (`stockanalyzer/portfoliobots/universe/*.csv`).
 

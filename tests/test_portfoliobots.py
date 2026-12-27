@@ -115,17 +115,49 @@ def test_momentum_repicks_at_the_month_end_and_trades_at_the_next_open():
     assert rules.equity(st) == pytest.approx((proceeds / 2 - 2.5) * 6 / 5 + proceeds / 2 - 2.5)
 
 
-def test_a_top_up_pays_one_fee_and_dust_is_not_spent_on_fees():
+def test_a_top_up_pays_one_fee():
     st = _fresh()
     st["positions"] = [dict(tk="A", buy_day="2026-01-02", entry=10, shares=100, size=1000, last=10)]
-    st["cash"] = 102.5
+    st["cash"] = 202.5
     rules.step_momentum(st, "2026-01-05", _bar(A=dict(open=20, close=20)), _no_div)
     p = st["positions"][0]
-    assert p["shares"] == pytest.approx(105) and p["size"] == pytest.approx(1102.5)
-    assert p["entry"] == pytest.approx((1000 + 100) / 105)         # prices only, no fee in it
-    st = dict(_fresh(cash=2.0), mom_plan=dict(day="2026-01-02", sell=[], buy=["A"], why={}))
+    assert p["shares"] == pytest.approx(110) and p["size"] == pytest.approx(1202.5)
+    assert p["entry"] == pytest.approx((1000 + 200) / 110)         # prices only, no fee in it
+
+
+@pytest.mark.parametrize("cash, buys", [(249.0, False), (250.0, True)])
+def test_fees_never_take_more_than_2_percent_of_an_entry(cash, buys):
+    assert 2 * rules.ORDER_FEE / rules.MIN_BUY == rules.ORDER_FEE / rules.MIN_ADJUST == 0.02
+    st = dict(_fresh(cash=cash), mom_plan=dict(day="2026-01-02", sell=[], buy=["A"], why={}))
     rules.step_momentum(st, "2026-01-05", _bar(A=dict(open=20, close=20)), _no_div)
-    assert st["positions"] == [] and st["cash"] == 2.0
+    assert bool(st["positions"]) == buys and st["cash"] == (0.0 if buys else cash)
+    st = _fresh(cash=cash)
+    rules.plan_rebound(st, "2026-01-02", [dict(tk="A", rank=-0.02, atr=2.0)], conc=1.0)
+    assert bool(st["plan"]) == buys and st["skipped"] == ([] if buys else ["A"])
+
+
+def test_a_small_top_up_waits_for_more_cash():
+    st = _fresh(cash=124.0)
+    st["positions"] = [dict(tk="A", buy_day="2026-01-02", entry=10, shares=100, size=1000, last=10)]
+    rules.step_momentum(st, "2026-01-05", _bar(A=dict(open=20, close=20)), _no_div)
+    assert st["positions"][0]["shares"] == 100 and st["cash"] == 124.0
+
+
+def test_three_markets_skip_small_trims_and_never_overspend():
+    def held(tk, usd):
+        return dict(tk=tk, buy_day="2026-01-02", entry=1.0, shares=usd, size=usd, last=1.0, last_usd=1.0)
+
+    # the stayers are each about $100 over their share: no trim, so less is left for the newcomer
+    us = dict(positions=[held(f"S{i}", 3_800.0) for i in range(9)],
+              mom_plan=dict(day="2026-01-02", sell=[], buy=["N"], why={}))
+    st = dict(start_cash=100_000.0, cash=300.0, closed=[], parts=dict(
+        us=us, ta=dict(positions=[held("T", 33_000.0)]), sp400=dict(positions=[held("M", 33_000.0)])))
+    before = rules.equity(st)
+    names = {f"S{i}": dict(open=1.0, close=1.0) for i in range(9)}
+    rules.step_part(st, "us", "2026-01-05", _bar(**names, N=dict(open=1.0, close=1.0)), _no_div, lambda x: x)
+    assert st["cash"] >= 0
+    assert all(p["size"] >= rules.MIN_BUY for p in us["positions"])
+    assert rules.equity(st) == pytest.approx(before, abs=2.5 * 10)
 
 
 def test_momentum_scores_skip_stale_stocks_and_short_histories():
