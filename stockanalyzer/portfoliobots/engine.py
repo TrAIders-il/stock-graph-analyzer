@@ -39,7 +39,6 @@ BOTS = {
               "of the account each, reset to thirds at each monthly re-pick"),
 }
 MARKET_NAMES = {"us": "S&P 500", "sp400": "S&P 400 (US mid caps)", "ta": "Tel Aviv (TA-125)"}
-SPREAD = {"us": rules.SPREAD, "sp400": rules.SPREAD, "ta": 0.0}
 
 
 # ----------------------------------------------------------------------------- universes
@@ -239,7 +238,7 @@ def _catch_up_3m(st: dict, prices: Prices, now: pd.Timestamp) -> list[str]:
                 continue
             fr = prices.frames(mkt)
             usd = (lambda x: x / 100.0 / st["fx0"]) if mkt == "ta" else (lambda x: x)
-            ev_day += rules.step_part(st, mkt, ds, _bar(fr, day, False), _div(fr, day), usd, SPREAD[mkt])
+            ev_day += rules.step_part(st, mkt, ds, _bar(fr, day, False), _div(fr, day), usd)
             rules.momentum_repick(part, day, rules.market_scores(fr, day, mkt == "ta"), rules.TOP)
             part["last_day"] = ds
         st["last_day"] = ds

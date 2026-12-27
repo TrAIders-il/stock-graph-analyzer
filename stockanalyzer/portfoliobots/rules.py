@@ -1,8 +1,8 @@
 """Trading rules of the long-term portfolio bots, on finished daily bars.
 
 Pure functions over a plain-dict account state; no I/O. The rules are a copy of the
-paper accounts that ran outside the app since October / November 2026, so an account
-imported from there continues exactly as it would have.
+paper accounts that ran outside the app since October / November 2026; only the cost
+of a trade differs (see below).
 
 Two kinds of bot:
 
@@ -18,14 +18,20 @@ Two kinds of bot:
   **Momentum 3 Markets** does that in the S&P 500, the S&P 400 and Tel Aviv, a third
   of the account each, reset to thirds at each part's re-pick.
 
-Costs: $0.02 a share on every US sale, no other slippage.
+Costs: the broker fee of the whole app, ``costs.ORDER_FEE`` ($2.50) on every order: a buy,
+a sale, a top-up or a trim, in every market; no other slippage. A buy's fee comes out of
+the money set aside for it, so ``size`` is what the position cost and its P&L is net of
+both fees. (The history from before the accounts were added here paid $0.02 a share on US
+sales instead, and stays as it was.)
 """
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 
-STOP_ATR, TRAIL_ATR, MAX_DAYS, SPREAD, MIN_SIZE = 2.0, 3.0, 20, 0.02, 50.0
+from stockanalyzer.costs import ORDER_FEE
+
+STOP_ATR, TRAIL_ATR, MAX_DAYS, MIN_SIZE = 2.0, 3.0, 20, 50.0
 GAP = 1.02                     # rebound: open at least 2% over the prior close
 MOM_CASH = 0.01                # momentum: idle cash above 1% of the account is reinvested
 TOP, LOOK = 10, 189            # momentum: top 10 by the 189-day (9-month) gain
@@ -59,11 +65,12 @@ def spy_r20(spy: pd.DataFrame) -> pd.Series:
 
 
 # ----------------------------------------------------------------------------- shared
-def _sell(st: dict, p: dict, day: str, px: float, why: str, ev: list, spread: float = SPREAD) -> None:
-    st["cash"] += p["shares"] * (px - spread)
+def _sell(st: dict, p: dict, day: str, px: float, why: str, ev: list) -> None:
+    got = p["shares"] * px - ORDER_FEE
+    st["cash"] += got
     t = dict(tk=p["tk"], signal_day=p.get("signal_day", ""), buy_day=p["buy_day"], buy_px=p["entry"],
              sell_day=day, sell_px=px, size=p["size"], why=why,
-             pct=(px / p["entry"] - 1) * 100, pnl=p["shares"] * (px - spread) - p["size"])
+             pct=(px / p["entry"] - 1) * 100, pnl=got - p["size"])
     st.setdefault("closed", []).append(t)
     ev.append(dict(kind="sell", **t))
 
@@ -106,7 +113,7 @@ def step_rebound(st: dict, day: str, bar, div) -> list[dict]:
         size = q["size"]
         stop = entry - STOP_ATR * q["atr"]
         st["positions"].append(dict(tk=q["tk"], signal_day=q["signal_day"], buy_day=day,
-                                    entry=entry, shares=size / entry, size=size,
+                                    entry=entry, shares=(size - ORDER_FEE) / entry, size=size,
                                     stop=stop, init_stop=stop, hi_close=entry, days=-1,
                                     score=q.get("rank"), why_in=q.get("why", ""),
                                     trail=TRAIL_ATR, max_days=MAX_DAYS))
@@ -196,17 +203,20 @@ def step_momentum(st: dict, day: str, bar, div) -> list[dict]:
     if new or (st["positions"] and st["cash"] > MOM_CASH * eq0):
         got = new or [p["tk"] for p in st["positions"]]
         each = st["cash"] / len(got)
+        if each <= ORDER_FEE:                         # nothing left to buy after the fee
+            got = []
         for tk in got:
             px = bar(tk)["open"]
             p = next((p for p in st["positions"] if p["tk"] == tk), None)
             if p is None:
                 info = (mp or {}).get("why", {}).get(tk, "")
                 st["positions"].append(dict(tk=tk, signal_day=(mp or {}).get("day", ""), buy_day=day, entry=px,
-                                            shares=each / px, size=each, last=px, days=0, why_in=info))
+                                            shares=(each - ORDER_FEE) / px, size=each, last=px, days=0, why_in=info))
                 ev.append(dict(kind="buy", tk=tk, price=px, size=each, why=info))
             else:                                     # top-up: average the entry price
-                p["entry"] = (p["shares"] * p["entry"] + each) / (p["shares"] + each / px)
-                p["shares"] += each / px
+                more = (each - ORDER_FEE) / px
+                p["entry"] = (p["shares"] * p["entry"] + more * px) / (p["shares"] + more)
+                p["shares"] += more
                 p["size"] += each
                 ev.append(dict(kind="topup", tk=tk, price=px, size=each))
         st["cash"] -= each * len(got)
@@ -291,7 +301,7 @@ def part_value(part: dict) -> float:
     return sum(p["shares"] * p["last_usd"] for p in part["positions"])
 
 
-def step_part(st: dict, mkt: str, day: str, bar, div, usd, spread: float) -> list[dict]:
+def step_part(st: dict, mkt: str, day: str, bar, div, usd) -> list[dict]:
     """One market of Momentum 3 Markets, one day: dividends; at the open after a re-pick
     sell the leavers and reset the part to a third of the account (stayers scaled,
     newcomers split the rest); then the closes. usd(local price) -> account dollars."""
@@ -303,7 +313,7 @@ def step_part(st: dict, mkt: str, day: str, bar, div, usd, spread: float) -> lis
         for p in part["positions"]:
             if p["tk"] in mp["sell"]:
                 px = bar(p["tk"])["open"]
-                got = p["shares"] * usd(px - spread)
+                got = p["shares"] * usd(px) - ORDER_FEE
                 st["cash"] += got
                 proceeds += got
                 t = dict(mkt=mkt, tk=p["tk"], buy_day=p["buy_day"], buy_px=p["entry"], sell_day=day, sell_px=px,
@@ -319,16 +329,18 @@ def step_part(st: dict, mkt: str, day: str, bar, div, usd, spread: float) -> lis
         val = {p["tk"]: p["shares"] * usd(bar(p["tk"])["open"]) for p in keep}
         stay = sum(val.values())
         others = sum(part_value(pt) for m, pt in st["parts"].items() if m != mkt)
-        target = min((st["cash"] + stay + others) / 3, stay + st["cash"])
+        # never more than the cash can pay, the stayers' own fees included
+        target = min((st["cash"] + stay + others) / 3, stay + st["cash"] - ORDER_FEE * len(keep))
         f = target / (stay + proceeds) if new and stay + proceeds > 0 else (target / stay if stay > 0 else 0.0)
         for p in keep:                                   # stayers to f x their value
             px = bar(p["tk"])["open"]
             delta = val[p["tk"]] * (f - 1)
-            if abs(delta) < 1.0:
+            if abs(delta) <= ORDER_FEE:                  # not worth its fee
                 continue
             if delta > 0:
-                p["entry"] = (p["shares"] * p["entry"] + delta / usd(1.0)) / (p["shares"] + delta / usd(px))
-                p["shares"] += delta / usd(px)
+                more = (delta - ORDER_FEE) / usd(px)
+                p["entry"] = (p["shares"] * p["entry"] + more * px) / (p["shares"] + more)
+                p["shares"] += more
                 p["size"] += delta
                 st["cash"] -= delta
                 ev.append(dict(kind="topup", mkt=mkt, tk=p["tk"], size=delta))
@@ -336,14 +348,15 @@ def step_part(st: dict, mkt: str, day: str, bar, div, usd, spread: float) -> lis
                 cut = -delta / usd(px)
                 p["size"] *= 1 - cut / p["shares"]
                 p["shares"] -= cut
-                st["cash"] += cut * usd(px - spread)
+                st["cash"] += cut * usd(px) - ORDER_FEE
                 ev.append(dict(kind="trim", mkt=mkt, tk=p["tk"], size=-delta))
         if new:
             each = (target - stay * f) / len(new)
             for tk in new:
                 px = bar(tk)["open"]
                 info = mp.get("why", {}).get(tk, "")
-                part["positions"].append(dict(tk=tk, buy_day=day, entry=px, shares=each / usd(px), size=each,
+                part["positions"].append(dict(tk=tk, buy_day=day, entry=px, shares=(each - ORDER_FEE) / usd(px),
+                                              size=each,
                                               last=px, last_usd=usd(px), days=0, why_in=info))
                 st["cash"] -= each
                 ev.append(dict(kind="buy", mkt=mkt, tk=tk, price=px, size=each, why=info))
