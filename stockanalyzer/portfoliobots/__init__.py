@@ -1,4 +1,4 @@
-"""Long-term portfolio bots: $100,000 paper accounts that trade whole stock indexes on
+"""Long-term portfolio bots: $10,000 paper accounts that trade whole stock indexes on
 finished daily bars (Rebound Select 50, Momentum 10, Momentum 3 Markets).
 
 They are separate from the virtual book: no user radar, no $1,000 stakes, no intraday
@@ -7,7 +7,9 @@ marks. One worker process (``python -m stockanalyzer.portfoliobots loop``, the
 and stores it in ``portfolio_bots``; the Info page only reads it.
 
 On its first run each account starts from its bundled history (``seed/<bot>.json``,
-the account as it stood when it was added here) and replays every day since.
+the account as it stood when it was added here) and replays every day since. An account
+that started with more than ``costs.CAPITAL_USD`` (the bundled ones had $100,000) is scaled
+down to it on its next run, with its returns unchanged.
 """
 from __future__ import annotations
 
@@ -18,6 +20,7 @@ from importlib import resources
 
 import pandas as pd
 
+from stockanalyzer.costs import CAPITAL_USD
 from stockanalyzer.db.repositories.portfolio_bots import PortfolioBotRepository
 
 from . import engine, rules
@@ -61,11 +64,14 @@ def _expected_day(mkt: str, now: pd.Timestamp) -> pd.Timestamp:
 
 
 def due(now: pd.Timestamp | None = None) -> bool:
-    """True when some account (or its bundled seed) is behind the latest finished weekday."""
+    """True when some account (or its bundled seed) is behind the latest finished weekday,
+    or still has to be scaled down to ``CAPITAL_USD``."""
     now = now or pd.Timestamp.now(tz="UTC")
     stored = {r["bot"]: r["state"] for r in accounts()}
     for bot in BOTS:
         st = stored.get(bot) or seed_state(bot)
+        if st["start_cash"] > CAPITAL_USD:
+            return True
         if any(pd.Timestamp(d) < _expected_day(m, now) for m, d in _last_days(st).items()):
             return True
     return False
@@ -92,12 +98,16 @@ def run_once(now: pd.Timestamp | None = None, loader=engine.download) -> dict[st
             logger.error("%s: no prices for %s; not updated", bot, ", ".join(missing))
             out[bot] = []
             continue
+        resized = st["start_cash"] > CAPITAL_USD
+        if resized:
+            logger.info("%s: scaled from $%s to $%s", bot, f"{st['start_cash']:,.0f}", f"{CAPITAL_USD:,.0f}")
+            rules.resize(st, CAPITAL_USD)
         splits = engine.apply_splits(st, prices)
         if splits:
             logger.info("%s: split-adjusted %s", bot, ", ".join(splits))
         out[bot] = engine.catch_up(bot, st, prices, now)
         _trim(st)
-        if out[bot] or bot not in stored or splits:
+        if out[bot] or bot not in stored or splits or resized:
             _REPOSITORY.save(bot, name=cfg["name"], state=st, now=datetime.now(timezone.utc))
         logger.info("%s: %d day(s) replayed, last day %s, equity %s",
                     bot, len(out[bot]), st["last_day"], f"${rules.equity(st):,.0f}")

@@ -1338,3 +1338,39 @@ book identical (+2.40 R); `xfade-early-1r` adds 30 trades / 22 days, 63% wins, +
 trade after the fee. Same period as the screen above, so it is not a second confirmation.
 
 **How we'll know:** H23's row.
+
+---
+
+### 2026-12-27 — every bot has $10,000 and puts at most $2,000 into one entry (ALGORITHM CHANGE)
+
+**What:** the owner's money rule, not a finding. `costs.CAPITAL_USD` ($10,000) and
+`costs.MAX_ENTRY_USD` ($2,000) now hold for every bot.
+- *Portfolio bots:* had $100,000 and bought up to $50,000 of one stock. Accounts are scaled to
+  $10,000 once (`portfoliobots.rules.resize`, returns unchanged); a buy or a top-up never takes
+  what was paid for a stock over $2,000, and the cash left over waits.
+- *Day-trade and swing bots* (`virtualbook.open_position`): entries were already $1,000, or
+  $2,000 for a strong `*-score` entry, so no size changes. New: an entry is refused when the
+  bot's open and pending positions leave less than its stake of the $10,000. A refusal does not
+  use up the bot's one entry of the day. Manual trades are not limited.
+
+**Fresh portfolio accounts on real daily prices**, 2025-10-29 → 2026-12-24 (one path, today's
+index members, so read the differences and not the levels):
+
+| Bot | $100,000, no cap | $10,000, no cap | $10,000, $2,000 cap |
+|---|---|---|---|
+| Rebound Select 50 | +5.4% (worst fall −34.8%) | −4.4% (−35.1%) | −8.5% (−29.8%), 58% idle cash |
+| Momentum 10 | +169.7% (−43.4%) | +167.2% (−43.6%) | +167.8% (−43.2%) |
+| Momentum 3 Markets | +52.4% (−40.3%) | +44.2% (−44.4%) | same as no cap |
+
+**Read this honestly:** the smaller account costs return, because the $2.50 fee and the $250 /
+$125 order minimums weigh ten times more. In Momentum 3 Markets a holding is about $333, so
+most monthly trims and top-ups are under the minimum and are skipped. The cap takes a bit more
+from Rebound, which often has one or two picks and leaves the rest in cash. 46 closed trades on
+one path do not show that the cap itself is bad.
+
+**For the loop:** compare the portfolio bots' returns before and after this date with care; the
+older history was made with $100,000 and no cap.
+
+**How we'll know:** no bot entry over $2,000 and no bot with more than $10,000 at work in
+Reports. If Rebound sits mostly in cash for two months, raise its share per pick on purpose
+rather than by accident.

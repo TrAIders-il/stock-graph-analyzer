@@ -28,6 +28,12 @@ def _fresh(cash=100_000.0, day="2026-01-02"):
                 start_day=day, equity=[])
 
 
+@pytest.fixture
+def no_cap(monkeypatch):
+    """For the tests of how the money is split, on accounts larger than today's."""
+    monkeypatch.setattr(rules, "MAX_ENTRY_USD", float("inf"))
+
+
 def _frame(days, close, seed=0):
     rng = np.random.default_rng(seed)
     c = np.asarray(close, float)
@@ -37,7 +43,7 @@ def _frame(days, close, seed=0):
 
 
 # ----------------------------------------------------------------------------- rebound rules
-def test_rebound_plan_splits_the_cash_and_caps_each_pick():
+def test_rebound_plan_splits_the_cash_and_caps_each_pick(no_cap):
     st = _fresh()
     rules.plan_rebound(st, "2026-01-02", [dict(tk="A", rank=-0.02, atr=1.0)], conc=0.5)
     assert [q["size"] for q in st["plan"]] == [50_000.0]          # one pick: capped at 50%
@@ -96,7 +102,7 @@ def test_rebound_signal_needs_the_gap_the_up_close_and_all_three_grade_points():
 
 
 # ----------------------------------------------------------------------------- momentum rules
-def test_momentum_repicks_at_the_month_end_and_trades_at_the_next_open():
+def test_momentum_repicks_at_the_month_end_and_trades_at_the_next_open(no_cap):
     st = dict(_fresh(), pick_for="2026-11", mom_plan=None)
     st["positions"] = [dict(tk="OLD", buy_day="2026-11-02", entry=10, shares=1000, size=10_000, last=10)]
     st["cash"] = 0.0
@@ -143,7 +149,7 @@ def test_a_small_top_up_waits_for_more_cash():
     assert st["positions"][0]["shares"] == 100 and st["cash"] == 124.0
 
 
-def test_three_markets_skip_small_trims_and_never_overspend():
+def test_three_markets_skip_small_trims_and_never_overspend(no_cap):
     def held(tk, usd):
         return dict(tk=tk, buy_day="2026-01-02", entry=1.0, shares=usd, size=usd, last=1.0, last_usd=1.0)
 
@@ -160,6 +166,65 @@ def test_three_markets_skip_small_trims_and_never_overspend():
     assert rules.equity(st) == pytest.approx(before, abs=2.5 * 10)
 
 
+def test_no_entry_takes_more_than_the_cap_and_the_rest_waits_as_cash():
+    st = _fresh(cash=10_000.0)
+    rules.plan_rebound(st, "2026-01-02", [dict(tk="A", rank=-0.02, atr=1.0)], conc=0.5)
+    assert st["plan"][0]["size"] == 2_000.0 and st["cash"] == 8_000.0
+    # momentum: a newcomer is capped, then topped up to the cap only
+    flat = _bar(A=dict(open=10, close=10), B=dict(open=10, close=10))
+    st = dict(_fresh(cash=10_000.0), mom_plan=dict(day="2026-01-02", sell=[], buy=["A"], why={}))
+    rules.step_momentum(st, "2026-01-05", flat, _no_div)
+    assert st["positions"][0]["size"] == 2_000.0 and st["cash"] == 8_000.0
+    st["positions"].append(dict(tk="B", buy_day="2026-01-02", entry=10, shares=150, size=1_500.0, last=10))
+    rules.step_momentum(st, "2026-01-06", flat, _no_div)
+    assert [p["size"] for p in st["positions"]] == [2_000.0, 2_000.0] and st["cash"] == 7_500.0
+    ev = rules.step_momentum(st, "2026-01-07", flat, _no_div)
+    assert ev == [] and st["cash"] == 7_500.0
+
+
+def test_three_markets_caps_the_newcomer_and_the_top_up():
+    pos = [dict(tk="KEEP", buy_day="2026-01-02", entry=10, shares=190, size=1_900.0, last=10, last_usd=10)]
+    st = dict(start_cash=10_000.0, cash=8_100.0, closed=[], parts=dict(
+        us=dict(positions=pos, mom_plan=dict(day="d", sell=[], buy=["IN"], why={})),
+        ta=dict(positions=[]), sp400=dict(positions=[])))
+    flat = dict(open=10, close=10)
+    rules.step_part(st, "us", "2026-01-05", _bar(KEEP=flat, IN=flat), _no_div, lambda x: x)
+    size = {p["tk"]: p["size"] for p in st["parts"]["us"]["positions"]}
+    assert size["KEEP"] == 1_900.0 and rules.MIN_BUY <= size["IN"] <= 2_000.0
+    st["parts"]["us"].update(positions=[], mom_plan=dict(day="d", sell=[], buy=["IN"], why={}))
+    st["cash"] = 10_000.0
+    rules.step_part(st, "us", "2026-01-06", _bar(IN=flat), _no_div, lambda x: x)
+    assert st["parts"]["us"]["positions"][0]["size"] == 2_000.0 and st["cash"] == 8_000.0
+
+
+@pytest.mark.parametrize("bot", list(pb.BOTS))
+def test_resize_scales_the_money_and_keeps_every_return(bot):
+    old, st = pb.seed_state(bot), pb.seed_state(bot)
+    rules.resize(st, 10_000.0)
+    assert st["start_cash"] == 10_000.0
+    assert rules.equity(st) == pytest.approx(rules.equity(old) / 10)
+    assert st["equity"][-1]["equity"] == pytest.approx(rules.equity(st))
+    pd.testing.assert_frame_equal(page.equity_frame(st), page.equity_frame(old))
+    assert [r["Result"] for r in page.sold_rows(st)] == [r["Result"] for r in page.sold_rows(old)]
+    assert page.holding_rows(st) == page.holding_rows(old)           # prices and shares of the account
+    assert [t["pnl"] for t in st["closed"]] == pytest.approx([t["pnl"] / 10 for t in old["closed"]])
+    for a, b in zip(old["equity"], st["equity"]):                    # prices and counts untouched
+        assert (a.get("spy"), a.get("positions")) == (b.get("spy"), b.get("positions"))
+
+
+def test_the_next_run_scales_a_stored_account_once_even_without_a_new_day(book_db, monkeypatch):
+    starts = _starts("2026-12-22")
+    monkeypatch.setattr(pb, "seed_state", lambda bot: copy.deepcopy(starts[bot]))
+    for bot, st in starts.items():
+        pb.import_state(bot, st)
+    now = pd.Timestamp("2026-12-23 12:00", tz="UTC")
+    assert pb.due(now)
+    raw = _fake_prices()
+    assert all(d == [] for d in pb.run_once(now, loader=lambda tks: raw).values())
+    assert [(a["state"]["start_cash"], a["state"]["cash"]) for a in pb.accounts()] == [(10_000.0, 10_000.0)] * 3
+    assert not pb.due(now)
+
+
 def test_momentum_scores_skip_stale_stocks_and_short_histories():
     days = pd.bdate_range("2025-01-01", periods=rules.LOOK + 5)
     fr = {"UP": _frame(days, np.linspace(10, 30, len(days))),
@@ -173,7 +238,7 @@ def test_momentum_scores_skip_stale_stocks_and_short_histories():
     assert got == ["UP", "FLAT"]
 
 
-def test_three_markets_resets_each_part_to_a_third():
+def test_three_markets_resets_each_part_to_a_third(no_cap):
     st = dict(start_cash=90_000.0, cash=0.0, closed=[], fx0=3.0, parts={
         m: dict(positions=[dict(tk=f"{m}1", buy_day="2026-11-16", entry=10, shares=3000, size=30_000,
                                 last=10, last_usd=10)], mom_plan=None, last_day="2026-11-30")
@@ -188,7 +253,7 @@ def test_three_markets_resets_each_part_to_a_third():
     assert rules.part_value(st["parts"]["us"]) == pytest.approx((70_000 - 2.5) / 3 - 2.5)
 
 
-def test_three_markets_charges_every_order_and_never_overdraws():
+def test_three_markets_charges_every_order_and_never_overdraws(no_cap):
     def account(cash, other):
         pos = [dict(tk=t, buy_day="2026-11-16", entry=10, shares=1000, size=10_000, last=10, last_usd=10)
                for t in ("KEEP1", "KEEP2", "OUT")]

@@ -73,7 +73,7 @@ These rules keep every screen consistent.
   previous close (as in #66).
 - **Range result** = the sum of its day results. It must equal realized P&L in the range plus
   the change in open P&L. An automatic test and an on-page check enforce this.
-- **%** = out of $10,000 per bot ($100,000 for a portfolio bot), never compounded. The range
+- **%** = out of $10,000 per bot, portfolio bots included, never compounded. The range
   total is out of the bots *active in the range*, a fixed number for all its days, so
   daily percentages add up.
 - **Trades versus ideas:** several bots can take the same plan. Money is counted per trade;
