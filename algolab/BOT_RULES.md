@@ -27,6 +27,9 @@ Code map:
 | `bot-gap-mgd` | Gap-and-Go (intraday ORB) | **same entry as bot-gap-fixed** | **managed** (see §5) | 1d | yes |
 | `bot-gap-score` | Gap-and-Go, scored | `bot-gap-mgd` opened, entry score ≥ 36 ($1,000) or ≥ 45 ($2,000) | same as `bot-gap-mgd` | 1d | yes |
 | `xfade-score` | Double bottom, scored | `xfade-dbl-bottom` opened, entry score ≥ 43 ($1,000) or ≥ 59 ($2,000) | same as `xfade-dbl-bottom` | 1d | no |
+| `brk-60m` | Breakout candles | a green hourly candle ≥ 1.5× the average body after three ≤ 0.6×, 10:30–14:30 ($2,000) | stop under its open, sold at the close | 1d | no |
+| `vwap-cont-3r` | VWAP continuation | three closes over VWAP + 2 SD, a dip to VWAP, a close over the bar before, by 11:00 ($2,000) | stop under the dip, 3R | 1d | no |
+| `prop-day-3r` | Daily propulsion | first dip to the 8-day EMA + 0.25% in a daily uptrend, 09:30–15:00 ($2,000) | stop 4% or the 21-day EMA, 3R | 1d | no |
 
 The scored pair is described in `stockanalyzer/scored_bots.py` (sector: `sectors.py`).
 

@@ -114,6 +114,9 @@ again without materially more data:**
 | H20 | **Fading a 52-week (or all-time) high/low that sits at a round number works intraday**: entry 0.2% before the zone with no confirmation, stop 2% beyond it, breakeven at +1R, then trail beyond each broken support/resistance + 0.3% (`52w-s2-broken`). | 2026-12-20: last month ANT/SNDK/NVDA 10 trades / 9 days, +0.44 R net, 70% win; 10 large caps × 60 sessions 17 / 16 days, +0.22 R; both beat a same-day random-entry null (p ≤ 0.015). Small n; the shorts had a falling market behind them; 10 of the 17 large-cap trades are AAPL. | **Collecting live**: setup `level_fade`, bot `lvl-52w-s2` (paper, `LIVE_VARIANTS`) since 2026-12-21; screen in `algolab/screens/level_fade_2026_12_20/`. |  Sessions after 2026-12-18 only, rules unchanged: keep if > 0 at ≥ 30 distinct days, > 0 without the best day, null p < 0.05; check long and short apart. Kill if ≤ 0. |
 | H21 | **Sizing a day trade by an entry score with the sector's push in it beats a flat $1,000** (`bot-gap-score`, `xfade-score`: weak = skip, medium $1,000, strong $2,000). | 2026-12-23 first look, 60 sessions, six tickers: no support. `xfade`: strong −0.16 R (32) vs weak −0.17 (42), p 0.38; gap: strong −0.30 (9) vs weak +0.11 (5), p 0.90, 10 days. | Open: collecting on paper from 2026-12-23. | Live entries after 2026-12-23, against the original on the same entries, in R and in $ per $1,000 invested. After 43 sessions: keep only if strong beats weak by a day-clustered interval clear of 0; drop if strong ≤ weak on ≥ 30 distinct days. |
 | H23 | **Buying the double bottom when its second low is confirmed beats waiting for the neckline.** | 2026-12-27, 12 tickers × 60 sessions, fee gate on: same 1R target `xfade-early-1r` +0.18 R (50 trades / 25 days, null p 0.015, clustered t 1.1) vs `xfade-dbl-bottom` +0.05 R (94 / 39). With the neckline as target (`xfade-early`, `-tight`) no support: null p 0.34 / 0.19, < 0 without the best day. | **Collecting**: live paper bot `xfade-early-1r` (has not passed the rule). The neckline-target versions were not added. | Sessions after 2026-12-24 only, rules unchanged: keep `xfade-early-1r` if > 0 at ≥ 100 distinct dates and still > 0 without the best date; kill if ≤ 0. |
+| H26 | **A big green hourly candle after three small ones runs to the close** (`brk-60m`). | 2026-12-28, 19 high-movement ETFs, net on $2,000: +0.70% a trade over 2 months (41 trades / 24 days, standard error 1.27), +0.12% over 4, +0.03% over 6; −0.14% over 2 months without the best day. Random entry p 0.13. | **Collecting**: live paper bot, has not passed its rule. | Sessions after 2026-12-28 only, rules unchanged: after two months and at least 40 trades, keep if net > 0 on $2,000 with and without the best day; else retire it. |
+| H27 | **After a strong morning, a pullback to VWAP that turns up is a buy** (`vwap-cont-3r`). | Same test: +0.64% over 2 months (43 / 22, standard error 1.07), +0.52% over 4, +0.36% over 6; −0.15% over 2 months without the best day. Random entry p 0.20. | **Collecting**: live paper bot, has not passed its rule. | Sessions after 2026-12-28 only, rules unchanged: after two months and at least 40 trades, keep if net > 0 on $2,000 with and without the best day; else retire it. |
+| H28 | **The first dip to the 8-day EMA in a daily uptrend is a day trade** (`prop-day-3r`, Carter ch. 18). | Same test: +0.47% over 2 months (37 / 22, standard error 2.42), **−0.81% over 4 and −1.23% over 6**; −1.30% over 2 months without the best day. Random entry p 0.24. | **Collecting at the owner's request**: live paper bot, has not passed its rule and lost over 4 and 6 months. | Sessions after 2026-12-28 only, rules unchanged: after two months and at least 40 trades, keep if net > 0 on $2,000 with and without the best day; else retire it. |
 
 (H7 is reserved for the `rev-gapfill` proposal in `docs/plans/2026-10-21-sndk-snapshot-review.md`.)
 
@@ -1338,3 +1341,32 @@ book identical (+2.40 R); `xfade-early-1r` adds 30 trades / 22 days, 63% wins, +
 trade after the fee. Same period as the screen above, so it is not a second confirmation.
 
 **How we'll know:** H23's row.
+
+### 2026-12-28 — three ideas go live on paper at $2,000: `brk-60m`, `vwap-cont-3r`, `prop-day-3r` (ALGORITHM CHANGE)
+
+**What:** the owner picked the three of twenty screened ideas with a positive average over the last
+two months and asked for them as paper bots on devel. New modules `breakout_candles.py`,
+`vwap_continuation.py`, `propulsion.py`; $2,000 a trade through a new per-variant `stake`
+(`setup_bots.stake_of`; every other bot keeps its stake). `ctx.history` is now filled live too
+(`setup_bots.prior_sessions`, one read per ticker a day), because hourly candles need the days before.
+
+**Why not more:** none passed the rule written before the run (0 of 20 did, on settings chosen on
+2026-06-23 to 10-22). Each two-month average hangs on one day. Picking the three best of twenty is
+itself hindsight: with random entries 2.2 of twenty come out above zero.
+
+| Bot, net % a trade on $2,000 | 2 months | 4 months | 6 months | 2 months, no best day |
+|---|---|---|---|---|
+| `brk-60m` | +0.70 (41) | +0.12 (95) | +0.03 (144) | −0.14 |
+| `vwap-cont-3r` | +0.64 (43) | +0.52 (71) | +0.36 (108) | −0.15 |
+| `prop-day-3r` | +0.47 (37) | −0.81 (97) | −1.23 (149) | −1.30 |
+
+19 ETFs, 2026-06-23 to 12-22, 0.20% spread and $5 a round trip.
+
+**Check:** stepped through the harness, the modules take the same 401 trades as the screen (ticker, day,
+bar, stop). `prop-day-3r` showed +1.58% in the screen, which sold NBIZ on 2026-11-23 at the next bar's
+open, far above the target (+45%). The book sells at the target (+12%), so the table uses that.
+
+**Watch:** 62% of `prop-day-3r`'s entries fill in the 09:30 bar. The limit order would be waiting, but the
+paper bot books it when that bar is done, at a price that may be gone by then.
+
+**How we'll know:** the rows of H26, H27 and H28.

@@ -15,6 +15,7 @@ from stockanalyzer.setups.base import SetupDecision
 from tests.test_setups import DAY, _db_session, _hist, _sb_session
 
 _REAL_MARKET_FRAME = setup_bots.market_frame      # before the conftest stub
+_REAL_PRIOR_SESSIONS = setup_bots.prior_sessions
 
 
 def _live_inputs(hist):
@@ -45,7 +46,8 @@ def test_live_variants_are_real_setup_variants():
     names = {cfg.name for m in SETUPS.values() for cfg in m.VARIANTS}
     assert set(setup_bots.LIVE_VARIANTS) <= names
     assert setup_bots.bot_names() == ["sb-am-bias", "sb-mkt", "xfade-dbl-bottom", "xfade-chop",
-                                      "xfade-early-1r", "lvl-52w-s2"]
+                                      "xfade-early-1r", "lvl-52w-s2", "brk-60m",
+                                      "vwap-cont-3r", "prop-day-3r"]
     assert all(name in virtualbook.TRADER_RULES for name in setup_bots.bot_names())
 
 
@@ -192,3 +194,34 @@ def test_prewarm_signs_looks_each_ticker_up_once(monkeypatch):
     assert setup_bots.market_sign("SQQQ") == -1 and len(seen) == 3
     setup_bots.prewarm_signs(["NVDA"])                 # a single ticker: nothing to pool
     assert len(seen) == 3
+
+
+def test_prior_sessions_are_read_once_a_day_and_exclude_today(monkeypatch):
+    monkeypatch.setattr(setup_bots, "_HISTORY_MEMO", {})
+    frame, reads = _hist(_sb_session())["i5"], []
+
+    def fetch(ticker, interval, period):
+        reads.append((ticker, interval, period))
+        return frame
+
+    now = pd.Timestamp(f"{DAY} 10:00", tz="America/New_York")
+    got = _REAL_PRIOR_SESSIONS("snxx", now, fetch=fetch, clock=lambda: 0.0)
+    assert _REAL_PRIOR_SESSIONS("SNXX", now, fetch=fetch, clock=lambda: 9e9) is got
+    assert reads == [("SNXX", "5m", "1mo")]
+    assert got.index[-1] < pd.Timestamp(DAY, tz="America/New_York")
+    assert set(got.index.strftime("%H:%M")) <= {t.strftime("%H:%M") for t in
+                                               pd.date_range("09:30", "15:55", freq="5min")}
+
+
+def test_a_failed_read_of_prior_sessions_waits_before_the_next(monkeypatch):
+    monkeypatch.setattr(setup_bots, "_HISTORY_MEMO", {})
+    reads = []
+
+    def fetch(*a):
+        reads.append(a)
+        raise RuntimeError("no network")
+
+    now = pd.Timestamp(f"{DAY} 10:00", tz="America/New_York")
+    for tick in (0.0, 10.0, setup_bots.HISTORY_RETRY_S + 1):
+        assert _REAL_PRIOR_SESSIONS("SNXX", now, fetch=fetch, clock=lambda: tick) is None
+    assert len(reads) == 2

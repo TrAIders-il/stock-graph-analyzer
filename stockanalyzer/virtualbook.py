@@ -186,6 +186,12 @@ TRADER_RULES = {
                    "no trade, medium = $1,000, strong = $2,000",
     "lvl-52w-s2": "fade the stock's 52-week high/low at a round number (inverse ETF at "
                   "the high), stop 2% beyond, trail: breakeven at +1R, then broken levels",
+    "brk-60m": "breakout candles: a big green hourly candle after three small ones, stop under "
+               "its open, sold at the close, $2,000",
+    "vwap-cont-3r": "VWAP continuation: strong morning, pullback to VWAP, turn back up by 11:00, "
+                    "3R target, $2,000",
+    "prop-day-3r": "daily propulsion (Carter): first dip to the 8-day EMA in a daily uptrend, "
+                   "stop 4% or the 21-day EMA, 3R target, flat at the close, $2,000",
 }
 
 

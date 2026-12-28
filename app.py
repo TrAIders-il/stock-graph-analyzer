@@ -1208,7 +1208,9 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
         ctx = setup_bots.live_context(
             d1.df, y1.df if y1 is not None else None,
             prev_close, session.now_et(), market=setup_bots.market_frame(),
-            market_sign=setup_bots.market_sign(tk), **setup_bots.reference(tk, uid))
+            market_sign=setup_bots.market_sign(tk),
+            history=setup_bots.prior_sessions(tk, session.now_et()),
+            **setup_bots.reference(tk, uid))
     except Exception:
         return
     for dec in setup_bots.decisions(ctx, opening_range=phase == "opening_range"):
@@ -1220,7 +1222,7 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
             row = virtualbook.open_position(
                 ticker=tk, trader=dec.variant, entry=dec.entry, stop=dec.stop,
                 target=dec.target, kind="immediate", horizon_days=1,
-                managed=setup_bots.is_managed(dec),
+                stake=setup_bots.stake_of(dec), managed=setup_bots.is_managed(dec),
                 snapshot=setup_bots.snapshot(dec, ctx.asof), user_id=uid)
             if row is None:                # the target doesn't pay for the fee
                 continue

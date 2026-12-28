@@ -27,6 +27,7 @@ def _no_setup_bot_network(monkeypatch):
     from stockanalyzer import sectors, setup_bots
     monkeypatch.setattr(setup_bots, "market_frame", lambda *a, **k: None)
     monkeypatch.setattr(setup_bots, "market_sign", lambda ticker: 1)
+    monkeypatch.setattr(setup_bots, "prior_sessions", lambda *a, **k: None)
     monkeypatch.setattr(sectors, "_frames", lambda *a, **k: None)
 
 

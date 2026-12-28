@@ -37,7 +37,7 @@ class SetupContext:
     daily: pd.DataFrame | None            # daily bars strictly before today
     # Optional context, added 2026-11-10; a setup that needs one and doesn't get it
     # stands aside. All strictly as-of: nothing after the session's last bar.
-    history: pd.DataFrame | None = None   # regular bars of up to 14 prior sessions (unused since orb-sip failed its screen)
+    history: pd.DataFrame | None = None   # regular bars of up to 14 prior sessions (``breakout_candles``)
     market: pd.DataFrame | None = None    # QQQ's regular bars today, up to the as-of bar
     market_sign: int = 1                  # -1 for an inverse ETF (the market works against it)
     # The underlying a leveraged / inverse ETF tracks (added 2026-12-20 for
@@ -86,6 +86,14 @@ def fire(cfg, setup: str, reason: str, entry: float, stop: float, target: float,
 
 def hhmm(index: pd.DatetimeIndex) -> np.ndarray:
     return np.asarray(index.strftime("%H:%M"))
+
+
+def too_late_to_enter(bar: pd.Timestamp, minutes: int = 55) -> bool:
+    """Does this bar start less than ``minutes`` before the session's last 5-minute bar?
+    Only an early-close day reaches this inside the usual entry windows."""
+    from ..data.market_session import last_bar_clock
+    last = pd.Timestamp(f"{bar:%Y-%m-%d} {last_bar_clock(bar)}")
+    return pd.Timestamp(f"{bar:%Y-%m-%d %H:%M}") > last - pd.Timedelta(minutes=minutes)
 
 
 def bar_ranges(df: pd.DataFrame) -> np.ndarray:
