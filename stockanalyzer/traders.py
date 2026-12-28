@@ -4,6 +4,17 @@
 kind of trading it is and whether it is still live. A test fails when a trader is
 added to ``TRADER_RULES`` without being classified here, so the Info tab can never
 silently miss a bot.
+
+**Names.** A trader's name is stored with every trade, so it is permanent: never rename
+it or use it again. Its prefix says which setup it trades (``SETUP_OF_PREFIX``), so
+every version of one setup is listed together. Once a bot has traded, its rules are
+frozen: an optimization is a new bot with a new name under the same prefix, and
+``BASED_ON`` names the bot it changes. Old and new run side by side until one retires.
+
+**Retiring a bot**: take it out of its live list (``setup_bots.LIVE_VARIANTS`` for a
+setup), add it to ``RETIRED`` and write "(retired YYYY-MM-DD)" in its ``TRADER_RULES``
+text. Keep its row in the setup's ``VARIANTS`` so backtests can still compare against it.
+A bot that another one copies (``scored_bots``) retires after its copy.
 """
 from __future__ import annotations
 
@@ -42,9 +53,32 @@ CATEGORY_OF = {
     "sb-mkt": DAY,
     "xfade-dbl-bottom": DAY,
     "xfade-chop": DAY,
+    "xfade-early-1r": DAY,
     "lvl-52w-s2": DAY,
     "bot-gap-score": DAY,
     "xfade-score": DAY,
+}
+
+# Name prefix -> the setup, as the Info tab shows it. The first match wins.
+SETUP_OF_PREFIX = (
+    ("xfade-", "Double bottom"),
+    ("rev-", "Reversal"),
+    ("sb-", "Silver Bullet"),
+    ("lvl-", "Level fade"),
+    ("bot-gap-", "Gap and Go"),
+    ("bot-", "Swing plan"),
+    ("me", "Manual"),
+)
+
+# The bot each version was made from; absent = the first of its setup.
+BASED_ON = {
+    "rev-trend-vol": "rev-trend-confirm",
+    "rev-strong-vol": "rev-strong-touch",
+    "sb-mkt": "sb-am-bias",
+    "xfade-chop": "xfade-dbl-bottom",
+    "xfade-early-1r": "xfade-dbl-bottom",
+    "xfade-score": "xfade-dbl-bottom",
+    "bot-gap-score": "bot-gap-mgd",
 }
 
 # No longer open new trades. Their open positions are still marked and managed
@@ -75,6 +109,7 @@ ADDED = {
     "lvl-52w-s2": "2026-12-20",
     "bot-gap-score": "2026-12-23",
     "xfade-score": "2026-12-23",
+    "xfade-early-1r": "2026-12-27",
 }
 
 
@@ -104,6 +139,12 @@ def retired_on(name: str) -> str | None:
         return None
     m = re.search(r"\(retired (\d{4}-\d{2}-\d{2})\)", TRADER_RULES.get(name, ""))
     return m.group(1) if m else None
+
+
+def setup_of(name: str) -> str:
+    """The setup a trader belongs to, from its name's prefix; "Other" if none fits."""
+    return next((label for prefix, label in SETUP_OF_PREFIX if name.startswith(prefix)),
+                "Other")
 
 
 def is_current(name: str) -> bool:

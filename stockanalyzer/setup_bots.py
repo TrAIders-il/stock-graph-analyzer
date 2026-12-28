@@ -50,6 +50,7 @@ MIN_COVERAGE = 60 / 78
 # ``SETUPS`` later stays backtest/replay-only until it is listed here (its own
 # [ALGO] PR), so adding a research module never starts a bot by itself.
 LIVE_VARIANTS = ("sb-am-bias", "sb-mkt", "xfade-dbl-bottom", "xfade-chop",
+                 "xfade-early-1r",
                  "lvl-52w-s2")
 
 
