@@ -74,6 +74,27 @@ def test_every_split_adds_up_to_the_total(book, dimension):
     assert cells.sum().sum() == pytest.approx(total["range_usd"])
 
 
+def test_the_percent_grid_is_each_cells_own_percent(book):
+    rng = rr.load(MON, FRI, user_id=book)
+    cells = rr.grid(rng, "ticker", "bot", "range_pct")
+    # DDD by bot-gap-mgd: +$55 out of that one bot's $10,000
+    assert cells.loc["DDD", "bot-gap-mgd"] == pytest.approx(0.55)
+    assert pd.isna(cells.loc["DDD", "bot-GO"])
+    assert rr.MEASURES["range_pct"] == "Result %"
+
+
+def test_fees_as_a_share_of_the_result_before_them(book):
+    rng = rr.load(MON, FRI, user_id=book)
+    total = rr.measure(rng.rows, rng.ledger)
+    assert total["gross_usd"] == pytest.approx(157.5 + 22.5)
+    assert total["fee_share"] == round(22.5 / 180 * 100)
+    parts = rr.split(rng, "ticker")
+    assert sum(p["gross_usd"] for p in parts.values()) == pytest.approx(total["gross_usd"])
+    assert parts["CCC"]["gross_usd"] < 0 and parts["CCC"]["fee_share"] is None
+    empty = rr.measure(rng.rows.iloc[:0], rng.ledger.iloc[:0])
+    assert empty["gross_usd"] == 0 and empty["fee_share"] is None
+
+
 def test_a_range_starts_from_the_close_before_it(book):
     wed = rr.load(WED, WED, user_id=book)
     aaa = wed.rows.set_index("ticker").loc["AAA"]

@@ -123,7 +123,9 @@ def trader_rows(category: str, *, live: bool, report_rows: list[dict],
         row = by_name.get(trader.name, {})
         closed = row.get("closed", 0)
         out.append({
+            "setup": traders.setup_of(trader.name),
             "trader": trader.name,
+            "based on": traders.BASED_ON.get(trader.name, "–"),
             "status": status_text(trader.name, switched or {}),
             "added": trader.added,
             "closed trades": closed,
@@ -133,7 +135,7 @@ def trader_rows(category: str, *, live: bool, report_rows: list[dict],
             "armed": row.get("armed", 0),
             "rule": trader.rule,          # last: it is the long column
         })
-    return out
+    return sorted(out, key=lambda row: row["setup"])     # versions of a setup together
 
 
 def switch_rows(disabled: set[str]) -> dict[str, list[dict]]:
@@ -170,7 +172,7 @@ def render_switches(user_id: str) -> None:
             st.markdown(f"**{traders.CATEGORY_LABELS[category]}**")
             for row in rows:
                 st.toggle(row["trader"], value=row["on"], key=f"botsw_{row['trader']}",
-                          help=f"{row['rule']} · added {row['added']}", on_change=_flip,
+                          help=f"{traders.setup_of(row['trader'])}: {row['rule']} · added {row['added']}", on_change=_flip,
                           args=(row["trader"], user_id))
     events = bot_switches.history(user_id=user_id, limit=200)
     with st.expander(f"Switch history ({len(events)})", icon=":material/history:"):

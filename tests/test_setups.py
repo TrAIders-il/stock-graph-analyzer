@@ -5,6 +5,8 @@ rule fails, and prove the harness never shows a setup a bar from the future.
 """
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -92,8 +94,13 @@ def _sb():
     return [(silver_bullet, silver_bullet.VARIANTS[0])]
 
 
-def _db():
-    return [(double_bottom, double_bottom.VARIANTS[0])]
+def _db(name="xfade-dbl-bottom"):
+    return [(double_bottom, next(c for c in double_bottom.VARIANTS if c.name == name))]
+
+
+def _early_session():
+    """``_db_session`` with a P2-confirming bar that closes at 97.4, under halfway."""
+    return _set(_db_session(), {23: (97.3, 97.5, 97.2, 97.4)})
 
 
 # --------------------------------------------------------------------------- #
@@ -153,7 +160,8 @@ def test_double_bottom_is_void_when_the_second_low_undercuts():
 def test_future_bars_never_change_the_entry():
     """Garbage after the fire bar must not move when or where a setup fires; the
     daily row for today (unknown at the open) must not reach the bias either."""
-    for session, variants in ((_sb_session(), _sb()), (_db_session(), _db())):
+    for session, variants in ((_sb_session(), _sb()), (_db_session(), _db()),
+                              (_early_session(), _db("xfade-early-1r"))):
         [base] = harness.run_day(_hist(session), 1, variants, cost_gate=False)
         j = list(session.index.strftime("%H:%M")).index(base["t"])
         noisy = session.copy()
@@ -253,3 +261,33 @@ def test_sb_mkt_is_sb_am_bias_plus_the_market():
     assert (t["t"], t["entry"]) == (base[0]["t"], base[0]["entry"])
     hist["market_sign"] = -1
     assert harness.run_day(hist, 1, [(silver_bullet, mk)]) == []
+
+
+# --- 2026-12-27 variant: xfade-early-1r ----------------------------------- #
+def test_early_double_bottom_buys_the_bar_that_confirms_the_second_low():
+    [t] = harness.run_day(_hist(_early_session()), 1, _db("xfade-early-1r"), cost_gate=False)
+    stop = 97.0 * (1 - STOP_BUFFER)
+    assert t["t"] == "11:25" and t["entry"] == pytest.approx(97.4)     # P2 is 11:20
+    assert t["stop"] == pytest.approx(stop, abs=1e-4)
+    assert t["target"] == pytest.approx(97.4 + (97.4 - stop), abs=1e-4)
+    assert t["status"] == "target"
+
+
+def test_early_double_bottom_stands_aside():
+    """A void pattern, or a confirming close already at the neckline."""
+    early = _db("xfade-early-1r")
+    assert harness.run_day(_hist(_db_session(void=True)), 1, early, cost_gate=False) == []
+    gone = _set(_db_session(), {23: (97.5, 98.4, 97.4, 98.3)})
+    assert harness.run_day(_hist(gone), 1, early, cost_gate=False) == []
+
+
+def test_double_bottom_variants_keep_their_rules():
+    """Frozen once traded: change a rule by adding a variant, never by editing one."""
+    base = dict(window_start="09:50", window_end="14:30", drop_bars=6, base_bars=24,
+                extension_mult=3.0, tolerance=0.25, max_p2_bars=18, max_entry_bars=12,
+                target_r=1.0, max_adx=None, early=False)
+    pinned = {"xfade-dbl-bottom": {}, "xfade-chop": {"max_adx": 20.0},
+              "xfade-early-1r": {"early": True}}
+    got = {c.name: dataclasses.asdict(c) for c in double_bottom.VARIANTS}
+    for name, own in pinned.items():
+        assert got[name] == {"name": name, **base, **own}

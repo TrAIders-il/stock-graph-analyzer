@@ -28,7 +28,7 @@ COLUMNS = {
     "with held $": st.column_config.NumberColumn(format="dollar", help="What these days added, "
                                                  "positions still held included"),
     "result $": _USD, "result %": _PCT, "total $": _USD, "fees $": _USD, "P&L $": _USD,
-    "per trade $": _USD, "in range $": _USD, "worst fall $": _USD, "account $": _USD,
+    "before fees $": _USD, "fees % of gross": _INT_PCT, "per trade $": _USD, "in range $": _USD, "worst fall $": _USD, "account $": _USD,
     "P&L %": _PCT, "win %": _INT_PCT,
     "won per $1 lost": st.column_config.NumberColumn(
         format="%.2f", help="Money won for every dollar lost. Under 1 loses money."),
@@ -53,6 +53,17 @@ def percent(value: float | None) -> str:
     return "–" if value is None else f"{value:+.2f}%"
 
 
+def grid_format(value: str):
+    """How one measure of the two-way table is written."""
+    if value.endswith("usd"):
+        return dollars
+    if value.endswith("pct"):
+        return "{:+.2f}%"
+    if value == "fee_share":
+        return "{:.0f}%"
+    return "{:,.2f}" if value in ("avg_r", "profit_factor") else "{:,.0f}"
+
+
 def likely(m: dict) -> str:
     return "–" if m["win_low"] is None else f"{m['win_low']}-{m['win_high']}%"
 
@@ -65,7 +76,8 @@ def metric_rows(groups: dict[str, dict], label: str, *, account: bool) -> list[d
         **({"account %": m["range_pct"]} if account else {}), "with held $": m["range_usd"],
         "likely win %": likely(m), "average R": m["avg_r"], "per trade $": m["avg_usd"],
         "won per $1 lost": m["profit_factor"], "worst fall $": m["worst_fall_usd"],
-        "longest losing run": m["longest_losing"], "fees $": m["fees_usd"],
+        "longest losing run": m["longest_losing"], "before fees $": m["gross_usd"],
+        "fees $": m["fees_usd"], "fees % of gross": m["fee_share"],
         "still held": m["held"], "ideas": m["ideas"],
         "judge": "too early" if m["early"] else "enough days",
     } for name, m in sorted(groups.items(), key=lambda kv: -kv[1]["range_usd"])]
@@ -304,12 +316,12 @@ def _explore(rng: rr.Range) -> None:
     if table.empty:
         st.caption("No trades with these filters.")
         return
-    middle = {"range_usd": 0.0, "avg_r": 0.0, "win_rate": 50.0, "profit_factor": 1.0}.get(value)
-    shown = table.style.format(
-        dollars if value.endswith("usd") else
-        "{:,.2f}" if value in ("avg_r", "profit_factor") else "{:,.0f}", na_rep="")
+    middle = {"range_usd": 0.0, "range_pct": 0.0, "avg_r": 0.0, "win_rate": 50.0, "profit_factor": 1.0}.get(value)
+    shown = table.style.format(grid_format(value), na_rep="")
     st.dataframe(shown.map(cell_colors(table, middle)) if middle is not None else shown,
                  width="stretch")
+    if value == "range_pct":
+        st.caption("Out of a \\$10,000 account for each bot that traded in that cell.")
     counts = rr.grid(rng, down, across, "closed")
     with st.expander("How many closed trades are behind each cell"):
         st.dataframe(counts.style.format("{:,.0f}", na_rep=""), width="stretch")
