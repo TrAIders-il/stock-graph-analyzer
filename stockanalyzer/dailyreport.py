@@ -41,7 +41,7 @@ from typing import Callable, Iterable, Iterator
 
 import pandas as pd
 
-from stockanalyzer import portfoliobots, traders, tradequality
+from stockanalyzer import decisionlog, portfoliobots, traders, tradequality
 from stockanalyzer.bar_archive import is_trading_day, last_finished_session
 from stockanalyzer.data.market_session import Session, classify
 from stockanalyzer.db.repositories.daily_reports import DailyReportRepository
@@ -389,6 +389,7 @@ def look(now: datetime | None = None) -> int:
     """One look of the report thread. The slow downloads for past days and for trade
     quality wait until the market is closed, so they never compete with live prices."""
     now = now or datetime.now(timezone.utc)
+    decisionlog.flush()
     done = write_due(now)
     if classify(pd.Timestamp(now)) != Session.REGULAR:
         done += backfill(now) + tradequality.update(now)

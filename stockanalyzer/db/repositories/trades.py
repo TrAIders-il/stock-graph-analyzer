@@ -169,6 +169,7 @@ class TradeRepository:
                 entry_rvol=trade.get("entry_rvol"),
                 hold_weekend=bool(trade.get("hold_weekend", False)),
                 fee_usd=float(trade.get("fee_usd", 0.0) or 0.0),
+                release=trade.get("release"),
             )
             session.add(row)
             for timeframe, info in (snapshot.get("timeframes") or {}).items():

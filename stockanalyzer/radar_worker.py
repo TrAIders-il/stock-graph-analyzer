@@ -20,7 +20,7 @@ from typing import Callable, Iterator, Protocol
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from stockanalyzer import (scored_bots, session as market_session, setup_bots,
+from stockanalyzer import (decisionlog, scored_bots, session as market_session, setup_bots,
                            swingwatch, virtualbook, workerstatus)
 from stockanalyzer.setups import orb, reversal
 from stockanalyzer.analysis.daycard import _intraday_frame, build_day_card
@@ -156,6 +156,7 @@ def run_cycle(
         except Exception:
             failures += 1
             logger.exception("radar processing failed user=%s ticker=%s", user_id, ticker)
+    decisionlog.scan(failures)
     return CycleReport(len(assignments), len(results), failures)
 
 
@@ -294,14 +295,20 @@ def _open_position(user_id: str, **kwargs) -> dict | None:
     ticker = kwargs["ticker"]
     trader = kwargs["trader"]
     if not swingwatch.assignment_is_active(ticker, user_id=user_id):
+        decisionlog.note(user_id, ticker, trader, decisionlog.BLOCKED, decisionlog.OFF_RADAR)
         return None
     if virtualbook.has_open(ticker, trader, user_id=user_id):
+        decisionlog.note(user_id, ticker, trader, decisionlog.BLOCKED, decisionlog.TAKEN)
         return None
     with transaction_scope(join_existing=True) as session:
         try:
             with session.begin_nested():
                 trade = virtualbook.open_position(user_id=user_id, **kwargs)
                 session.flush()
+                if trade is None:
+                    decisionlog.note(user_id, ticker, trader, decisionlog.BLOCKED, decisionlog.FEE)
+                else:
+                    decisionlog.note(user_id, ticker, trader, decisionlog.OPENED, "opened")
                 return trade
         except IntegrityError as exc:
             constraint = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
@@ -317,6 +324,7 @@ def _open_position(user_id: str, **kwargs) -> dict | None:
                 "radar bot open raced with active position user=%s ticker=%s trader=%s",
                 user_id, ticker, trader,
             )
+            decisionlog.note(user_id, ticker, trader, decisionlog.BLOCKED, decisionlog.RACE)
             return None
 
 
@@ -388,8 +396,13 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
                 )
                 if trade is not None:
                     opened.append(trade)
+        else:
+            decisionlog.note(user_id, ticker, "bot-gap-mgd", decisionlog.NO_SIGNAL, decision.reason)
 
     if not getattr(plan, "actionable", True) or _is_extended(plan):
+        for trader in ("bot-GO", "bot-70"):
+            decisionlog.note(user_id, ticker, trader, decisionlog.NO_SIGNAL,
+                             lambda: decisionlog.swing_reason(plan, trader, _is_extended(plan)))
         return opened
     rules = (
         ("bot-GO", lambda candidate: candidate.go),
@@ -404,6 +417,8 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
     )
     for trader, condition in rules:
         if not condition(plan):
+            decisionlog.note(user_id, ticker, trader, decisionlog.NO_SIGNAL,
+                             lambda: decisionlog.swing_reason(plan, trader, False))
             continue
         trade = _open_position(
             user_id,
@@ -460,6 +475,7 @@ def run_reversal_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
             card, frame, price, higher_trend, previous_close, asof, config
         )
         if not decision.fired:
+            decisionlog.note(user_id, ticker, decision.variant, decisionlog.NO_SIGNAL, decision.reason)
             continue
         trade = _open_position(
             user_id,
@@ -497,6 +513,7 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
     opened = []
     for decision in setup_bots.decisions(ctx, opening_range=opening_range):
         if not decision.fired:
+            decisionlog.note(user_id, ticker, decision.variant, decisionlog.NO_SIGNAL, decision.reason)
             continue
         trade = _open_position(
             user_id,
@@ -679,7 +696,10 @@ def main(argv: list[str] | None = None) -> int:
     from stockanalyzer.dailyreport import report_thread
 
     with poller_thread(threading.Event()), report_thread(threading.Event()):
-        return run_forever()
+        try:
+            return run_forever()
+        finally:
+            decisionlog.flush()         # the last minutes before a stop or an update
 
 
 if __name__ == "__main__":

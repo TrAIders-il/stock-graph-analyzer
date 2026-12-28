@@ -1338,3 +1338,36 @@ book identical (+2.40 R); `xfade-early-1r` adds 30 trades / 22 days, 63% wins, +
 trade after the fee. Same period as the screen above, so it is not a second confirmation.
 
 **How we'll know:** H23's row.
+
+---
+
+### 2026-12-27 — the worker records why each bot did not trade (`[ALGO]` by the gate's rule; no decision change)
+
+**Why:** every rule already returns its reason in words, and the worker threw it away unless
+the bot fired. So "why did this bot not trade?" had no answer, "0 trades" and "the worker
+was down" looked the same, and a bot's results could not be split by app version.
+
+**What changed:** `radar_worker` hands each refusal to `decisionlog.note` (memory only; it
+never raises) and each finished scan to `decisionlog.scan`. The report thread saves them every
+5 minutes: `bot_decisions` (one row per user, day, ticker and bot: how far it got, reasons
+counted) and `worker_sessions` (one row per day: scans, failures, time covered, longest gap).
+`trades.release` holds the version that opened the trade. No rule, threshold, price or
+schedule changed.
+
+**Checked:** the real `process_analysis`, before and after, on the same bars (AMD, INTC,
+SOXL, NVDA, 16 sessions to 2026-12-24, 4,846 scans): the same 18 trades of 6 bots, field by
+field, and the same time per scan (53-56 ms). No reversal bot traded in that sample, so
+theirs is covered by the refusals only. The real-history A/B (algo-gate `fast`, 236
+ticker-days to 2026-12-24) finds no trade difference: 148 trades, +2.40 R on both sides.
+
+**How to use it:** Reports → *Not traded* shows which rule stops each bot most. That is
+where to look before loosening a gate, but it is not evidence that the gate is wrong: a rule
+that blocks often may be protecting. Judge a gate by what the blocked entries would have made
+(`setups` harness), never by how often it blocks.
+
+**How we'll know it works:** from the first full session, every live bot has a row per ticker,
+`worker_sessions.covered_s` is near 6.5 hours, and the logs hold no "not saved" warnings.
+
+**Limits:** starts on the day it ships and can't be rebuilt for earlier days. The two scored
+twins get a row only when their original fired and they were tried. "Already traded today" and
+"switched off" share one reason, because the worker asks both in one question.
