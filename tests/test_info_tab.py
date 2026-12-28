@@ -68,6 +68,26 @@ def test_retired_matches_the_rule_text():
     assert traders.RETIRED == retired_in_text
 
 
+def test_every_trader_names_its_setup_and_the_bot_it_is_based_on():
+    """The name's prefix is the setup; a version and its parent share one."""
+    names = set(virtualbook.TRADER_RULES)
+    assert all(traders.setup_of(name) != "Other" for name in names)
+    for name, parent in traders.BASED_ON.items():
+        assert {name, parent} <= names and name != parent
+        assert traders.setup_of(name) == traders.setup_of(parent)
+    assert traders.setup_of("xfade-early-1r") == "Double bottom"
+    assert traders.setup_of("bot-gap-mgd") == "Gap and Go"
+    assert traders.setup_of("bot-GO") == "Swing plan"
+
+
+def test_trader_rows_keep_the_versions_of_a_setup_together():
+    rows = info.trader_rows(traders.DAY, live=True, report_rows=[])
+    setups = [row["setup"] for row in rows]
+    assert setups == sorted(setups)
+    early = next(row for row in rows if row["trader"] == "xfade-early-1r")
+    assert early["setup"] == "Double bottom" and early["based on"] == "xfade-dbl-bottom"
+
+
 def test_swing_plan_bots_are_long_term_and_intraday_bots_are_day_trade():
     assert traders.category_of("bot-GO") == traders.LONG
     assert traders.category_of("bot-70") == traders.LONG

@@ -178,6 +178,8 @@ TRADER_RULES = {
     "sb-mkt": "sb-am-bias, only with QQQ on the trade's side of its open",
     "xfade-dbl-bottom": "extension-fade double bottom, neckline break, 1R target",
     "xfade-chop": "xfade-dbl-bottom, only when 5-min ADX(14) < 20 (a range)",
+    "xfade-early-1r": "xfade-dbl-bottom bought earlier, at the close that confirms the second "
+                      "low, 1R target",
     "bot-gap-score": "bot-gap-mgd's entries, sized by the entry score with sector: weak = no "
                      "trade, medium = $1,000, strong = $2,000",
     "xfade-score": "xfade-dbl-bottom's entries, sized by the entry score with sector: weak = "

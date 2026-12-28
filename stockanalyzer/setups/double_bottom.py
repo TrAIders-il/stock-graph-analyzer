@@ -20,6 +20,14 @@ when the 5-minute ADX(14) is below ``max_adx`` on the bar before the entry bar
 (previous session + today's regular bars). A fade belongs in a range, not a trend
 (Murphy ch. 15). The filter came from a split of the data it would be judged on,
 so it is judged on new sessions only.
+
+Variant ``xfade-early-1r`` (2026-12-27, H23): the same P1, P2, stop and 1R target,
+bought at the close of the bar after P2, whose higher low is what makes the second
+bottom visible, instead of waiting for the neckline. No trade when that close is
+already at the neckline.
+
+A variant's rules are frozen once it trades: a change is a new variant with a new
+``xfade-`` name (``traders.py``, "Names").
 """
 from __future__ import annotations
 
@@ -47,11 +55,13 @@ class DoubleBottomConfig:
     max_entry_bars: int = 12
     target_r: float = 1.0
     max_adx: float | None = None    # range filter: 5-min ADX(14) below this, or no trade
+    early: bool = False             # buy the close that confirms P2, not the neckline break
 
 
 VARIANTS: list[DoubleBottomConfig] = [
     DoubleBottomConfig("xfade-dbl-bottom"),
     DoubleBottomConfig("xfade-chop", max_adx=20.0),
+    DoubleBottomConfig("xfade-early-1r", early=True),
 ]
 
 
@@ -70,9 +80,9 @@ def prior_bar_adx(ctx: SetupContext, length: int = 14) -> float | None:
     return float(v) if np.isfinite(v) else None
 
 
-def find_entry(o, h, l, t, cfg: DoubleBottomConfig):
-    """The first extension's double-bottom entry ``(e, entry, stop, p1, p2)`` in
-    these bars, or ``None``. Uses only the bars it is given."""
+def find_bottoms(h, l, t, cfg: DoubleBottomConfig):
+    """The first extension's two lows ``(p1, p2, neckline, floor)`` in these bars, or
+    ``None``. Visible once the bar after P2 has closed."""
     n = len(l)
     for p1 in range(n):
         if not (cfg.window_start <= t[p1] <= cfg.window_end):
@@ -95,14 +105,38 @@ def find_entry(o, h, l, t, cfg: DoubleBottomConfig):
             if abs(l[p2] - l[p1]) <= band and l[p2 + 1] > l[p2]:
                 neck = h[p1 + 1:p2].max()
                 floor = min(l[p1], l[p2])
-                for e in range(p2 + 1, min(p2 + cfg.max_entry_bars + 1, n)):
-                    if l[e] < floor:
-                        break
-                    if h[e] >= neck:
-                        return e, max(neck, o[e]), floor * (1 - STOP_BUFFER), p1, p2
-                break
+                return p1, p2, neck, floor
         return None                      # only the first extension of the day
     return None
+
+
+def find_entry(o, h, l, t, cfg: DoubleBottomConfig):
+    """The neckline-break entry ``(e, entry, stop, p1, p2)`` in these bars, or
+    ``None``. Uses only the bars it is given."""
+    hit = find_bottoms(h, l, t, cfg)
+    if hit is None:
+        return None
+    p1, p2, neck, floor = hit
+    for e in range(p2 + 1, min(p2 + cfg.max_entry_bars + 1, len(l))):
+        if l[e] < floor:
+            break
+        if h[e] >= neck:
+            return e, max(neck, o[e]), floor * (1 - STOP_BUFFER), p1, p2
+    return None
+
+
+def early_signal(h, l, c, t, cfg: DoubleBottomConfig) -> SetupDecision:
+    """Buy the close of the bar after P2, when that is the as-of bar."""
+    hit = find_bottoms(h, l, t, cfg)
+    if hit is None or hit[1] + 1 != len(l) - 1:
+        return no(cfg, NAME, "no second bottom confirmed on this bar")
+    p1, p2, neck, floor = hit
+    entry = float(c[-1])
+    if entry >= neck:
+        return no(cfg, NAME, "already at the neckline")
+    stop = float(floor * (1 - STOP_BUFFER))
+    return fire(cfg, NAME, f"double bottom {t[p1]}/{t[p2]} confirmed, before its neckline",
+                entry, stop, entry + cfg.target_r * (entry - stop))
 
 
 def signal(ctx: SetupContext, cfg: DoubleBottomConfig) -> SetupDecision:
@@ -111,6 +145,8 @@ def signal(ctx: SetupContext, cfg: DoubleBottomConfig) -> SetupDecision:
         return no(cfg, NAME, "not enough session bars")
     o, h, l = (s[col].to_numpy(dtype=float) for col in ("open", "high", "low"))
     t = hhmm(s.index)
+    if cfg.early:
+        return early_signal(h, l, s["close"].to_numpy(dtype=float), t, cfg)
     hit = find_entry(o, h, l, t, cfg)
     if hit is None or hit[0] != len(s) - 1:
         return no(cfg, NAME, "no extension double bottom breaking its neckline now")
