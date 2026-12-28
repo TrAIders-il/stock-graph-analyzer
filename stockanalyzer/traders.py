@@ -55,6 +55,9 @@ CATEGORY_OF = {
     "xfade-chop": DAY,
     "xfade-early-1r": DAY,
     "lvl-52w-s2": DAY,
+    "brk-60m": DAY,
+    "vwap-cont-3r": DAY,
+    "prop-day-3r": DAY,
     "bot-gap-score": DAY,
     "xfade-score": DAY,
 }
@@ -65,6 +68,9 @@ SETUP_OF_PREFIX = (
     ("rev-", "Reversal"),
     ("sb-", "Silver Bullet"),
     ("lvl-", "Level fade"),
+    ("brk-", "Breakout candles"),
+    ("vwap-", "VWAP continuation"),
+    ("prop-", "Daily propulsion"),
     ("bot-gap-", "Gap and Go"),
     ("bot-", "Swing plan"),
     ("me", "Manual"),
@@ -110,6 +116,9 @@ ADDED = {
     "bot-gap-score": "2026-12-23",
     "xfade-score": "2026-12-23",
     "xfade-early-1r": "2026-12-27",
+    "brk-60m": "2026-12-28",
+    "vwap-cont-3r": "2026-12-28",
+    "prop-day-3r": "2026-12-28",
 }
 
 

@@ -158,7 +158,7 @@ def _exit_time(rest: pd.DataFrame, stop: float, target: float) -> str | None:
 def run_day(hist: dict, i: int, variants: list[tuple], spread: float = SPREAD_PER_SHARE,
             ticker: str = "", cost_gate: bool = True) -> list[dict]:
     """Step one session bar by bar; the first fire per (setup, variant) that is worth
-    its broker fee on the book's stake (``costs.entry_check``, as live) is a trade.
+    its broker fee on the variant's stake (``costs.entry_check``, as live) is a trade.
     ``cost_gate=False`` takes every first fire: the setup's raw edge."""
     i5, days = hist["i5"], hist["days"]
     day = days[i]
@@ -191,7 +191,8 @@ def run_day(hist: dict, i: int, variants: list[tuple], spread: float = SPREAD_PE
         for mod, cfg in list(pending):
             dec = mod.signal(ctx, cfg)
             if dec.fired and (not cost_gate or costs.entry_check(
-                    dec.entry, dec.stop, dec.target).ok):
+                    dec.entry, dec.stop, dec.target,
+                    getattr(cfg, "stake", costs.STAKE_USD)).ok):
                 # a setup with its own exit (level_fade's trail) judges itself
                 outcome = (mod.judge_trade(dec, sess, j, cfg, spread)
                            if hasattr(mod, "judge_trade") else judge(dec, sess, j, spread))

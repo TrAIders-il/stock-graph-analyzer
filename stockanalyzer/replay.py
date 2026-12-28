@@ -627,7 +627,8 @@ def apply_setups(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict
         snap = {"setup": dec.setup, "reason": dec.reason, "fill_bar": bar.t.isoformat()}
         kw = dict(entry=dec.entry, stop=dec.stop, target=dec.target,
                   managed=setup_bots.is_managed(dec))
-        row = _open(dec.variant, sess.ticker, bar, db, snap=snap, **kw)
+        row = _open(dec.variant, sess.ticker, bar, db, snap=snap,
+                    stake=setup_bots.stake_of(dec), **kw)
         if not row:
             continue
         twin = _twin(bar, dec.variant)

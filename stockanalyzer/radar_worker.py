@@ -493,6 +493,7 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
         d1.df, y1.df if y1 is not None else None,
         getattr(quote, "prev_close", None), asof,
         market=setup_bots.market_frame(), market_sign=setup_bots.market_sign(ticker),
+        history=setup_bots.prior_sessions(ticker, asof),
         **setup_bots.reference(ticker, user_id))
     opened = []
     for decision in setup_bots.decisions(ctx, opening_range=opening_range):
@@ -507,6 +508,7 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
             target=decision.target,
             kind="immediate",
             horizon_days=1,
+            stake=setup_bots.stake_of(decision),
             managed=setup_bots.is_managed(decision),
             snapshot=setup_bots.snapshot(decision, ctx.asof),
         )

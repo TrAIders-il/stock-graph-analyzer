@@ -31,6 +31,7 @@ from datetime import timedelta
 
 import pandas as pd
 
+from . import costs
 from .analysis import asof as _asof
 from .data.market_session import regular_bars
 from .setups import SETUPS
@@ -51,7 +52,7 @@ MIN_COVERAGE = 60 / 78
 # [ALGO] PR), so adding a research module never starts a bot by itself.
 LIVE_VARIANTS = ("sb-am-bias", "sb-mkt", "xfade-dbl-bottom", "xfade-chop",
                  "xfade-early-1r",
-                 "lvl-52w-s2")
+                 "lvl-52w-s2", "brk-60m", "vwap-cont-3r", "prop-day-3r")
 
 
 def variants() -> list[tuple]:
@@ -92,11 +93,13 @@ def live_context(frame: pd.DataFrame | None, daily: pd.DataFrame | None,
                  prev_close: float | None, now, market: pd.DataFrame | None = None,
                  market_sign: int = 1, ref_frame: pd.DataFrame | None = None,
                  ref_daily: pd.DataFrame | None = None,
-                 ref_leverage: float | None = None) -> SetupContext | None:
+                 ref_leverage: float | None = None,
+                 history: pd.DataFrame | None = None) -> SetupContext | None:
     """The as-of ``SetupContext`` for ``now`` from live frames, or None when there is
     no completed regular bar today or the tape is too thin (``MIN_COVERAGE``).
     ``ref_*``: the linked underlying's live frame and daily bars, and this ticker's
-    signed leverage to it (``reference``); left out, there is no reference."""
+    signed leverage to it (``reference``); left out, there is no reference.
+    ``history``: regular bars of the sessions before today (``prior_sessions``)."""
     now = _now_et(now)
     bars = _et(frame)
     if bars is None:
@@ -133,7 +136,7 @@ def live_context(frame: pd.DataFrame | None, daily: pd.DataFrame | None,
                    "ref_leverage": float(ref_leverage)}
     return SetupContext(session, prev if prev is not None and len(prev) else None,
                         pre if len(pre) else None, prev_close, dly,
-                        market=mkt, market_sign=market_sign, **ref)
+                        history=history, market=mkt, market_sign=market_sign, **ref)
 
 
 def decisions(ctx: SetupContext | None, opening_range: bool = False) -> list[SetupDecision]:
@@ -168,6 +171,13 @@ def snapshot(dec: SetupDecision, asof=None) -> dict:
     if asof is not None:
         snap["fill_bar"] = pd.Timestamp(asof).isoformat()
     return snap
+
+
+def stake_of(dec: SetupDecision) -> float:
+    """Dollars this variant puts into a trade: its config's ``stake``, else the book's."""
+    cfgs = getattr(SETUPS.get(dec.setup), "VARIANTS", ())
+    return next((c.stake for c in cfgs if c.name == dec.variant and hasattr(c, "stake")),
+                costs.STAKE_USD)
 
 
 def is_managed(dec: SetupDecision) -> bool:
@@ -218,6 +228,35 @@ def reference(ticker: str, user_id: str, provider=None, clock=None) -> dict:
         memo = (now, frame, daily)
         _REF_MEMO[link.underlying] = memo
     return {"ref_frame": memo[1], "ref_daily": memo[2], "ref_leverage": link.leverage}
+
+
+_HISTORY_MEMO: dict = {}
+HISTORY_RETRY_S = 300.0     # after a failed read, wait this long before the next one
+
+
+def prior_sessions(ticker: str, now, fetch=None, clock=None) -> pd.DataFrame | None:
+    """Regular 5-minute bars of the sessions before today (``ctx.history``), as the
+    harness builds it. They no longer change, so each ticker is read once a day; None
+    when they can't be had, and the setups that need them stand aside."""
+    import time
+    from .setups.harness import HISTORY_SESSIONS
+    tick = (clock or time.monotonic)()
+    today = _now_et(now).tz_localize(None).normalize()
+    day, at, bars = _HISTORY_MEMO.get(ticker.upper(), (None, 0.0, None))
+    if day == today and (bars is not None or tick - at < HISTORY_RETRY_S):
+        return bars
+    try:
+        if fetch is None:
+            from .replay import yf_intraday as fetch
+        frame = _regular(_et(fetch(ticker.upper(), "5m", "1mo")))
+        dates = _asof.naive_dates(frame.index)
+        days = sorted({d for d in dates if d < today})[-HISTORY_SESSIONS:]
+        bars = frame[dates.isin(days)] if days else None
+    except Exception:
+        log.warning("no earlier sessions for %s; setups that need them stand aside", ticker)
+        bars = None
+    _HISTORY_MEMO[ticker.upper()] = (today, tick, bars)
+    return bars
 
 
 @functools.lru_cache(maxsize=256)
