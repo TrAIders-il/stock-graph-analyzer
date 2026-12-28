@@ -86,6 +86,10 @@ that host/port with tailnet grants. The Compose application port is bound only t
 4. Enter the username and password created above.
 5. Use **Log out** in the sidebar when finished.
 
+To open it like an app on Android: in Chrome, menu **⋮ → Add to Home screen →
+Install**. It gets its own icon and opens without the address bar. This needs the
+HTTPS address, and Tailscale must be connected when you open it.
+
 A device outside the tailnet must not be able to resolve/reach the URL.
 
 ## Updates and rollback

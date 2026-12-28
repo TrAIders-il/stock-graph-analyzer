@@ -22,6 +22,7 @@ import time
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timezone
 from enum import Enum
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -69,7 +70,8 @@ def _bridge_cloud_secrets() -> None:
 
 
 _bridge_cloud_secrets()
-st.set_page_config(page_title="Stock Graph Analyzer", layout="wide")
+st.set_page_config(page_title="Stock Graph Analyzer", layout="wide",
+                   page_icon=str(Path(__file__).with_name("static") / "icon-192.png"))
 
 
 def _engineering_version() -> str:
@@ -130,6 +132,22 @@ def _set_theme(choice: str) -> None:
               f"JSON.stringify('{choice}'));location.reload()")
 
 
+def _link_phone_app() -> None:
+    """Let a phone install the app: icon, name and full-screen window come from
+    static/app.webmanifest. Streamlit owns the page head and has no API for it,
+    so the tags are added once per page load. The status bar takes the page colour."""
+    if st.session_state.get("_phone_app_linked"):
+        return
+    st.session_state["_phone_app_linked"] = True
+    _queue_js(
+        "if(!document.querySelector('link[rel=manifest]')){"
+        "const add=(tag,attrs)=>document.head.append(Object.assign("
+        "document.createElement(tag),attrs));"
+        "add('link',{rel:'manifest',href:'/app/static/app.webmanifest'});"
+        "add('meta',{name:'theme-color',content:getComputedStyle("
+        "document.querySelector('.stApp')||document.body).backgroundColor})}")
+
+
 def _showing() -> tuple:
     """What the main area shows: the page, and the ticker once one is analyzed."""
     ss = st.session_state
@@ -165,6 +183,7 @@ def _account_menu() -> None:
 
 def _require_login() -> bool:
     """Render the only public UI and return True for an active DB session."""
+    _link_phone_app()
     try:
         settings = Settings.from_env()
         if not st.session_state.get("_database_configured"):

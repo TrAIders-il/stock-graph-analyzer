@@ -10,6 +10,7 @@ colour that always means something. This file is the reference for any UI change
 | Streamlit theme (colours, fonts, radius, light and dark) | `.streamlit/config.toml` |
 | Tokens, shared CSS and HTML helpers | `stockanalyzer/ui/theme.py` |
 | Font files (served by Streamlit static serving) | `static/fonts/` |
+| Phone app: name, icon, window (`icon.svg` is the source of the PNGs) | `static/app.webmanifest`, `static/icon*`, linked by `_link_phone_app()` in `app.py` |
 | Chart colours | `theme.chart_colors()`, passed to `charting/render.py` |
 
 `config.toml` and `theme.PALETTES` hold the same palette twice (Streamlit widgets
