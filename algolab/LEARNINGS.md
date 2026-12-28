@@ -93,6 +93,13 @@ again without materially more data:**
   (69 / 17); the real-history A/B −9.4 R per variant on SNXX/SNDQ/NBIZ/NBIS. Not
   added. Re-test only with a materially different spec (e.g. a volume-confirmed
   pole once a same-slot volume baseline exists), not by nudging these thresholds.
+- ❌ **Moving the Gap-and-Go stop up to lock profit after a resistance break** (2026-12-27):
+  eight rules on the same entries (0.3% under each broken resistance, with and without a
+  target or a +0.5R breakeven; under the latest higher low, with and without cost locked at
+  +1R; highest high − 3 ATR; half-hourly VWAP). None makes money after the $5 fee over the whole sample, none
+  beats `bot-gap-mgd` at t ≥ 2, and none beats the plain fixed stop + 2R per trade. Tight stops
+  win 67–73% but cut the big winners. Not added (PR #77 closed). Do not nudge these
+  thresholds on the same data; work on which gaps to enter. Details in the 2026-12-27 entry.
 
 ---
 
@@ -104,7 +111,7 @@ again without materially more data:**
 | H2 | **The high-conviction layer is mis-calibrated (inverted).** 80+ score, high R:R, "engine bias agrees", "A-grade confluence" clustered on losers; snap_rr anti-predictive (winners R:R 1.38 vs losers 1.72; the 1.5–2.0 R:R band was worst). | Consistent across cuts, none significant. | **Watch only.** Do NOT re-weight yet. | When n≥100 ideas, split win-rate by score band and by R:R band; re-weight only if the inversion holds. |
 | H3 | **"Support test (uptrend)" is the real edge; with-trend > counter-trend.** | Support-test 6/6; Breakout(volume) 6/8; counter-trend Pullback/Momentum poor. | Watch only (n too small). | Track idea-level win-rate per setup over time. |
 | H4 | **The throwback/breakout model doesn't beat immediate entries.** | breakout_wait 9/15 (60%) vs immediate 8/13 (62%), but immediate captured ~2× profit/trade. | Watch only. | Compare idea-level avg_pnl breakout_wait vs immediate at larger n. |
-| H5 | **Active exit management beats a fixed stop/target** on identical Gap-and-Go entries. | None yet — instrumentation shipped 2026-06-21. | **Collecting.** Do NOT conclude until pairs accumulate. | `store.managed_vs_fixed()`: pair `bot-gap-mgd` vs `bot-gap-fixed` by `cohort_id`; positive mean Δ at n≥~30 pairs = management earns its place. |
+| H5 | **Active exit management beats a fixed stop/target** on identical Gap-and-Go entries. | None yet — instrumentation shipped 2026-06-21. 2026-12-27 screen, 446 entries / 260 dates: against. Fixed +0.071 R / −$0.93 a trade, `bot-gap-mgd` −0.007 R / −$4.17; the best of eight trailing rules was level with fixed (t −0.3). | **Collecting.** Do NOT conclude until pairs accumulate. | `store.managed_vs_fixed()`: pair `bot-gap-mgd` vs `bot-gap-fixed` by `cohort_id`; positive mean Δ at n≥~30 pairs = management earns its place. |
 | H8 | **Extension-fade double bottom (`xfade-dbl-bottom`) has a small edge on 2x single-stock ETFs** — and it pays on whichever leg of the pair is trending up. | 2026-10-25: 60 sessions, 82 trades / 48 dates, +0.19R net, positive in both windows and both halves, beats a random-entry null (p=0.005). Cluster t vs zero 1.7: not significant. Leg split is post-hoc. | **Collecting**: live bot `xfade-dbl-bottom` since 2026-11-25 (collects data; has not passed the rule). | Re-run the harness on *new* sessions only. Keep if avg net R > 0 at ≥ 100 distinct dates and still > 0 without the best date; kill if ≤ 0 there. A daily-bias filter is a new variant, pre-registered before it's run. |
 | H9 | **ICT Silver Bullet, long mirror (`sb-am-bias`)** has an edge. | 2026-10-25: 12 trades in 60 sessions, +0.78R net, null p=0.045. n is an anecdote. | **Collecting**: live bot `sb-am-bias` since 2026-11-25 (collects data; has not passed the rule). | Same keep/kill rule as H8 at ≥ 50 distinct dates. To accrue faster, add tickers, chosen before running. |
 | H15 | **The double bottom earns only in a range** (5-min ADX(14) < 20). | 2026-11-10, in-sample split: ADX < 20 +0.22 R (73 trades / 42 dates, both halves > 0); 20–30 −0.01 R; ≥ 30 −0.02 R. | **Collecting**: variant `xfade-chop`, live bot since 2026-11-25. | Sessions after 2026-10-30 only: > 0 at ≥ 100 dates and without the best date (H8's rule). |
@@ -1338,3 +1345,62 @@ book identical (+2.40 R); `xfade-early-1r` adds 30 trades / 22 days, 63% wins, +
 trade after the fee. Same period as the screen above, so it is not a second confirmation.
 
 **How we'll know:** H23's row.
+
+### 2026-12-27 — Gap-and-Go profit-lock and trailing stops: eight rules tried, none kept (no algorithm change)
+
+**Idea (the owner's), from ANTC 2026-12-24:** entry ~58.26, stop 54.74, high 59.51, then
+back under the entry. Gap-and-Go is often in profit before it reverses, so move the stop up
+once resistance breaks. `bot-gap-mgd` could not help there: 1R was 6% of the price, it moves to
+breakeven at +1R, and the high was +0.35R.
+
+**Outcome:** built as a paper bot (`bot-gap-lock`), tested, dropped. PR #77 is closed unmerged; its
+code stays on the branch `private/mbris/gap-go-lock`. No bot changed. H22 was reserved for it and is retired.
+
+**1. Tight stop, 0.3% under each broken resistance (`lock`).** 364 entries / 255 dates (NVDA INTC
+SOXL since 2020, SNDK, 13 tickers × 60 days): 70% wins vs 35% for `mgd`, but Δ only +0.012 R
+(t 0.47). It saved $1,595 on losers and gave up $2,946 on winners. Its no-target and
++0.5R-breakeven versions were no better.
+
+**2. Room first.** The opening-range stop holds until two closes in a row clear a swing high over
+the entry; then one of four trails. Net R per trade; D = 26 tickers never used before, the
+only clean test (A, B and C had been seen when these rules were written):
+
+| Exit | A <2024 (138) | B 2024+ (154) | C seen 60d (72) | D unseen 60d (82) | Win %, all | $ / trade, all |
+|---|---|---|---|---|---|---|
+| fixed stop, 2R | +0.180 | +0.014 | +0.105 | −0.033 | 48 | −0.93 |
+| `bot-gap-mgd` | +0.085 | −0.066 | +0.011 | −0.071 | 34 | −4.17 |
+| lock (tight) | +0.042 | −0.039 | +0.017 | −0.038 | 67 | −4.15 |
+| higher low − 0.5 ATR | +0.123 | +0.003 | +0.049 | −0.022 | 47 | −2.45 |
+| same, cost locked at +1R | +0.121 | +0.004 | +0.049 | −0.022 | 48 | −2.45 |
+| highest high − 3 ATR | +0.082 | −0.010 | +0.086 | −0.034 | 45 | −2.80 |
+| VWAP, half-hourly | +0.122 | +0.029 | +0.108 | −0.016 | 42 | −1.24 |
+
+VWAP looked best: Δ vs `mgd` +0.058 R by date (t 1.7). But on D it is ahead per trade and behind
+by date (−0.069 R, t −1.0).
+
+**3. Real-history A/B** (algo-gate `full`, 12 tickers, 2026-10-02 → 12-24), same 21 entries / 11 dates:
+
+| Exit | Win % | Net R | Paired Δ vs `mgd` |
+|---|---|---|---|
+| `bot-gap-mgd` | 48 | +2.11 | |
+| lock (tight) | 67 | +0.42 | −1.69 (t −0.57) |
+| VWAP, half-hourly | 43 | −2.75 | −4.86 (t −1.31) |
+
+The rest of the book was identical (210 trades, +5.88 R).
+
+**What we learned:**
+- A high win rate is not an edge: the tight stop doubled the wins and earned no more.
+- Tight stops cut the winners, loose ones give back more. On ANTC itself: tight +$0.34, `mgd` −$11.58,
+  VWAP −$21.41, fixed −$42.78. One chart picks the opposite rule from the sample.
+- The exit that never moves its stop did best per trade: evidence on H5 against active management.
+- No stop move helps a trade that fails before any break: on 2026-11-06 five names (AMD, MU, NBIS,
+  SMCI, SNDK) did. The next idea should be about entries, e.g. mornings when several gaps fail together.
+
+**Not proven:** no difference here reaches t 2, so "worse than `mgd`" is not shown either. The
+archive has no pre-market bars, and fills are on 5-min closes.
+
+**Files:** `algolab/screens/gap_go_lock_2026_12_27/` (`lock_screen.py` + `report.py`, `room_screen.py`,
+and every trade in the two CSVs). They run on `devel` without the dropped bot's code.
+
+**Reopen only if** new sessions after 2026-12-24 (≥ 30 dates) or a materially different entry
+set give a reason, not another threshold.
