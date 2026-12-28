@@ -12,7 +12,7 @@ import pytest
 from stockanalyzer import costs, replay, setup_bots, virtualbook
 from stockanalyzer.setups import breakout_candles, harness, propulsion, vwap_continuation
 from stockanalyzer.setups.base import STOP_BUFFER, SetupContext, SetupDecision, too_late_to_enter
-from tests.test_setup_bots import _done, _result
+from tests.test_setup_bots import _result
 
 ET = "America/New_York"
 DAYS = [d for d in pd.bdate_range("2026-10-01", "2026-10-15")]
