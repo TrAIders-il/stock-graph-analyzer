@@ -15,7 +15,7 @@ Ordered from most to least important. Facts were checked against `devel` at `edd
 | T3 | Monthly loss limit ($150), from stored fills | ready | check with the gate |
 | T4 | Suggest retiring a setup that failed for 3 months | ready | no |
 | T5 | Run the algo gate on the long bar archive | skipped | no |
-| T6 | Document the idea-to-merge work flow | decision | no |
+| T6 | Document the idea-to-merge work flow | done | no |
 | T7 | Swing setup: reversion to the 20 EMA | ready | yes |
 | T8 | Propose three trending tickers from data | ready | no |
 | T9 | IBKR paper orders | waiting (T3, #65) | yes |
@@ -100,12 +100,12 @@ Ordered from most to least important. Facts were checked against `devel` at `edd
 ## T6. Document the idea-to-merge work flow
 **Already there:** skills `setup-scout`, `setup-lab`, `algo-gate`, `trade-query`; `[ALGO]` rules in `CLAUDE.md`.
 
-**Decision needed:** what Astra does in this flow. Nothing in the repo mentions it.
+**Decided (2026-12-29):** Astra, through Codex, reviews plans before anything is built. Skill: `plan-review`.
 
 **Steps**
 - [x] Write `docs/workflow.md`: idea, spec, backtest, gate, pull request, approval.
 - [x] `scripts/algo_gate.py` now compares with `origin/devel` by default.
-- [ ] Add where Astra fits.
+- [x] Add where Astra fits.
 
 **Done when:** one page that a new session can follow.
 
