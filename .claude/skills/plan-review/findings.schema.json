@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "checked", "previous", "findings"],
+  "properties": {
+    "summary": {"type": "string", "description": "Two or three sentences: the state of the plan."},
+    "checked": {"type": "array", "items": {"type": "string"}, "description": "Files and claims actually verified."},
+    "previous": {
+      "type": "array",
+      "description": "One entry per finding that the ledger lists as open.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "note"],
+        "properties": {
+          "id": {"type": "string"},
+          "status": {"type": "string", "enum": ["resolved", "withdrawn", "open"]},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "New findings only, most severe first.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "title", "section", "problem", "evidence", "suggestion"],
+        "properties": {
+          "severity": {"type": "string", "enum": ["blocker", "major", "minor"]},
+          "title": {"type": "string"},
+          "section": {"type": "string", "description": "Where in the plan."},
+          "problem": {"type": "string"},
+          "evidence": {"type": "string", "description": "file:line, or a quote from the plan."},
+          "suggestion": {"type": "string"}
+        }
+      }
+    }
+  }
+}
