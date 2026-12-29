@@ -1364,3 +1364,13 @@ Reports had been calling "net + fee" the result before costs, which hid the drag
 out. Its cost table is now an explicit normalized comparison beside the booked dollars.
 Trades booked earlier keep their P&L. Their net has paid fewer costs, so never read an older
 bot's booked average against a newer one's: compare the normalized columns.
+
+**Same day, execution (this one changes decisions).** The note above says no live entry
+threshold changed. That is still true, but the branch now also changes when and at what
+price bots trade: fills only from a fresh quote after the signal, gapped stops at the real
+price, exits before entries, day trades sold at 15:55, one position per underlying, exchange
+holidays, and no fills or level reads from bars that were not finished. Full list and
+status: docs/bot-audit-64ef514/checkpoint.md. Why: earlier replays could buy at a price that
+had already gone by. Not measured yet: no history replay was run on this code. It worked if
+live fills match the replay's next-open fills on the same signals; judge the bots again only
+on trades opened after it ships, never against their older averages.

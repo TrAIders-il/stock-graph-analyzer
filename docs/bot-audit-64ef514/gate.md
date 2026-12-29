@@ -4,7 +4,7 @@
 
 ## Implemented in the review worktree
 
-The local worktree `review/gate-math-64ef514` contains a candidate change based on `64ef514`. It is uncommitted and has no deployment effect. A portable [code patch](gate-math.patch) includes the calculation, driver, focused tests and research log. Documentation is separate. This is a measurement change. Do not compare old gate R or old cache files directly with new output.
+The local worktree `review/gate-math-64ef514` contains a candidate change based on `64ef514`. It is committed as a [checkpoint](checkpoint.md) and has no deployment effect. A portable [code patch](gate-math.patch) includes the calculation, driver, focused tests and research log. Documentation is separate. This is a measurement change. Do not compare old gate R or old cache files directly with new output.
 
 | Area | What changed |
 |---|---|

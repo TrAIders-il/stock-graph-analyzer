@@ -1,5 +1,7 @@
 # Trade bot audit · devel 64ef514
 
+**Current state of the code, tests and blockers:** [checkpoint.md](checkpoint.md). The rest of this page is the audit of the original commit.
+
 **Decision for funded use — hold.** Several entries earn too little before costs to cover even the fixed fee. Other apparent winners depend on a single day or a price that could have traded before the signal was known. Keep the inverse-ETF neckline idea in paper research. Do not increase the stake, relax the safety filters or select targets to make the backtest pass. These are modeled results, with no reconciliation to current brokerage statements.
 
 | Read next | Contents |
@@ -11,7 +13,7 @@
 
 ## What changed
 
-Reviewed `origin/devel` at `64ef5143b9f136f10bf2082de34f3dc10213f3e0`, the newest development tip found. The changes are uncommitted in the separate local worktree `AI-gate-review-64ef514` on `review/gate-math-64ef514`. The original feature checkout retains its existing edits. No switches, live orders, account limits or deployments were changed.
+Reviewed `origin/devel` at `64ef5143b9f136f10bf2082de34f3dc10213f3e0`, the newest development tip found. The changes are a local [checkpoint](checkpoint.md) in the separate worktree `AI-gate-review-64ef514` on `review/gate-math-64ef514`. The original feature checkout retains its existing edits. No switches, live orders, account limits or deployments were changed.
 
 The candidate reconstructs unfinished 30-minute candles from observable prints, retains initial stop and stake, reprices both comparison sides in dollars and R, and flags invalid or incomplete comparisons. In confirmed mode, inconclusive changes can receive **HOLD** for investigation. A fall in win rate can prompt review even when net economics improve. A gate PASS cannot certify positive expectancy. The cost model uses traded ETF prices directly. The sizing function is for research only.
 
