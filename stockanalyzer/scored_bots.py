@@ -99,15 +99,8 @@ def judge(bot: ScoredBot, conditions: float, sector: sectors.SectorRead) -> Verd
 def _half_hours(i5: pd.DataFrame, i30: pd.DataFrame, decided: pd.Timestamp) -> pd.DataFrame:
     """30-minute bars as of ``decided``: the finished ones, then the forming one rebuilt
     from closed 5-minute bars (the fetched bar may already hold later prices)."""
-    start = decided.floor("30min")
-    done = i30[i30.index + pd.Timedelta(minutes=30) <= decided]
-    part = i5[(i5.index >= start) & (i5.index + sectors.BAR <= decided)]
-    if not len(part):
-        return done
-    bar = pd.DataFrame({"open": [part["open"].iloc[0]], "high": [part["high"].max()],
-                        "low": [part["low"].min()], "close": [part["close"].iloc[-1]],
-                        "volume": [part["volume"].sum()]}, index=[start])
-    return pd.concat([done, bar])
+    from .analysis.asof import half_hours
+    return half_hours(i5, i30, decided)
 
 
 def conditions_at(i5, i30, daily: dict, decided) -> float | None:
@@ -126,7 +119,7 @@ def conditions_at(i5, i30, daily: dict, decided) -> float | None:
     last = i5.index[i5.index + sectors.BAR <= decided]
     if not len(last):
         return None
-    reports = asof.asof_reports(i5, _half_hours(i5, i30, decided), daily,
+    reports = asof.asof_reports(i5, i30, daily,
                                 decided.tz_localize(None).normalize(), last[-1])
     rep = asof.decision_rep(reports)
     if rep is None:
@@ -163,7 +156,7 @@ def live_verdict(base: str, ticker: str, reports, user_id: str, decided) -> Verd
         return None
 
 
-def replay_verdicts(bar, ticker: str, i5, i30, daily: dict, legs: dict | None) -> tuple:
+def replay_verdicts(bar, ticker: str, i5, i30, daily: dict, legs: dict | None, ref=None) -> tuple:
     """Every twin's verdict (weak ones too) at a replay bar where its original fired."""
     from .data.schema import Timeframe
     fired = {"bot-gap-mgd": bar.t + sectors.BAR} if bar.bots.orb.fired else {}
@@ -176,6 +169,13 @@ def replay_verdicts(bar, ticker: str, i5, i30, daily: dict, legs: dict | None) -
             continue
         score = conditions_at(i5, i30, daily, decided)
         if score is not None:
-            read = sectors.read(ticker, (i5, daily.get(Timeframe.Y1)), legs or {}, decided)
+            if ref:
+                if ref.get("missing"):
+                    continue
+                read = sectors.read(ref["ticker"], (ref["i5"], ref["daily"]),
+                                    ref.get("sector") or {}, decided,
+                                    -1 if ref["leverage"] < 0 else 1)
+            else:
+                read = sectors.read(ticker, (i5, daily.get(Timeframe.Y1)), legs or {}, decided)
             out.append(judge(BY_BASE[base], score, read))
     return tuple(out)

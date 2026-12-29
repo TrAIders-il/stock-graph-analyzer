@@ -17,7 +17,7 @@ in three layers, so it catches changes that never edit an "algorithm" file:
    ``algolab/LEARNINGS.md`` entry.
 
 Verdicts (exit code): PASS (0) · BLOCKED (1, algorithm change without
-confirmation) · FAIL (1, confirmed change that regresses) · ERROR (2).
+confirmation) · HOLD (1, needs research) · FAIL (1, engineering failure) · ERROR (2).
 
     python scripts/algo_gate.py [--base origin/devel] [--full-suite]
                                 [--confirmed-algo-change] [--report out.md] [--keep-json DIR]
@@ -45,7 +45,13 @@ from pathlib import Path
 SETUPS_DIR = "stockanalyzer/setups/"
 SETUP_SUPPORT = {"__init__.py", "base.py", "harness.py"}       # in setups/, not setups
 LEGACY_SETUPS = ("stockanalyzer/analysis/orb.py", "stockanalyzer/analysis/reversal.py")
-CORE = ("stockanalyzer/analysis/", "stockanalyzer/explain/", "stockanalyzer/verdict/",
+CORE = ("stockanalyzer/costs.py", "stockanalyzer/scored_bots.py", "stockanalyzer/sectors.py",
+        "stockanalyzer/db/repositories/trades.py", "stockanalyzer/portfoliobots/",
+        "stockanalyzer/brokers/", "stockanalyzer/etf_links.py", "stockanalyzer/bot_switches.py",
+        "stockanalyzer/data/schedule.py", "stockanalyzer/bar_archive.py", "stockanalyzer/replay_scan.py",
+        "scripts/algo_economics.py", "scripts/algo_replay_ab.py", "scripts/algo_gate.py",
+        "scripts/algo_probe.py",
+        "stockanalyzer/analysis/", "stockanalyzer/explain/", "stockanalyzer/verdict/",
         "stockanalyzer/sentiment/", "stockanalyzer/strategy.py", SETUPS_DIR)
 INPUTS = ("stockanalyzer/data/", "stockanalyzer/pipeline.py", "stockanalyzer/session.py")
 EXECUTION = ("app.py", "stockanalyzer/radar_worker.py", "stockanalyzer/setup_bots.py",
@@ -228,6 +234,9 @@ def static_scan(root: Path, merge_base: str) -> list[dict]:
                 if (name in SENSITIVE_FUNCS or SENSITIVE_CONSTS.match(name)
                         or (state == "changed" and SENSITIVE_CALLS.search(body))):
                     item["sensitive"].append(name)
+        if area == "core" and (not path.endswith(".py") or not item["functions"] and
+                               path.startswith("stockanalyzer/portfoliobots/")):
+            item["sensitive"].append("portfolio input or module")
         findings.append(item)
     return findings
 
@@ -336,6 +345,10 @@ def run_pytest(tree: Path, scratch: Path) -> dict:
     proc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rf"],
                           cwd=tree, env=env, capture_output=True, text=True, encoding="utf-8")
     failed = sorted(set(re.findall(r"^FAILED (\S+)", proc.stdout, re.M)))
+    if proc.returncode not in (0, 1) or (proc.returncode and not failed) or re.search(
+            r"^ERROR |\b[1-9]\d* errors?\b", proc.stdout, re.M):
+        raise RuntimeError(f"unusable test run (exit {proc.returncode}) "
+                           f"{proc.stdout[-800:]} {proc.stderr[-400:]}")
     tail = (proc.stdout.strip().splitlines() or [""])[-1]
     return {"failed": failed, "tail": tail, "code": proc.returncode}
 
@@ -377,7 +390,7 @@ def render(ctx: dict) -> str:
     labels = {"plans": "Swing plans + swing bots (20 tickers × 5 points × 2 paces)",
               "bot_rules": "Live `_BOTS` rule table (every kind/go/actionable/extended × score 0–100)",
               "replay": "Replay intraday bars (Gap-and-Go, reversals, swing)",
-              "backtest": "Walk-forward backtest points (`backtest.py`)"}
+              "backtest": "Outcome-selected stress points (`backtest.py`)"}
     for name, sec in cmp_["sections"].items():
         flips = ", ".join(f"{k} {v}" for k, v in sec["flips"].items()) or "none"
         L.append(f"| {labels[name]} | {sec['total']} | {len(sec['changed'])} | {flips} |")
@@ -426,16 +439,21 @@ def render(ctx: dict) -> str:
 # --------------------------------------------------------------------------- #
 # Layer 4 — real-history A/B (non-swing bots + every setup).
 # --------------------------------------------------------------------------- #
-def run_history(root: Path, merge_base: str, mode: str, scratch: Path) -> dict:
+def run_history(root: Path, merge_base: str, mode: str, scratch: Path, all_days=False) -> dict:
     """Run ``algo_replay_ab.py`` (base = merge-base, change = this working tree)."""
     out = scratch / "history.json"
     script = Path(__file__).resolve().with_name("algo_replay_ab.py")
     proc = subprocess.run([sys.executable, str(script), "--base", merge_base, "--mode", mode,
-                           "--json", str(out)], cwd=root, capture_output=True, text=True,
+                           "--json", str(out)] + (["--all-days"] if all_days else []),
+                          cwd=root, capture_output=True, text=True,
                           encoding="utf-8")
-    if proc.returncode == 2 or not out.exists():
-        raise RuntimeError(f"real-history A/B could not run:\n{proc.stderr[-2000:]}")
-    return json.loads(out.read_text(encoding="utf-8"))
+    if proc.returncode not in (0, 1, 3) or not out.exists():
+        raise RuntimeError(f"invalid history, see coverage and parity: "
+                           f"{proc.stderr[-1000:]} {proc.stdout[-1200:]}")
+    result = json.loads(out.read_text(encoding="utf-8"))
+    if result.get("errors") != 0 or result.get("verdict") != proc.returncode:
+        raise RuntimeError("history errors or inconsistent verdict")
+    return result
 
 
 def history_moves(history: dict) -> list[str]:
@@ -465,11 +483,12 @@ def main() -> int:
                          "--confirmed-algo-change; does NOT confirm anything)")
     ap.add_argument("--report", help="also write the markdown report here")
     ap.add_argument("--keep-json", help="directory to keep both probe JSON files")
+    ap.add_argument("--all-days", action="store_true", help="replay every available day in history")
     ap.add_argument("--history", choices=("fast", "full"),
                     help="also replay real history for the non-swing bots and every setup "
                          "(scripts/algo_replay_ab.py); confirmed mode runs `fast` by default")
     args = ap.parse_args()
-    history_mode = args.history or ("fast" if args.confirmed_algo_change else None)
+    history_mode = args.history or ("fast" if args.confirmed_algo_change or args.all_days else None)
 
     root = Path(git("rev-parse", "--show-toplevel")).resolve()
     base = args.base
@@ -498,7 +517,7 @@ def main() -> int:
 
         behavior_changed = bool(cmp_["errors"]) or any(
             sec["changed"] for sec in cmp_["sections"].values())
-        direct = [f for f in static if f["area"] in ("core", "inputs") and f["functions"]]
+        direct = [f for f in static if f["area"] in ("core", "inputs", "simulator") and f["functions"]]
         sensitive = [f for f in static if f["sensitive"]]
         setups = setup_changes(root, merge_base)
         algo_change = behavior_changed or bool(direct) or bool(sensitive) or bool(setups)
@@ -521,8 +540,11 @@ def main() -> int:
         history = None
         if history_mode:
             print(f"[algo-gate] real-history A/B ({history_mode}) …", file=sys.stderr)
-            history = run_history(root, merge_base, history_mode, scratch)
+            history = run_history(root, merge_base, history_mode, scratch, args.all_days)
             moved = history_moves(history)
+            if history.get("signal_only") or history.get("added"):
+                algo_change = True
+                reasons.append("Signals or the set of traded variants changed.")
             if moved:
                 algo_change = True
                 reasons.append("Real-history trades differ for existing bots/setups: "
@@ -579,15 +601,43 @@ def main() -> int:
             if history and history["regressions"]:
                 problems.append("Real-history regression (net R + win % rule): "
                                 + "; ".join(history["regressions"]) + ".")
+            # Preserve the existing R and win-rate checks, but distinguish an
+            # inconclusive economic review from broken tests or implementation errors.
+            hard_failure = new_fail or cmp_["errors"] or (algo_change and not learn)
+            if history:
+                if algo_change and (not args.all_days or history_mode != "full"):
+                    problems.append("Selected history cannot clear a changed algorithm. Use full history and all days.")
+                if algo_change and not history["changed_bots"]:
+                    problems.append("No changed fills observed. Inspect dormant and signal-only paths.")
+                if history.get("signal_only"):
+                    problems.append("Changed signals without matched execution require review.")
+                if history.get("unobserved"):
+                    reasons.append("No fills for " + ", ".join(history["unobserved"]) + ".")
+                if not history["economics"] and algo_change:
+                    problems.append("No economic observations in the history comparison.")
+                for name, stats in history["economics"].items():
+                    if name in history.get("changed_bots", []) and stats["change"] in (
+                            "insufficient", "uncertain"):
+                        problems.append(f"{name}: insufficient or inconclusive paired evidence.")
+                    if name in history["changed_bots"] and stats["edge"] != "positive":
+                        problems.append(f"{name}: absolute evidence {stats['edge']}.")
+                    if stats["delta_usd"] < -0.005 or stats["change"] == "new":
+                        problems.append(f"{name}: economic review required "
+                                        f"(delta {stats['delta_usd']:+.2f} USD, "
+                                        f"paired {stats['change']}, absolute {stats['edge']}).")
+                if history.get("noise"):
+                    problems.append("Full-sample deterioration survives as a review item. "
+                                    "Tail exclusions cannot clear it.")
             if problems:
-                ctx["verdict"] = "FAIL: confirmed algorithm change regresses"
+                ctx["verdict"] = ("FAIL: test, probe or audit requirements" if hard_failure
+                                  else "HOLD: review economic or regression evidence")
                 reasons.extend(problems)
             elif not algo_change:
                 ctx["verdict"] = "PASS: no algorithm change (full suite verified)"
                 reasons.append("No algorithm change was detected, and the full suite has no new "
                                "failures vs base.")
             else:
-                ctx["verdict"] = "PASS: confirmed algorithm change, no regression"
+                ctx["verdict"] = "PASS: regression checks only, no profitability approval"
                 reasons.append("All tests pass (no new failures vs base), no backtest headline "
                                "metric got worse"
                                + (", the real-history A/B shows no regression" if history else "")

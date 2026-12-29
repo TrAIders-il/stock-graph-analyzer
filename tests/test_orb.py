@@ -11,9 +11,9 @@ import pandas as pd
 
 from stockanalyzer.setups import orb
 
-# 2026-06-19 is a Friday (a weekday, so the ORB window is live). Naive timestamps
+# 2026-06-26 is a trading Friday, so the ORB window is live (06-19 is Juneteenth). Naive timestamps
 # are treated as Eastern by the session helpers.
-_DAY = "2026-06-19"
+_DAY = "2026-06-26"
 
 
 def _session(break_close: float = 104.6, break_vol: float = 6000.0,

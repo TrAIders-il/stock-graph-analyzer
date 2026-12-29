@@ -28,3 +28,4 @@ argon2-cffi>=23.1,<26
 # PaddleOCR is the recommended backend; EasyOCR or Tesseract also work.
 # paddleocr>=2.7
 # paddlepaddle>=2.6
+exchange-calendars==4.13.4

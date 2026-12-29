@@ -1,0 +1,4 @@
+fund,root,leverage,days,up,down,root_favorable,root_adverse,both,median_abs_error_bp,median_up_pct,median_down_pct,up_first,down_first,ambiguous,neither,root_fav_first,root_adv_first,root_ambiguous,root_neither
+SNXX,SNDK,2,58,43,51,37,46,36,22.58,4.02,5.5,26,30,2,0,27,31,0,0
+SNDQ,SNDK,-2,58,50,43,46,37,35,64.86,5.14,4.22,29,28,1,0,31,27,0,0
+NBIZ,NBIS,-2,49,45,42,42,33,38,74.87,6.16,4.57,21,26,2,0,25,23,1,0

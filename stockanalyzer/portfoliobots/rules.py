@@ -265,11 +265,12 @@ def plan_momentum(st: dict, day: str, ranked: list[tuple[float, str]], top: int 
     st["ranking"] = [dict(tk=tk, gain=x * 100) for x, tk in ranked[:top + 10]]
 
 
-def momentum_repick(st: dict, day: pd.Timestamp, ranked: list[tuple[float, str]], top: int = TOP) -> None:
+def momentum_repick(st: dict, day: pd.Timestamp, ranked: list[tuple[float, str]], top: int = TOP,
+                    *, month_end=None) -> None:
     """Re-pick at the last close of each month, or the first close after a missed month end."""
     month = day.to_period("M")
     missed = pd.Period(st["pick_for"], "M") < month - 1
-    end = is_month_end(day)
+    end = is_month_end(day) if month_end is None else month_end
     if st.get("need_pick") or end or missed:
         plan_momentum(st, day.strftime("%Y-%m-%d"), ranked, top)
         st["pick_for"] = str(month if end else month - 1)
@@ -309,7 +310,7 @@ def part_value(part: dict) -> float:
     return sum(p["shares"] * p["last_usd"] for p in part["positions"])
 
 
-def step_part(st: dict, mkt: str, day: str, bar, div, usd) -> list[dict]:
+def step_part(st: dict, mkt: str, day: str, bar, div, usd, *, defer_marks=False) -> list[dict]:
     """One market of Momentum 3 Markets, one day: dividends; at the open after a re-pick
     sell the leavers and reset the part to a third of the account (stayers scaled,
     newcomers split the rest); then the closes. usd(local price) -> account dollars."""
@@ -372,8 +373,13 @@ def step_part(st: dict, mkt: str, day: str, bar, div, usd) -> list[dict]:
                 st["cash"] -= each
                 ev.append(dict(kind="buy", mkt=mkt, tk=tk, price=px, size=each, why=info))
         part["mom_plan"] = None
+    if not defer_marks:
+        mark_part(part, day, bar, usd)
+    return ev
+
+
+def mark_part(part, day, bar, usd):
     for p in part["positions"]:
         p["last"] = bar(p["tk"])["close"]
         p["last_usd"] = usd(p["last"])
         p["days"] = p.get("days", 0) + (p["buy_day"] != day)
-    return ev

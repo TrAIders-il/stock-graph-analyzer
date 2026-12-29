@@ -154,6 +154,7 @@ class Fill:
     price: float
     commission: float
     ts: float
+    execution_id: str = ""
 
 
 @dataclass(frozen=True)

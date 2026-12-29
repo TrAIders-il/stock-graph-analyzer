@@ -1,7 +1,7 @@
 """Replay — trade a past session bar by bar, with the future hidden.
 
 Pick a historical trading day and the chart animates forward like a live tape:
-09:45 → 15:55, one 5-minute bar at a time. At every step the plot holds only the
+09:30 → 15:55, one 5-minute bar at a time. At every step the plot holds only the
 bars that had actually printed, so a setup has to be judged on what was knowable
 *then*. Play, pause, step, scrub. Trade it yourself, let the bots trade it, or
 both and compare at the close.
@@ -26,7 +26,7 @@ import streamlit as st
 
 import replay_scan_page
 import ui_common
-from stockanalyzer import replay, virtualbook
+from stockanalyzer import costs, replay, virtualbook
 from stockanalyzer.charting import candlestick_figure
 from stockanalyzer.ui import theme
 from stockanalyzer.data.resample import available_intervals, resample_ohlcv
@@ -57,11 +57,11 @@ _BOT_LABELS = {"orb": "Gap-and-Go", "rev": "Reversal at support",
 # Data loading.
 # --------------------------------------------------------------------------- #
 @st.cache_data(show_spinner=False, ttl=60 * 30)
-def _history(ticker: str) -> dict:
+def _history(ticker: str, link=None) -> dict:
     """The ~60 days of intraday bars. Cached because it is the only network cost —
     but note only the RAW frames are cached: the precomputed session is far too
     big to round-trip through cache_data's pickle on every rerun."""
-    return replay.load_history(ticker)
+    return replay.with_references(replay.load_history(ticker), ticker, link)
 
 
 def _reset_session() -> None:
@@ -82,7 +82,8 @@ def _load_session(ticker: str, day: pd.Timestamp, hist: dict) -> None:
 
     sess = replay.precompute_day(hist["i5"], hist["i30"], hist["daily"], day,
                                  hist["prev_close"].get(day), ticker=ticker,
-                                 progress=_tick, sector=hist.get("sector"))
+                                 progress=_tick, sector=hist.get("sector"), ref=hist.get("ref"),
+                                 market_i5=hist.get("market_i5"), market_sign=hist.get("market_sign", 1))
     bar.empty()
     if not sess.bars:
         st.error(f"No usable session bars for {ticker} on {day:%Y-%m-%d}.")
@@ -192,7 +193,10 @@ def _setup_row() -> None:
 
     try:
         with st.spinner(f"Loading {ticker} intraday history…"):
-            hist = _history(ticker)
+            from stockanalyzer import etf_links
+            owner = st.session_state.get("auth_user_id")
+            links = etf_links.load(user_id=owner) if owner else []
+            hist = _history(ticker, next((x for x in links if x.etf == ticker.upper()), None))
     except Exception as exc:
         st.error(f"Couldn't load {ticker}: {exc}")
         return
@@ -657,9 +661,8 @@ def _buy_form(sess, bar, rows) -> None:
 def _position_card(sess, bar, row) -> None:
     ss = st.session_state
     entry = float(row["entry"])
-    init = float(row.get("init_stop") or row["stop"])
-    unreal_r = (bar.close - entry) / (entry - init) if entry > init else 0.0
-    unreal_pct = (bar.close / entry - 1) * 100
+    now = costs.open_pnl(row, bar.close)            # as if closed here, after its costs
+    unreal_r, unreal_pct = now.net_r or 0.0, now.net_usd / row["stake"] * 100
     mfe, mae = replay.excursions(sess, row, ss.rp_i)
 
     with st.container(border=True):
@@ -669,7 +672,7 @@ def _position_card(sess, bar, row) -> None:
         head.markdown(f"**{row['trader']}** · {row['status']} · entry "
                       f"\\${entry:.2f} → stop \\${row['stop']:.2f} / target "
                       f"\\${row['target']:.2f}")
-        head.caption(f"{unreal_r:+.2f}R ({unreal_pct:+.2f}%) · "
+        head.caption(f"{unreal_r:+.2f}R ({unreal_pct:+.2f}%) after costs · "
                      f"MFE {mfe:+.1f}% / MAE {mae:+.1f}% · "
                      f"opened {_bar_clock(sess, row)}")
         if row["trader"] == "me" and act.button(
@@ -747,20 +750,23 @@ def _trade_overlay(fig, sess, row) -> None:
 def _scorecard_tables(sess, card) -> None:
     rows = []
     for r in card["book"]:
+        pnl = costs.booked_pnl(r)
         rows.append({
             "trader": r["trader"], "setup": (r.get("snapshot") or {}).get("setup", "?"),
             "in": _bar_clock(sess, r), "entry": r["entry"],
             "exit": r.get("exit_price"), "why": r.get("close_reason") or r["status"],
             "R": replay.trade_r(r), "P&L %": r.get("pnl_pct"),
             "P&L $": r.get("pnl_usd"),
+            "before costs $": pnl and pnl.gross_usd, "fees $": pnl and pnl.fee_usd,
+            "execution $": pnl and pnl.drag_usd,
         })
     if not rows:
         st.info("Nobody traded this session — neither you nor the bots.")
         return
     st.markdown("#### Every trade")
     st.dataframe(ui_common.pnl_style(pd.DataFrame(rows), pct_cols=["P&L %"],
-                                     usd_cols=["P&L $"], r_cols=["R"],
-                                     price_cols=["entry", "exit"]),
+                                     usd_cols=["P&L $", "before costs $"], r_cols=["R"],
+                                     price_cols=["entry", "exit", "fees $", "execution $"]),
                  use_container_width=True, hide_index=True)
 
     st.markdown("#### You vs the bots")

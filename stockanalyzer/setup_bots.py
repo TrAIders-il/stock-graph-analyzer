@@ -92,7 +92,7 @@ def live_context(frame: pd.DataFrame | None, daily: pd.DataFrame | None,
                  prev_close: float | None, now, market: pd.DataFrame | None = None,
                  market_sign: int = 1, ref_frame: pd.DataFrame | None = None,
                  ref_daily: pd.DataFrame | None = None,
-                 ref_leverage: float | None = None) -> SetupContext | None:
+                 ref_leverage: float | None = None, reference_required=False) -> SetupContext | None:
     """The as-of ``SetupContext`` for ``now`` from live frames, or None when there is
     no completed regular bar today or the tape is too thin (``MIN_COVERAGE``).
     ``ref_*``: the linked underlying's live frame and daily bars, and this ticker's
@@ -109,7 +109,9 @@ def live_context(frame: pd.DataFrame | None, daily: pd.DataFrame | None,
         return None
     slots = int((session.index[-1] - session.index[-1].normalize()
                  - pd.Timedelta(hours=9, minutes=30)) / BAR) + 1
-    if len(session) < MIN_COVERAGE * slots:
+    if (len(session) < MIN_COVERAGE * slots or not session.index.is_unique
+            or not session.index.is_monotonic_increasing or session.index[0].strftime("%H:%M") != "09:30"
+            or now - session.index[-1] >= 2 * BAR):
         return None
     prior = sorted({d for d in dates if d < today})
     prev = _regular(bars[dates == prior[-1]]) if prior else None
@@ -133,7 +135,35 @@ def live_context(frame: pd.DataFrame | None, daily: pd.DataFrame | None,
                    "ref_leverage": float(ref_leverage)}
     return SetupContext(session, prev if prev is not None and len(prev) else None,
                         pre if len(pre) else None, prev_close, dly,
-                        market=mkt, market_sign=market_sign, **ref)
+                        market=mkt, market_sign=(-1 if ref_leverage < 0 else 1)
+                        if ref_leverage is not None else market_sign,
+                        reference_required=reference_required or ref_leverage is not None, **ref)
+
+
+def current_price(quote, now):
+    if quote is None:
+        return None
+    stamp = getattr(quote, "observed_ts", None)
+    if stamp is not None:
+        elapsed = _now_et(now).timestamp() - stamp
+        if not -1 <= elapsed < (300 if getattr(quote, "source", "") == "derived" else 60):
+            return None
+    elif getattr(quote, "source", "") in ("derived", "finnhub"):
+        return None
+    px = getattr(quote, "price", None)
+    return float(px) if px and 0 < float(px) < float("inf") else None
+
+
+def live_fill(dec, ctx, quote, now):
+    """A historical touch is a signal. Only a fresh subsequent quote may fill it."""
+    from .setups.base import executable
+    when = _now_et(now)
+    if not dec.fired or ctx is None or when < ctx.asof + BAR or when >= ctx.asof + 2 * BAR:
+        return None
+    ts = getattr(quote, "observed_ts", None)
+    if ts is not None and ts < (ctx.asof + BAR).timestamp():
+        return None
+    return executable(dec, current_price(quote, when), when)
 
 
 def decisions(ctx: SetupContext | None, opening_range: bool = False) -> list[SetupDecision]:
@@ -198,8 +228,8 @@ def reference(ticker: str, user_id: str, provider=None, clock=None) -> dict:
         link = next((x for x in etf_links.load(user_id=user_id)
                      if x.etf == ticker.upper()), None)
     except Exception:
-        log.warning("no ETF links for %s; it is its own reference", ticker)
-        return {}
+        log.warning("ETF links unavailable for %s", ticker)
+        return {"reference_required": True}
     if link is None or link.underlying == ticker.upper():
         return {}
     now = (clock or time.monotonic)()
@@ -214,7 +244,7 @@ def reference(ticker: str, user_id: str, provider=None, clock=None) -> dict:
         except Exception:
             log.warning("no frames for %s (the underlying of %s); level setups stand aside",
                         link.underlying, ticker)
-            return {}
+            return {"reference_required": True, "ref_leverage": link.leverage}
         memo = (now, frame, daily)
         _REF_MEMO[link.underlying] = memo
     return {"ref_frame": memo[1], "ref_daily": memo[2], "ref_leverage": link.leverage}

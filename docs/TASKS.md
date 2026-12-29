@@ -47,7 +47,7 @@ Ordered from most to least important. Facts were checked against `devel` at `edd
 **Files:** `stockanalyzer/rangereport.py` (`measure`, `MEASURES`), `stockanalyzer/ui/range_reports.py`, `tests/test_rangereport.py`.
 
 **Steps**
-- [x] Add gross result (net + fees) and fee share (fees / gross) to `measure`.
+- [x] Add gross result (net + fees, and the execution cost since 2026-12-29: `docs/accounting.md`) and fee share (fees / gross) to `measure`.
 - [x] Leave the share empty when gross is zero or negative.
 - [x] Show both per strategy and per ticker.
 - [x] Tests for profit, loss and no trades.

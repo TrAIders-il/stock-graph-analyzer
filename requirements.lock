@@ -220,3 +220,8 @@ websockets==16.1.1
     #   yfinance
 yfinance==1.5.1
     # via -r requirements.txt
+exchange-calendars==4.13.4
+korean-lunar-calendar==0.4.0
+pyluach==2.3.0
+toolz==1.2.0
+tzdata==2026.6

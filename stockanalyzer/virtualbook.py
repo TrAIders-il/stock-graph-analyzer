@@ -86,7 +86,8 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
     round-trip fee is too small (``costs.entry_check``) nothing is opened and None is
     returned. The bot is not used up for the day; a later, better entry may pass.
     A person (``HUMAN_TRADERS``) is never refused. Every position carries the fee
-    (``fee_usd``), and its P&L is net of it.
+    (``fee_usd``) and the modeled execution cost (``drag_per_share`` in its snapshot), and
+    its P&L is net of both. Manual positions too: they are simulated fills like a bot's.
 
     ``snapshot`` carries the full decision context — signals, indicators,
     verdict, swing checks, recommendation — stored in normalized DB tables
@@ -95,7 +96,21 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
     """
     now = now or time.time()
     status = "pending" if (kind == "breakout_wait" and trigger) else "open"
-    stake = float(stake) if stake and stake > 0 else STAKE_USD
+    import math
+    if stake is None or not math.isfinite(stake) or stake <= 0:
+        return None
+    stake = round(float(stake), 2)
+    entry, stop, target = (round(float(x), 4) for x in (entry, stop, target))
+    if trader not in HUMAN_TRADERS:
+        if horizon_days == 1:
+            import pandas as pd
+            from . import session
+            stamp = pd.Timestamp(now, unit="s", tz="UTC")
+            if stamp >= session.entry_cutoff(stamp):
+                return None
+    snapshot = {**(snapshot or {}), "execution_version": 2,
+                "drag_per_share": costs.round_trip_cost(entry),
+                "initial_stop": stop, "intent_ts": (snapshot or {}).get("intent_ts", now)}
     if (trader not in HUMAN_TRADERS
             and not costs.entry_check(entry, stop, target, stake).ok):
         return None
@@ -116,8 +131,8 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
         exit_price=None, close_reason=None, closed=None,
         pnl_pct=0.0, pnl_usd=0.0, fee_usd=costs.ACCOUNT_FEE,
     )
-    _REPOSITORY.insert(_owner(user_id), trade, context=snapshot)
-    return trade
+    return _REPOSITORY.insert(_owner(user_id), trade, context=snapshot,
+                              reserve_since=None if trader in HUMAN_TRADERS else _et_day_start(now))
 
 
 def close_position(pid: str, exit_price: float, reason: str = "manual",
@@ -126,22 +141,21 @@ def close_position(pid: str, exit_price: float, reason: str = "manual",
 
 
 def mark(ticker: str, price: float, now: float | None = None,
-         *, user_id: str) -> list[dict]:
+         *, user_id: str, crossed=False) -> list[dict]:
     """Mark a ticker's positions to ``price``: activate pending breakout orders,
     auto-close stop/target hits (stop wins on ambiguity), expire stale trades.
     Returns the positions whose status changed (for toasts)."""
-    return _REPOSITORY.mark(_owner(user_id), ticker, price, now)
+    return _REPOSITORY.mark(_owner(user_id), ticker, price, now, crossed=crossed)
 
 
 def manage(ticker: str, price: float, reports=None, trend_change=None,
            now: float | None = None, *, user_id: str,
-           friday_flat: bool | None = None) -> list[dict]:
+           friday_flat: bool | None = None, only_id=None) -> list[dict]:
     """Run best-practice exit management on this ticker's MANAGED positions
-    (breakeven/trail/trend-test-tighten/weekend-flat). Call before ``mark`` so a
-    freshly-tightened stop can trigger the close on the same tick.
+    (breakeven/trail/trend-test-tighten/weekend-flat). Call after marking the current print.
     ``friday_flat`` overrides the market-calendar check (tests)."""
     return _REPOSITORY.manage(_owner(user_id), ticker, price, reports, trend_change,
-                              now, friday_flat=friday_flat)
+                              now, friday_flat=friday_flat, only_id=only_id)
 
 
 def has_any_open(ticker: str, *, user_id: str) -> bool:
@@ -197,14 +211,13 @@ def _month(ts) -> str:
 
 
 def unrealized_usd(position: dict, price: float | None) -> float | None:
-    """Mark-to-market $ of an OPEN position, after its round-trip fee; None when
-    unpriced or not open.
+    """Mark-to-market $ of an OPEN position as if it were sold now, after its round-trip
+    fee and execution cost; None when unpriced or not open.
 
     Pending (armed) orders hold no shares yet, so they carry no unrealized P&L."""
     if position.get("status") != "open" or not price:
         return None
-    return round((price - position["entry"]) * position["shares"]
-                 - (position.get("fee_usd") or 0.0), 2)
+    return round(costs.open_pnl(position, price).net_usd, 2)
 
 
 def bot_report(positions: list[dict], prices: dict[str, float] | None = None) -> dict:
@@ -212,7 +225,8 @@ def bot_report(positions: list[dict], prices: dict[str, float] | None = None) ->
 
     ``rows``: one per trader with closed results (cancelled excluded from
     win/loss, counted separately), live open/armed counts, unrealized $ on
-    priced open positions and realized + unrealized total.
+    priced open positions and realized + unrealized total. ``gross_usd``, ``fees_usd``
+    and ``drag_usd`` are the parts of ``realized_usd`` (``costs.booked_pnl``).
     ``months``: realized $ per trader per close month (``YYYY-MM``).
     ``unpriced``: open positions with no fresh price (their unrealized is
     unknown, not zero)."""
@@ -239,12 +253,16 @@ def bot_report(positions: list[dict], prices: dict[str, float] | None = None) ->
             else:
                 unreal += u
         agg = _agg(closed)
+        parts = [part for p in closed if (part := costs.booked_pnl(p))]
         last = max((p.get("closed_ts") or 0 for p in closed), default=0)
         rows.append(dict(
             trader=trader, rule=TRADER_RULES.get(trader, "?"),
             closed=agg["n"], wins=agg["wins"], losses=agg["losses"],
             win_rate=agg["win_rate"], avg_pnl_pct=agg["avg_pnl_pct"],
             realized_usd=agg["total_pnl_usd"],
+            gross_usd=round(sum(p.gross_usd for p in parts), 2),
+            fees_usd=round(sum(p.fee_usd for p in parts), 2),
+            drag_usd=round(sum(p.drag_usd or 0.0 for p in parts), 2),
             open=len(live), armed=len(armed), cancelled=cancelled,
             unrealized_usd=round(unreal, 2),
             total_usd=round(agg["total_pnl_usd"] + unreal, 2),

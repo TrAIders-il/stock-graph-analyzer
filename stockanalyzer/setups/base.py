@@ -48,6 +48,7 @@ class SetupContext:
     ref_session: pd.DataFrame | None = None
     ref_daily: pd.DataFrame | None = None
     ref_leverage: float | None = None
+    reference_required: bool = False
 
     @property
     def asof(self) -> pd.Timestamp:
@@ -67,6 +68,24 @@ class SetupDecision:
     filled_intrabar: bool = False
 
 
+def executable(dec: SetupDecision, price: float, when) -> SetupDecision | None:
+    """First observed quote after the signal. No inferred historical limit fills."""
+    from dataclasses import replace
+    from .. import session
+    if not dec.fired or not price or not np.isfinite(price):
+        return None
+    price = round(float(price), 4)
+    if when >= session.entry_cutoff(when):
+        return None
+    if not 0 < dec.stop < price < dec.target:
+        return None
+    # The midpoint is a maximum purchase price, never chase a missed limit.
+    if dec.setup == "silver_bullet" and price > dec.entry:
+        return None
+    return replace(dec, entry=price, rr=(dec.target - price) / (price - dec.stop),
+                   filled_intrabar=False)
+
+
 def no(cfg, setup: str, reason: str) -> SetupDecision:
     return SetupDecision(False, reason, setup, cfg.name)
 
@@ -74,7 +93,8 @@ def no(cfg, setup: str, reason: str) -> SetupDecision:
 def fire(cfg, setup: str, reason: str, entry: float, stop: float, target: float,
          *, filled_intrabar: bool = False) -> SetupDecision:
     """A fired decision, or a refusal when the geometry is degenerate / < MIN_RR."""
-    if stop >= entry:
+    if (not all(np.isfinite(x) for x in (entry, stop, target))
+            or not 0 < round(stop, 4) < round(entry, 4) < round(target, 4)):
         return no(cfg, setup, "degenerate geometry — stop ≥ entry")
     rr = (target - entry) / (entry - stop)
     if rr < MIN_RR - 1e-9:                 # tolerance: an exact 1R target is 1R
@@ -110,7 +130,9 @@ def market_agrees(ctx: SetupContext) -> bool | None:
     if m is None or not len(m):
         return None
     m = m[m.index <= ctx.asof]
-    if not len(m):
+    if (not len(m) or m.index[-1] != ctx.asof or not m.index.is_unique
+            or m.index[0].date() != ctx.asof.date() or m.index[0].strftime("%H:%M") != "09:30"
+            or not float(m["open"].iloc[0]) > 0):
         return None
     move = float(m["close"].iloc[-1]) / float(m["open"].iloc[0]) - 1
     return bool(move * ctx.market_sign > 0)

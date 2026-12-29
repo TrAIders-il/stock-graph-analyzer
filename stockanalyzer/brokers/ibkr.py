@@ -135,10 +135,13 @@ class IBKRBroker:
             if ts < since_ts:
                 continue
             ex = f.execution
+            if self.account_id and getattr(ex, "acctNumber", self.account_id) != self.account_id:
+                continue
             commission = getattr(getattr(f, "commissionReport", None), "commission", 0.0) or 0.0
             out.append(Fill(client_order_id=ex.orderRef or "", symbol=f.contract.symbol,
                             side="buy" if ex.side == "BOT" else "sell", qty=int(ex.shares),
-                            price=float(ex.price), commission=float(commission), ts=ts))
+                            price=float(ex.price), commission=float(commission), ts=ts,
+                            execution_id=str(getattr(ex, "execId", "") or "")))
         return out
 
     # ---- writes ----------------------------------------------------------

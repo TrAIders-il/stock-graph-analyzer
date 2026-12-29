@@ -43,10 +43,11 @@ def test_gap_fill_is_registered():
 def test_gap_fill_reclaim_buys_the_vwap_reclaim_with_a_2r_target():
     [t] = harness.run_day(_hist(_gfr_session()), 1, _gfr())
     stop = 101.1 * (1 - STOP_BUFFER)
-    assert t["t"] == "09:55" and t["entry"] == pytest.approx(102.3)
+    assert t["signal_t"] == "09:55" and t["t"] == "10:00"       # bought at the next open
+    assert t["entry"] == pytest.approx(102.3)
     assert t["stop"] == pytest.approx(stop, abs=1e-4)
     assert t["target"] == pytest.approx(102.3 + 2 * (102.3 - stop), abs=1e-4)
-    assert t["rr"] == 2.0 and t["status"] == "target"
+    assert t["rr"] == pytest.approx(2.0) and t["status"] == "target"
 
 
 def test_gap_fill_reclaim_needs_a_gap():

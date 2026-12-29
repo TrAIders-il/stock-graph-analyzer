@@ -2,6 +2,7 @@
 later than the entry, and the original bots left exactly as they were."""
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from types import SimpleNamespace as NS
 
@@ -206,7 +207,7 @@ def _twin(bot, tier_score):
                                   if base == bot.base else None)
 
 
-def _run_worker(owner, monkeypatch, verdict):
+def _run_worker(owner, monkeypatch, verdict, price=50.0):
     import stockanalyzer.radar_worker as worker
     from tests.test_setup_bots import _done, _hist, _result, _sb_session
     monkeypatch.setattr(worker.swingwatch, "assignment_is_active", lambda *a, **k: True)
@@ -215,8 +216,10 @@ def _run_worker(owner, monkeypatch, verdict):
     dec = SetupDecision(True, "t", "double_bottom", XFADE.base, entry=50.0, stop=1.0, target=99.0,
                         rr=1.0, filled_intrabar=True)
     monkeypatch.setattr(worker.setup_bots, "decisions", lambda _c, **_: [dec])
-    worker.run_setup_bots(owner, "SNXX", _result(hist), asof)
-    worker.run_setup_bots(owner, "SNXX", _result(hist), asof)          # same signal, next scan
+    result = _result(hist)
+    result.quote.price = price
+    worker.run_setup_bots(owner, "SNXX", result, asof)
+    worker.run_setup_bots(owner, "SNXX", result, asof)          # same signal, next scan
     return {r["trader"]: r for r in virtualbook.load(user_id=owner)}
 
 
@@ -234,9 +237,25 @@ def test_a_weak_score_leaves_the_original_alone(owner, monkeypatch):
     assert set(rows) == {XFADE.base} and rows[XFADE.base]["stake"] == 1000
 
 
-def test_worker_opens_the_gap_twin_with_the_managed_exit(owner, monkeypatch):
+def test_the_score_never_changes_the_originals_row(owner, monkeypatch):
+    from stockanalyzer.auth import AuthService
+    other = AuthService().create_user("other", "correct horse battery staple").id
+    weak = _run_worker(owner, monkeypatch, lambda *a, **k: None)[XFADE.base]
+    strong = _run_worker(other, monkeypatch, _twin(XFADE, 90))[XFADE.base]
+    assert {k for k in weak if weak[k] != strong[k]} <= {"id", "user_id"}
+
+
+def test_a_quote_past_the_target_opens_neither(owner, monkeypatch):
+    """The signal's own price is history: only the quote in hand can fill it."""
+    assert _run_worker(owner, monkeypatch, _twin(XFADE, 90), price=99.5) == {}
+
+
+@pytest.mark.parametrize("wall_clock", ["10:10", "16:30"])
+def test_worker_opens_the_gap_twin_with_the_managed_exit(owner, monkeypatch, wall_clock):
     import stockanalyzer.radar_worker as worker
     from tests.test_replay_book import _gap
+    monkeypatch.setattr(virtualbook, "time", NS(time=lambda: _at(wall_clock).timestamp(),
+                                                strftime=time.strftime, localtime=time.localtime))
     monkeypatch.setattr(worker.swingwatch, "assignment_is_active", lambda *a, **k: True)
     monkeypatch.setattr(worker.orb, "gap_and_go_signal", lambda *a, **k: _gap(True))
     monkeypatch.setattr(worker.scored_bots, "live_verdict", _twin(GAP, 40))
@@ -247,6 +266,7 @@ def test_worker_opens_the_gap_twin_with_the_managed_exit(owner, monkeypatch):
     rows = {r["trader"]: r for r in virtualbook.load(user_id=owner)}
     assert set(rows) == {GAP.base, GAP.name}
     assert rows[GAP.name]["stake"] == 1000 and rows[GAP.name]["managed"] == rows[GAP.base]["managed"]
+    assert {r["opened_ts"] for r in rows.values()} == {_at("10:10").timestamp()}
 
 
 # --- replay ---------------------------------------------------------------- #
@@ -256,11 +276,11 @@ def _verdict(bot, score):
 
 def test_replay_opens_both_twins_at_their_stake(tmp_path):
     gap = replace(_bar(0, gap_fired=True), scored=_verdict(GAP, 90))
-    replay.apply_bar(_session([gap]), 0, _ALL_BOTS, _db(tmp_path))
+    replay.apply_bar(_session([gap, _bar(1)]), 1, _ALL_BOTS, _db(tmp_path))
     assert {r["trader"]: r["stake"] for r in replay.load_book(_db(tmp_path))} == {
         GAP.base: 1000, GAP.name: 2000}
     dbl = replace(_with_setup(_bar(0, low=102.0), stop=102.5, intrabar=True), scored=_verdict(XFADE, 50))
-    replay.apply_setups(_session([dbl]), 0, {**_NO_BOTS, "setups": True}, _db(tmp_path, 2))
+    replay.apply_setups(_session([dbl, _bar(1, low=102)]), 1, {**_NO_BOTS, "setups": True}, _db(tmp_path, 2))
     rows = {r["trader"]: r for r in replay.load_book(_db(tmp_path, 2))}
     assert rows[XFADE.name]["stake"] == 1000
     assert {r["close_reason"] for r in rows.values()} == {"stop_hit"}
@@ -269,7 +289,7 @@ def test_replay_opens_both_twins_at_their_stake(tmp_path):
 def test_replay_skips_a_weak_twin_and_the_scan_lists_only_real_entries(tmp_path):
     from stockanalyzer import replay_scan
     weak, strong = (replace(_bar(0, gap_fired=True), scored=_verdict(GAP, s)) for s in (0, 90))
-    replay.apply_bar(_session([weak]), 0, _ALL_BOTS, _db(tmp_path))
+    replay.apply_bar(_session([weak, _bar(1)]), 1, _ALL_BOTS, _db(tmp_path))
     assert [r["trader"] for r in replay.load_book(_db(tmp_path))] == [GAP.base]
     assert [b for _, b, _ in replay_scan.bar_signals(weak)] == [GAP.base]
     assert ("orb", GAP.name, 104.0) in replay_scan.bar_signals(strong)

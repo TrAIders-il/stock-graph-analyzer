@@ -162,7 +162,7 @@ def test_disabled_user_is_revalidated_at_worker_write_boundary(monkeypatch):
     assert report == worker.ProcessReport(None, False, 0, 0)
 
 
-def test_open_position_only_swallows_integrity_errors(monkeypatch):
+def test_open_position_only_swallows_integrity_errors(db, monkeypatch):
     import pytest
     import stockanalyzer.radar_worker as worker
 
@@ -263,6 +263,53 @@ def test_worker_write_phase_rolls_back_notice_and_paper_when_later_write_fails(d
 
     assert swingwatch.get_notice_level("AAPL", user_id=owner.id) == 0
     assert PaperTradeRepository().list(owner.id) == []
+
+
+def test_a_failed_later_write_rolls_back_entries_but_keeps_the_protective_exit(db, monkeypatch):
+    """Notice, paper trade and a bot's entry are one unit. The stop closed before them is not."""
+    import stockanalyzer.radar_worker as worker
+    from stockanalyzer import virtualbook
+
+    owner = AuthService().create_user("owner", "correct horse battery staple")
+    swingwatch.add("AAPL", user_id=owner.id)
+    held = virtualbook.open_position(
+        ticker="AAPL", trader="bot-GO", entry=110.0, stop=105.0, target=130.0,
+        horizon_days=3, user_id=owner.id)
+    plan = NS(
+        score=70, score_label="good", kind="immediate", setup="momentum",
+        entry=100.0, stop=95.0, target1=110.0, rr=2.0, trigger=None,
+        guidance="buy", actionable=True,
+    )
+    result = NS(reports={}, quote=NS(price=101.0))
+    monkeypatch.setattr(worker, "build_radar_plan", lambda _result: plan)
+    monkeypatch.setattr(worker, "opening_range", lambda *_args: None)
+    monkeypatch.setattr(worker, "run_automatic_bots", lambda user_id, ticker, *_args: [
+        worker._open_position(user_id, ticker=ticker, trader="bot-70", entry=101.0, stop=95.0,
+                              target=115.0, horizon_days=3)])
+    monkeypatch.setattr(worker, "run_reversal_bots", lambda *_args: [])
+    written = []
+
+    def fail_after_the_writes(user_id, *_args):
+        written.append({t["trader"]: t["status"] for t in virtualbook.load(user_id=user_id)})
+        raise RuntimeError("later write failed")
+
+    monkeypatch.setattr(worker, "run_setup_bots", fail_after_the_writes)
+    asof = datetime(2026, 7, 22, 14, 0, tzinfo=timezone.utc)
+    with pytest.raises(RuntimeError, match="later write failed"):
+        worker.process_analysis(owner.id, "AAPL", result, asof)
+
+    assert written == [{"bot-GO": "closed", "bot-70": "open"}]     # the entry had been written
+    assert swingwatch.get_notice_level("AAPL", user_id=owner.id) == 0
+    assert PaperTradeRepository().list(owner.id) == []
+    [row] = virtualbook.load(user_id=owner.id)
+    assert (row["id"], row["status"], row["close_reason"]) == (held["id"], "closed", "stop_hit")
+
+    # Without the failure the same call writes all three, so the check above can fail.
+    monkeypatch.setattr(worker, "run_setup_bots", lambda *_args: [])
+    worker.process_analysis(owner.id, "AAPL", result, asof)
+    assert swingwatch.get_notice_level("AAPL", user_id=owner.id) > 0
+    assert len(PaperTradeRepository().list(owner.id)) == 1
+    assert {t["trader"] for t in virtualbook.load(user_id=owner.id)} == {"bot-GO", "bot-70"}
 
 
 def test_worker_heartbeat_reports_stale_or_missing_process(tmp_path):

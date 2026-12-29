@@ -30,7 +30,7 @@ from stockanalyzer.analysis import asof
 from stockanalyzer.setups import SETUPS, orb, reversal
 from stockanalyzer.setups.base import SetupContext, SetupDecision
 from stockanalyzer.analysis.daycard import DayCard, build_day_card
-from stockanalyzer.data.market_session import regular_bars
+from stockanalyzer.data.market_session import regular_bars, last_bar_clock
 from stockanalyzer.data.schema import Timeframe, validate_ohlcv
 from stockanalyzer.db.sandbox import sandbox_book
 from stockanalyzer.explain import snapshot
@@ -41,7 +41,7 @@ from stockanalyzer.verdict.aggregate import build_verdict
 
 # Replay window: the opening range is complete at 09:45, and 15:55 is the last
 # bar that can still be traded before the close.
-REPLAY_START, REPLAY_END = "09:45", "15:55"
+REPLAY_START, REPLAY_END = "09:30", "15:55"
 
 # Setups that are momentum plays — a mean-reversion/value veto on one of these is a
 # "contradiction" (the thing the setup-isolation bypass would target).
@@ -222,6 +222,23 @@ def load_history(ticker: str, provider=None, period: str = INTRADAY_PERIOD) -> d
             "prev_close": prev_close, "sector": _sector_legs(ticker, provider, period)}
 
 
+def with_references(hist, ticker, link=None):
+    """Attach synchronized inputs to a replay without mutating cached raw histories."""
+    from .etf_links import detect
+    from .setups import harness
+    from .data.providers import get_provider
+    h = dict(hist)
+    h["market_i5"] = hist["i5"] if ticker == "QQQ" else yf_intraday("QQQ", "5m", INTRADAY_PERIOD)
+    link = link or detect(ticker)
+    h["market_sign"] = link.sign if link else harness.fund_sign(ticker)
+    if link:
+        h["ref"] = harness.load_ref(ticker, {ticker: (link.underlying, link.leverage)})
+        if h["ref"].get("missing"):
+            raise ValueError(f"missing reference for {ticker}")
+        h["ref"]["sector"] = _sector_legs(link.underlying, get_provider(), INTRADAY_PERIOD)
+    return h
+
+
 def _sector_legs(ticker: str, provider, period: str) -> dict:
     """{benchmark: (5-minute bars, daily bars)} for the scored bots. A leg that can't be
     fetched is left out: the sector then reads 0 points and says "missing"."""
@@ -326,14 +343,20 @@ def armed_swing_bots(bar: "ReplayBar") -> tuple[str, ...]:
 
 def judge_intraday(rest, entry, stop, target, rr_floor) -> tuple[str, float]:
     """Stop-first conservative judging over the remaining bars; EOD close otherwise."""
-    for _, row in rest.iterrows():
+    for stamp, row in rest.iterrows():
+        opening = float(row.get("open", entry))
+        if opening >= target:
+            return "target", (target - entry) / (entry - stop)
+        if isinstance(stamp, pd.Timestamp) and stamp.strftime("%H:%M") == last_bar_clock(stamp):
+            px = min(opening, stop) if opening <= stop else opening
+            return ("stop" if opening <= stop else "eod"), (px - entry) / (entry - stop)
         if float(row["low"]) <= stop:
-            return "stop", -1.0
+            return "stop", (min(stop, opening) - entry) / (entry - stop)
         if float(row["high"]) >= target:
-            return "target", rr_floor
+            return "target", (target - entry) / (entry - stop)
     if len(rest):
         r = (float(rest["close"].iloc[-1]) - entry) / (entry - stop)
-        return "eod", round(r, 2)
+        return "eod", r
     return "open", 0.0
 
 
@@ -359,7 +382,7 @@ def _eval_bar(i, t, row, reports, orange, prev_close, plan=None) -> ReplayBar | 
     d1 = reports.get(Timeframe.D1)
     idf = d1.df if d1 is not None else None
     card = build_day_card(reports, price)
-    gap = orb.gap_and_go_signal(orange, idf, price, t)
+    gap = orb.gap_and_go_signal(orange if t.strftime("%H:%M") >= "09:45" else None, idf, price, t)
     trend = asof.higher_trend(reports)
     revs = tuple(reversal.reversal_signal(card, idf, price, trend, prev_close, t, cfg)
                  for cfg in reversal.REVERSAL_VARIANTS)
@@ -399,15 +422,14 @@ def live_bar(reports, price, now, orange: dict | None, prev_close, plan) -> Repl
 
 
 def _setup_reads(i5, daily_y1, day, prev_close, sess_full, bars: list,
-                 market_i5=None, market_sign: int = 1) -> list:
+                 market_i5=None, market_sign: int = 1, ref=None) -> list:
     """Every setups/ variant's read at each replay bar, built from the same as-of
     context the setups harness uses (session so far, the previous session, today's
     pre-market, daily bars before today, the market proxy), so a replayed setup trade
     matches the harness's. Live bots build the same context from the radar's frames
     in ``stockanalyzer.setup_bots``."""
-    from stockanalyzer.setups.harness import (enough_bars,  # harness imports replay
-                                              history_before, market_day)
-    if not SETUPS or not bars or not enough_bars(sess_full, day):
+    from .setups.harness import history_before, market_day, ref_day, valid_prefix
+    if not SETUPS or not bars:
         return bars
     variants = [(m, cfg) for m in SETUPS.values() for cfg in m.VARIANTS]
     allday = asof.day_bars(i5, day)
@@ -419,9 +441,18 @@ def _setup_reads(i5, daily_y1, day, prev_close, sess_full, bars: list,
            if daily_y1 is not None else None)
     history = history_before(i5, tdays, tdays.index(day)) if day in tdays else None
     mkt = market_day(market_i5, day)
+    linked = ref_day(ref, day)
     out = []
     for b in bars:
-        ctx = SetupContext(sess_full[sess_full.index <= b.t], prev, pre, prev_close, dly,
+        prefix = sess_full[sess_full.index <= b.t]
+        if not valid_prefix(prefix):
+            out.append(b)
+            continue
+        ctx = SetupContext(prefix, prev, pre, prev_close, dly,
+                           reference_required=bool(ref),
+                           ref_session=linked[0].loc[:b.t] if linked else None,
+                           ref_daily=linked[1] if linked else None,
+                           ref_leverage=linked[2] if linked else None,
                            history=history,
                            market=None if mkt is None else mkt[mkt.index <= b.t],
                            market_sign=market_sign)
@@ -432,8 +463,8 @@ def _setup_reads(i5, daily_y1, day, prev_close, sess_full, bars: list,
 
 def precompute_day(i5, i30, daily, day, prev_close, ticker: str = "",
                    progress=None, market_i5=None, market_sign: int = 1,
-                   sector: dict | None = None) -> ReplaySession:
-    """Walk 09:45 → 15:55 and freeze every bar's decision.
+                   sector: dict | None = None, ref=None) -> ReplaySession:
+    """Walk 09:30 → 15:55 and freeze every bar's decision.
 
     ``progress`` is an optional ``callable(done, total)`` so a UI can show a bar;
     this is ~120 ms per bar (five ``analyze_timeframe`` calls), so a session takes
@@ -447,17 +478,13 @@ def precompute_day(i5, i30, daily, day, prev_close, ticker: str = "",
 
     window = sess_full.between_time(REPLAY_START, REPLAY_END)
     orange = None
-    if len(window):
-        # The 09:30–09:45 range is complete by the first replay bar, so this reads
-        # only the past — no need for the backtest's forced-timestamp workaround.
-        first = window.index[0]
-        orange = orb.opening_range(asof.asof_intraday(i5, first, days=2),
-                                   prev_close, first)
 
     bars: list[ReplayBar] = []
     total = len(window)
     for n, (t, row) in enumerate(window.iterrows()):
         reports = asof.asof_reports(i5, i30, daily, day, t)
+        if orange is None and t.strftime("%H:%M") >= "09:45":
+            orange = orb.opening_range(asof.asof_intraday(i5, t, days=2), prev_close, t)
         bar = _eval_bar(len(bars), t, row, reports, orange, prev_close)
         if bar is not None:
             bars.append(bar)
@@ -465,8 +492,8 @@ def precompute_day(i5, i30, daily, day, prev_close, ticker: str = "",
             progress(n + 1, total)
 
     bars = _setup_reads(i5, daily.get(Timeframe.Y1), day, prev_close, sess_full, bars,
-                        market_i5=market_i5, market_sign=market_sign)
-    bars = [replace(b, scored=scored_bots.replay_verdicts(b, ticker, i5, i30, daily, sector))
+                        market_i5=market_i5, market_sign=market_sign, ref=ref)
+    bars = [replace(b, scored=scored_bots.replay_verdicts(b, ticker, i5, i30, daily, sector, ref))
             for b in bars]
     fired = tuple(b.i for b in bars if b.bots.any_fired)
     return ReplaySession(ticker=ticker, day=day, prev_close=prev_close,
@@ -546,42 +573,47 @@ def _twin(bar: ReplayBar, base: str):
 
 
 def apply_bar(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict]:
-    """Advance the book by one bar: manage → mark → auto-place.
-
-    Order is not negotiable. ``manage`` runs before ``mark`` so a stop tightened on
-    this bar can close on it (the live radar enforces the same). Marking walks
-    low → high → close, which makes an ambiguous bar resolve stop-first — the
-    conservative reading, and it reuses the live book's own fill logic
-    (``TradeRepository.mark``) rather than inventing a second judge.
-
-    Auto-placement happens *after* marking, so a position opened here is never
-    judged against the bar it was opened on.
-    """
-    bar = sess.bars[i]
-    tk, ts = sess.ticker, bar.epoch
-    reports = {Timeframe.D1: bar.d1} if bar.d1 is not None else None
-    events: list[dict] = []
-
+    """Use only prior signals at the open. Process gaps, then the candle, then manage."""
+    fill = sess.bars[i]
+    tk, ts = sess.ticker, fill.epoch
+    events = []
     with book(db) as owner:
-        virtualbook.manage(tk, bar.close, reports,
-                           bar.d1.trend_change if bar.d1 is not None else None,
-                           now=ts, user_id=owner)
-        for px in (bar.low, bar.high, bar.close):
-            for changed in virtualbook.mark(tk, px, now=ts, user_id=owner):
-                events.append({"bar": i, "t": bar.clock, "kind": "mark", "row": changed})
+        # Gaps through a working stop trade at the opening print.
+        for changed in virtualbook.mark(tk, fill.open, now=ts, user_id=owner):
+            events.append({"bar": i, "t": fill.clock, "kind": "mark", "row": changed})
+    if fill.clock == last_bar_clock(fill.t):
+        return events
+    if i and fill.epoch - sess.bars[i-1].epoch == 300:
+        events.extend(_place_previous(sess, i, bots, db))
+    with book(db) as owner:
+        for px in (fill.low, fill.high, fill.close):
+            for changed in virtualbook.mark(tk, px, now=ts, user_id=owner, crossed=True):
+                events.append({"bar": i, "t": fill.clock, "kind": "mark", "row": changed})
+        reports = {Timeframe.D1: fill.d1} if fill.d1 is not None else None
+        changed = virtualbook.manage(tk, fill.close, reports,
+                                     fill.d1.trend_change if fill.d1 is not None else None,
+                                     now=ts + 300, user_id=owner)
+        for row in changed:
+            events.append({"bar": i, "t": fill.clock, "kind": "manage", "row": row})
+    return events
 
+
+def _place_previous(sess, i, bots, db):
+    fill, tk = sess.bars[i], sess.ticker
+    bar = replace(sess.bars[i-1], epoch=fill.epoch, t=fill.t)
+    events = []
     if bots.get("orb") and bar.bots.orb.fired:
         g = bar.bots.orb
         snap = snapshot.gap_snapshot(sess.orange.as_dict(), g.rvol,
                                      g.entry, g.stop, g.target)
         for trader, managed in GAP_BOTS:
-            row = _open(trader, tk, bar, db, entry=g.entry, stop=g.stop,
+            row = _open(trader, tk, bar, db, entry=fill.open, stop=g.stop,
                         target=g.target, snap=snap, managed=managed,
                         entry_rvol=g.rvol)
             if row:
                 events.append({"bar": i, "t": bar.clock, "kind": "open", "row": row})
                 twin = _twin(bar, trader)
-                row = twin and _open(twin.bot.name, tk, bar, db, entry=g.entry, stop=g.stop,
+                row = twin and _open(twin.bot.name, tk, bar, db, entry=fill.open, stop=g.stop,
                                      target=g.target, snap=twin.snapshot(snap), managed=managed,
                                      entry_rvol=g.rvol, stake=twin.stake)
                 if row:
@@ -589,7 +621,7 @@ def apply_bar(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict]:
 
     if bots.get("rev"):
         for dec in bar.bots.fired_reversals:
-            row = _open(dec.variant, tk, bar, db, entry=dec.entry, stop=dec.stop,
+            row = _open(dec.variant, tk, bar, db, entry=fill.open, stop=dec.stop,
                         target=dec.target, snap=snapshot.reversal_snapshot(dec))
             if row:
                 events.append({"bar": i, "t": bar.clock, "kind": "open", "row": row})
@@ -601,7 +633,7 @@ def apply_bar(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict]:
         for trader, fires in SWING_BOTS:
             if not fires(bar):
                 continue
-            row = _open(trader, tk, bar, db, entry=bar.entry, stop=bar.stop,
+            row = _open(trader, tk, bar, db, entry=fill.open, stop=bar.stop,
                         target=bar.target, snap=bar.snapshot, kind=bar.kind,
                         trigger=bar.trigger, horizon_days=3)
             if row:
@@ -611,36 +643,41 @@ def apply_bar(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict]:
 
 
 def apply_setups(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict]:
-    """Open the setups that fired on bar ``i``; call it right after ``apply_bar``.
-
-    Kept apart so ``apply_bar``, the replay's copy of live bot execution, is
-    untouched by setups no live bot trades. A setup's resting order that filled
-    inside this bar and whose stop the bar also reached is closed at the stop now:
-    stop-first, the way the setups harness judges the fill bar. Only that position
-    is touched, never another bot's.
-    """
+    """Process signals after the completed bar. No retroactive midpoint fills."""
+    from . import setup_bots
+    from .setups.base import executable
     bar, events = sess.bars[i], []
-    if not bots.get("setups"):
+    if not bots.get("setups") or not i or bar.epoch - sess.bars[i-1].epoch != 300:
         return events
-    from stockanalyzer import setup_bots
-    for dec in bar.bots.fired_setups:
-        snap = {"setup": dec.setup, "reason": dec.reason, "fill_bar": bar.t.isoformat()}
+    prior = sess.bars[i-1]
+    for signal in prior.bots.fired_setups:
+        dec = executable(signal, bar.open, bar.t)
+        if dec is None:
+            continue
+        snap = {"setup": dec.setup, "reason": dec.reason, "fill_bar": bar.t.isoformat(),
+                "signal_bar": prior.t.isoformat(), "planned_entry": signal.entry}
         kw = dict(entry=dec.entry, stop=dec.stop, target=dec.target,
                   managed=setup_bots.is_managed(dec))
         row = _open(dec.variant, sess.ticker, bar, db, snap=snap, **kw)
         if not row:
             continue
-        twin = _twin(bar, dec.variant)
+        twin = _twin(prior, dec.variant)
         rows = [row, twin and _open(twin.bot.name, sess.ticker, bar, db, stake=twin.stake,
                                     snap=twin.snapshot(snap), **kw)]
         for row in filter(None, rows):
             events.append({"bar": i, "t": bar.clock, "kind": "open", "row": row})
-            if dec.filled_intrabar and bar.low <= dec.stop:
+            if bar.low <= dec.stop or bar.high >= dec.target:
+                stopped = bar.low <= dec.stop
                 with book(db) as owner:
-                    closed = virtualbook.close_position(row["id"], dec.stop, "stop_hit",
+                    closed = virtualbook.close_position(row["id"], dec.stop if stopped else dec.target,
+                                                        "stop_hit" if stopped else "target_hit",
                                                         now=bar.epoch, user_id=owner)
                 if closed:
                     events.append({"bar": i, "t": bar.clock, "kind": "mark", "row": closed})
+            elif kw["managed"] and bar.d1 is not None:
+                with book(db) as owner:
+                    virtualbook.manage(sess.ticker, bar.close, {Timeframe.D1: bar.d1},
+                                       now=bar.epoch + 300, user_id=owner, only_id=row["id"])
     return events
 
 
@@ -655,7 +692,7 @@ def force_flat(sess: ReplaySession, db: Path, reason: str = "eod") -> list[dict]
         for row in virtualbook.load(user_id=owner):
             if row.get("status") in ("open", "pending"):
                 out = virtualbook.close_position(row["id"], last.close, reason=reason,
-                                                 now=last.epoch, user_id=owner)
+                                                 now=last.epoch + 300, user_id=owner)
                 if out:
                     closed.append(out)
     return closed
@@ -665,15 +702,19 @@ def force_flat(sess: ReplaySession, db: Path, reason: str = "eod") -> list[dict]
 # Scoring the session.
 # --------------------------------------------------------------------------- #
 def trade_r(row: dict) -> float | None:
-    """Realized R, measured against the ORIGINAL stop.
+    """Realized R after all booked costs, measured against the ORIGINAL stop.
 
     Using ``init_stop`` rather than ``stop`` is what keeps a trailed exit honest:
-    a stop moved to breakeven would otherwise report an infinite R.
+    a stop moved to breakeven would otherwise report an infinite R. A row without a
+    size (no dollars to charge) gives the R of its price move.
     """
     entry, init = row.get("entry"), row.get("init_stop") or row.get("stop")
     exit_px = row.get("exit_price")
     if not entry or not init or exit_px is None or entry <= init:
         return None
+    if row.get("shares"):
+        from . import costs
+        return costs.booked_pnl(row).net_r
     return round((float(exit_px) - float(entry)) / (float(entry) - float(init)), 2)
 
 
@@ -688,7 +729,8 @@ def excursions(sess: ReplaySession, row: dict, upto: int) -> tuple[float, float]
     start = row.get("activated_ts") or row.get("opened_ts")
     if not entry or start is None:
         return 0.0, 0.0
-    held = [b for b in sess.bars[:upto + 1] if b.epoch >= float(start)]
+    held = [b for b in sess.bars[:upto + 1] if b.epoch >= float(start)
+            and (row.get("closed_ts") is None or b.epoch < row["closed_ts"])]
     if not held:
         return 0.0, 0.0
     return (round(max(b.high for b in held) / entry - 1, 4) * 100,
@@ -736,7 +778,14 @@ def missed_signals(sess: ReplaySession, db: Path) -> list[dict]:
             if entry is None or any(abs(entry - e) < 0.01 for e in taken):
                 continue
             rest = sess.session_full[sess.session_full.index > bar.t]
-            status, r = judge_intraday(rest, entry, stop, target, rr or 2.0)
+            from . import costs
+            if rest.empty or rest.index[0] != bar.t + pd.Timedelta(minutes=5):
+                continue
+            entry = float(rest.open.iloc[0])
+            if not costs.entry_check(entry, stop, target).ok:
+                continue
+            status, gross = judge_intraday(rest, entry, stop, target, rr or 2.0)
+            r = costs.net_r(entry, stop, gross)
             out.append({"bar": i, "t": bar.clock, "name": name, "entry": entry,
                         "stop": stop, "target": target, "status": status, "r": r})
     return out

@@ -131,10 +131,11 @@ def _support_confidence(card: DayCard, support: float | None, band: float) -> in
     mapped levels + a volume battle-zone node + the session low. Higher = stronger."""
     if support is None:
         return 0
-    conf = sum(1 for s in (card.supports or []) if abs(s - support) <= band)
-    conf += sum(1 for bz in (card.battle_zones or []) if abs(bz.price - support) <= band)
-    if card.session_low is not None and abs(card.session_low - support) <= band:
-        conf += 1
+    levels = set(card.supports or [])
+    if card.session_low is not None:
+        levels.add(card.session_low)
+    conf = sum(abs(s - support) <= band for s in levels)
+    conf += sum(abs(p - support) <= band for p in {bz.price for bz in card.battle_zones or []})
     return conf
 
 

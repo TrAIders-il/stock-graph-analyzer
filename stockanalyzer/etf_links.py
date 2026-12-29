@@ -185,7 +185,7 @@ def blocked_trades(trades: list[dict], links: list[EtfLink]) -> list[int]:
     trade holds nothing. Returns the refused indices."""
     held: list[tuple[str, str, str]] = []           # (trader, ticker, out)
     refused = []
-    for i in sorted(range(len(trades)), key=lambda k: (trades[k]["in"], k)):
+    for i in sorted(range(len(trades)), key=lambda k: (trades[k]["in"], trades[k]["ticker"], k)):
         t = trades[i]
         mine = [tk for trader, tk, out in held if trader == t["trader"] and out > t["in"]]
         if related_held(links, t["ticker"], mine):

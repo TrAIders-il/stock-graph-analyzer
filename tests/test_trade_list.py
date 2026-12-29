@@ -11,14 +11,18 @@ from tests.test_rangereport import CLOSES, FRI, MON, TUE, at, book, et, trade  #
 from tests.test_tradequality import bars
 
 
-def test_net_profit_is_after_fees_and_out_of_the_money_put_in(book):  # noqa: F811
+def test_net_profit_is_after_costs_and_out_of_the_money_put_in(book):  # noqa: F811
     rows = rr.load(MON, FRI, user_id=book).rows
     line = trade_list.net(rows)
-    assert line == {"closed": 4, "won": 3, "usd": 130.0, "pct": 3.25, "invested": 4000.0, "fees": 20.0}
+    assert line == {"closed": 4, "won": 3, "usd": 126.0, "pct": 3.15, "invested": 4000.0, "fees": 20.0,
+                    "drag": 4.0, "older": 0}
     total = rr.measure(rows, rr.load(MON, FRI, user_id=book).ledger)
-    assert (total["net_usd"], total["net_pct"], total["net_fees_usd"]) == (130.0, 3.25, 20.0)
+    assert (total["net_usd"], total["net_pct"], total["net_fees_usd"], total["net_drag_usd"]) == (
+        126.0, 3.15, 20.0, 4.0)
     table = trade_list.table(rows).set_index("ticker")
-    assert table.loc["CCC", "net profit $"] == -55 and table.loc["CCC", "net %"] == -5.5
+    assert table.loc["CCC", "net profit $"] == -56 and table.loc["CCC", "net %"] == -5.6
+    assert tuple(table.loc["CCC", ["before costs $", "fees $", "execution $", "costs in net"]]) == (
+        -50, 5, 1, "fee + execution")
     assert table.loc["CCC", "result"] == "lost" and table.loc["AAA", "result"] == "won"
     assert table.iloc[0].name == "HLD" and table.iloc[0]["result"] == "open"      # still held first
 
@@ -32,9 +36,9 @@ def test_one_trade_as_it_stands_now(book, monkeypatch):  # noqa: F811
     monkeypatch.setattr(rr, "last_finished_session", lambda: FRI)
     rows = rr.load(MON, FRI, user_id=book).rows.set_index("ticker")
     held = rr.one(rows.loc["HLD", "id"], user_id=book)
-    assert held["closed"] is None and held["price"] == CLOSES[FRI]["HLD"] and held["pnl_usd"] == 27.5
+    assert held["closed"] is None and held["price"] == CLOSES[FRI]["HLD"] and held["pnl_usd"] == 27
     sold = rr.one(rows.loc["AAA", "id"], user_id=book)
-    assert (sold["pnl_usd"], sold["pnl_pct"], sold["reason"]) == (75.0, 7.5, "target_hit")
+    assert (sold["pnl_usd"], sold["pnl_pct"], sold["reason"]) == (74.0, 7.4, "target_hit")
     assert rr.one(sold["id"], user_id="someone-else") is None
 
 
@@ -77,7 +81,7 @@ def test_a_click_opens_the_trade_and_then_the_simulator(owner, monkeypatch, sect
     app.run(timeout=60)
     assert not app.exception, app.exception
     shown = [(m.label, m.value) for m in app.metric]
-    assert ("Net profit", "$15.00") in shown and ("Net %", "+1.50%") in shown
+    assert ("Net profit", "$14.00") in shown and ("Net %", "+1.40%") in shown
     assert "tl_open" not in app.session_state                       # it opens once
     next(b for b in app.button if b.label == "Watch in the simulator").click().run(timeout=60)
     assert not app.exception, app.exception

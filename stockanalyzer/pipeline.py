@@ -101,7 +101,9 @@ def _fallback_quote(reports: dict[Timeframe, TimeframeReport]) -> Quote | None:
     if price is None:
         return None
     return Quote(float(price), regular_close=reg_close if reg_close is not None else float(price),
-                 prev_close=prev_close, source="derived")
+                 prev_close=prev_close, source="derived",
+                 observed_ts=(intraday.df.index[-1].timestamp()
+                              if intraday is not None and len(intraday.df) else None))
 
 
 PREFETCH_WORKERS = 8

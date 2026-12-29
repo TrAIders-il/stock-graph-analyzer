@@ -103,8 +103,8 @@ def test_inverse_etf_fades_the_underlying_high_at_the_open():
     etf.iloc[0, :4] = [9.00, 9.30, 8.97, 9.18]
     k, d = _first(etf, None, ref_session=ref, ref_daily=daily, ref_leverage=-2.0)
     assert k == 0
-    assert d.entry == pytest.approx(9.00, abs=1e-4)
-    assert d.stop == pytest.approx(9.0 * (1 - 2 * (135.0 * 1.02 / 134.45 - 1)), abs=1e-4)
+    assert d.entry == pytest.approx(9.18, abs=1e-4)
+    assert d.stop == pytest.approx(9.18 * (1 - 2 * (135.0 * 1.02 / 133.19 - 1)), abs=1e-4)
     assert "52-week high 134.57" in d.reason
 
 
@@ -186,7 +186,7 @@ def test_harness_uses_the_setups_own_judge():
     hist = {"i5": pd.concat([_bars(PREV, 123.0), s]), "daily": daily,
             "days": [pd.Timestamp(PREV), pd.Timestamp(DAY)]}
     trades = harness.run_day(hist, 1, [(level_fade, S2)])
-    assert [t["status"] for t in trades] == ["eod"] and trades[0]["t"] == "10:20"
+    assert [t["status"] for t in trades] == ["eod"] and trades[0]["t"] == "10:25"
 
 
 # ── live path ──────────────────────────────────────────────────────────────── #

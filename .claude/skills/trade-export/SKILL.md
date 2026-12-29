@@ -29,10 +29,11 @@ Files (newest first, every stored field kept, the app's columns first):
 |---|---|---|
 | `swing_journal.json/.csv` | paper-trade journal (radar propositions) | date, ticker, level, score, kind, setup, entry, stop, target, rr, status, result_pct |
 | `bot_positions.json/.csv` | open + pending virtual positions | ticker, trader, status, opened_ts, stake, entry, stop, target, trigger |
-| `bot_history.json/.csv` | closed virtual trades | closed_ts, ticker, trader, close_reason, stake, entry, exit_price, pnl_pct, pnl_usd, score, setup (+ mfe_pct, mae_pct, snapshot…) |
+| `bot_history.json/.csv` | closed virtual trades | closed_ts, ticker, trader, close_reason, stake, entry, exit_price, pnl_pct, pnl_usd (net), gross_usd, fee_usd, drag_usd, net_r, cost_basis, score, setup (+ mfe_pct, mae_pct, snapshot…) |
 | `all.json` | all three + counts + export time | |
 
-Timestamps are ISO-8601 UTC. Unrealized P&L is **not** in the export (it needs a
+`pnl_usd = gross_usd - fee_usd - drag_usd`. An empty `drag_usd` is an unknown cost, not zero: the trade
+is older than that cost (`docs/accounting.md`). Timestamps are ISO-8601 UTC. Unrealized P&L is **not** in the export (it needs a
 live price); compute it from `bot_positions` if asked.
 
 For **one day** (what each bot and ticker opened, closed and still held, with closing

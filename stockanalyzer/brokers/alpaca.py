@@ -140,6 +140,8 @@ class AlpacaBroker:
         orders = self._call(self._client().get_orders,
                             filter=lib.GetOrdersRequest(status=lib.QueryOrderStatus.CLOSED,
                                                         after=after, nested=True))
+        if len(orders) >= 50:
+            raise BrokerError("broker history may be truncated, reconcile executions")
         out = []
         for o in orders:
             for st, raw in self._flat_raw(o):
@@ -147,7 +149,7 @@ class AlpacaBroker:
                     ts = getattr(raw, "filled_at", None)
                     out.append(Fill(client_order_id=st.client_order_id, symbol=st.symbol,
                                     side=st.side, qty=st.filled_qty, price=st.avg_fill_price,
-                                    commission=0.0,
+                                    commission=0.0, execution_id=str(getattr(raw, "id", "") or ""),
                                     ts=ts.timestamp() if ts else float(since_ts)))
         return out
 

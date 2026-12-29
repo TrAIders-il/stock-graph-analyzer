@@ -1338,3 +1338,29 @@ book identical (+2.40 R); `xfade-early-1r` adds 30 trades / 22 days, 63% wins, +
 trade after the fee. Same period as the screen above, so it is not a second confirmation.
 
 **How we'll know:** H23's row.
+
+---
+
+### 2026-12-29 — Gate measurement review on 64ef514
+
+Local research candidate. Repair the forming 30-minute bar from known five-minute
+prints. Reprice simulated fills with the original stop, actual share count,
+round-trip broker fee and execution estimate. Preserve native and modeled results
+separately. Compare paired dollars per session including quiet dates, report signed
+ETF groups and require review for missing evidence or declines hidden by trimming.
+Use --history full --all-days for broad comparisons. A regression pass does not
+authorize trading. No live entry thresholds, broker wiring or bot switches changed.
+
+The prior early double-bottom screen reproduced +$0.63 per $1,000 trade after
+commission, falling to -$0.42 after execution drag. The same dates are not a
+holdout. Corrected measurement needs fresh prospective data, aligned ETF references
+and executable fills before making any promotion claim. Keep H20, H21 and H23 open
+under their existing dates. See docs/bot-audit-64ef514/README.md.
+
+**Same day, accounting (no decision change).** Net profit now means the same thing everywhere:
+raw fills, less the fee, less the modeled spread and slippage, each once (`docs/accounting.md`).
+Reports had been calling "net + fee" the result before costs, which hid the drag inside it.
+`analyze.py` added $0.02 back to exits that never had it taken off, and its net R left the fee
+out. Its cost table is now an explicit normalized comparison beside the booked dollars.
+Trades booked earlier keep their P&L. Their net has paid fewer costs, so never read an older
+bot's booked average against a newer one's: compare the normalized columns.

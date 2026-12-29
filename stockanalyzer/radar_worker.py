@@ -295,7 +295,7 @@ def _open_position(user_id: str, **kwargs) -> dict | None:
     trader = kwargs["trader"]
     if not swingwatch.assignment_is_active(ticker, user_id=user_id):
         return None
-    if virtualbook.has_open(ticker, trader, user_id=user_id):
+    if virtualbook.has_open(ticker, trader, user_id=user_id, now=kwargs.get("now")):
         return None
     with transaction_scope(join_existing=True) as session:
         try:
@@ -365,6 +365,7 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
                     entry_rvol=decision.rvol,
                     init_stop=decision.stop,
                     snapshot=_gap_snapshot(orange, decision),
+                    now=asof.timestamp(),
                 )
                 if trade is not None:
                     opened.append(trade)
@@ -385,6 +386,7 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
                     entry_rvol=decision.rvol,
                     init_stop=decision.stop,
                     snapshot=twin.snapshot(_gap_snapshot(orange, decision)),
+                    now=asof.timestamp(),
                 )
                 if trade is not None:
                     opened.append(trade)
@@ -409,13 +411,14 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
             user_id,
             ticker=ticker,
             trader=trader,
-            entry=plan.entry,
+            entry=price if plan.kind == "immediate" and price else plan.entry,
             stop=plan.stop,
             target=plan.target1,
             kind=plan.kind,
             trigger=plan.trigger,
             horizon_days=3,
             snapshot=_plan_snapshot(plan, reports),
+            now=asof.timestamp(),
         )
         if trade is not None:
             opened.append(trade)
@@ -446,7 +449,7 @@ def run_reversal_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
     if card is None:
         return []
     higher_trend = None
-    for timeframe in (Timeframe.M1, Timeframe.D5, Timeframe.M6):
+    for timeframe in (Timeframe.M1, Timeframe.M6, Timeframe.Y1):
         report = reports.get(timeframe)
         if report is not None:
             higher_trend = report.trend.direction
@@ -471,6 +474,7 @@ def run_reversal_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
             kind="immediate",
             horizon_days=1,
             snapshot=_reversal_snapshot(decision),
+            now=asof.timestamp(),
         )
         if trade is not None:
             opened.append(trade)
@@ -495,8 +499,9 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
         market=setup_bots.market_frame(), market_sign=setup_bots.market_sign(ticker),
         **setup_bots.reference(ticker, user_id))
     opened = []
-    for decision in setup_bots.decisions(ctx, opening_range=opening_range):
-        if not decision.fired:
+    for intent in setup_bots.decisions(ctx, opening_range=opening_range):
+        decision = setup_bots.live_fill(intent, ctx, quote, asof)
+        if not decision:
             continue
         trade = _open_position(
             user_id,
@@ -508,14 +513,11 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
             kind="immediate",
             horizon_days=1,
             managed=setup_bots.is_managed(decision),
-            snapshot=setup_bots.snapshot(decision, ctx.asof),
+            snapshot=setup_bots.snapshot(decision, ctx.asof + setup_bots.BAR), now=asof.timestamp(),
         )
         if trade is None:
             continue
         opened.append(trade)
-        if setup_bots.stopped_on_fill(decision, ctx):
-            virtualbook.close_position(trade["id"], decision.stop, "stop_hit",
-                                       user_id=user_id)
         # ctx.asof is the fill bar's start: score only what was known before the fill
         twin = scored_bots.live_verdict(decision.variant, ticker, reports, user_id, ctx.asof)
         if twin is None:
@@ -531,14 +533,11 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
             horizon_days=1,
             stake=twin.stake,
             managed=setup_bots.is_managed(decision),
-            snapshot=twin.snapshot(setup_bots.snapshot(decision, ctx.asof)),
+            snapshot=twin.snapshot(setup_bots.snapshot(decision, ctx.asof + setup_bots.BAR)), now=asof.timestamp(),
         )
         if trade is None:
             continue
         opened.append(trade)
-        if setup_bots.stopped_on_fill(decision, ctx):
-            virtualbook.close_position(trade["id"], decision.stop, "stop_hit",
-                                       user_id=user_id)
     return opened
 
 
@@ -547,9 +546,19 @@ def process_analysis(user_id: str, ticker: str, result, asof: datetime) -> Proce
     # This is only an inexpensive prefilter. The locked check below is authoritative.
     if not swingwatch.assignment_is_active(ticker, user_id=user_id):
         return ProcessReport(None, False, 0, 0)
+    # Commit protection independently, even if plan construction later fails.
+    changed = []
+    price = setup_bots.current_price(getattr(result, "quote", None), asof)
+    if result is None:
+        return ProcessReport(None, False, 0, 0)
+    if price:
+        changed = virtualbook.mark(ticker, price, user_id=user_id)
+        decision = _decision_report(result) if hasattr(result, "reports") else None
+        changed.extend(virtualbook.manage(ticker, price, getattr(result, "reports", None),
+                                          getattr(decision, "trend_change", None), user_id=user_id))
     plan = build_radar_plan(result)
     if plan is None:
-        return ProcessReport(None, False, 0, 0)
+        return ProcessReport(None, False, 0, len(changed))
     orange = opening_range(result, asof)
     with transaction_scope() as session:
         if not swingwatch.lock_active_assignment(session, ticker, user_id=user_id):
@@ -575,18 +584,11 @@ def process_analysis(user_id: str, ticker: str, result, asof: datetime) -> Proce
                 "result_pct": 0.0,
             },
         )
+        if not price or market_session.market_phase(asof) not in ("opening_range", "regular"):
+            return ProcessReport(notice[0] if notice else None, recorded, 0, len(changed))
         opened = run_automatic_bots(user_id, ticker, plan, result, orange, asof)
         opened += run_reversal_bots(user_id, ticker, result, asof)
         opened += run_setup_bots(user_id, ticker, result, asof)
-        price = _price_of(result)
-        changed = []
-        if price:
-            decision = _decision_report(result)
-            trend_change = getattr(decision, "trend_change", None)
-            changed.extend(virtualbook.manage(
-                ticker, price, result.reports, trend_change, user_id=user_id
-            ))
-            changed.extend(virtualbook.mark(ticker, price, user_id=user_id))
         return ProcessReport(
             notice[0] if notice else None, recorded, len(opened), len(changed)
         )
@@ -600,6 +602,36 @@ def _positive_seconds(name: str, default: float) -> float:
     if value <= 0:
         raise ValueError(f"{name} must be greater than zero")
     return value
+
+
+def protect_positions(stop, interval):
+    """Keep servicing held and pending symbols even when the radar has no plan."""
+    from sqlalchemy import select
+    from .db.models import Trade
+    from .db.session import session_scope
+    from .data.providers import get_provider
+    while not stop.is_set():
+        try:
+            with session_scope() as db:
+                held = list(db.execute(select(Trade.user_id, Trade.ticker).where(
+                    Trade.status.in_(("open", "pending"))).distinct()))
+            frames = {}
+            for owner, tk in held:
+                try:
+                    if tk not in frames:
+                        frames[tk] = get_provider().fetch_cached(tk, Timeframe.D1, live_mode=True)
+                    df = frames[tk]
+                    now = market_session.now_et()
+                    if not len(df) or not 0 <= now.timestamp() - df.index[-1].timestamp() < 300:
+                        logger.warning("missing fresh protection price for %s", tk)
+                        continue
+                    if market_session.market_phase(now) in ("regular", "opening_range"):
+                        virtualbook.mark(tk, float(df.close.iloc[-1]), now=now.timestamp(), user_id=owner)
+                except Exception:
+                    logger.exception("protection price failed for %s", tk)
+        except Exception:
+            logger.exception("position monitor failed")
+        stop.wait(min(30.0, interval))
 
 
 def run_forever() -> int:
@@ -629,6 +661,7 @@ def run_forever() -> int:
             logger.error("another radar worker already holds the database lease")
             return 2
         logger.info("radar worker started interval_seconds=%s", interval)
+        threading.Thread(target=protect_positions, args=(stop, interval), daemon=True).start()
         with heartbeat_writer(heartbeat, stop):
             while not stop.is_set():
                 asof = market_session.now_et().to_pydatetime()

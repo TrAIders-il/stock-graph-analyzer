@@ -37,7 +37,7 @@ def test_a_day_the_bots_trade_is_summarized_as_traded(tmp_path):
     assert r.families == ("orb",)
     assert r.first_signal == "09:50"
     assert {t["trader"] for t in r.trades} == {name for name, _ in replay.GAP_BOTS}
-    assert all(t["in"] == "09:50" for t in r.trades)
+    assert all(t["in"] == "09:55" for t in r.trades)
     assert r.net_r > 0 and r.wins == len(r.trades) and r.losses == 0
     # Two gap bots on one plan are ONE idea — the number to judge the algorithm on.
     assert r.ideas == 1

@@ -53,13 +53,17 @@ def test_a_swing_is_closed_on_the_day_it_was_sold(week):
     assert closed["AAA"]["setup"] == "pullback" and closed["AAA"]["category"] == "long"
     t = out["totals"]
     assert (t["opened"], t["closed"], t["wins"], t["held"]) == (1, 2, 1, 1)
-    # $1,000 stakes: +$100 and -$50, each less the $5 fee
-    assert t["realized_usd"] == pytest.approx(95 - 55)
+    # $1,000 stakes: +$100 and -$50, each less the $5 fee and $1 of spread and slippage
+    assert t["realized_usd"] == pytest.approx(94 - 56)
     # $2.50 an order: AAA's sell, CCC's buy and sell; AAA's buy was paid on Monday
     assert t["fees_usd"] == 7.5 and closed["AAA"]["fee_usd"] == 5
     assert out["held"][0]["fee_usd"] == 2.5 and out["held"][0]["day_fee_usd"] == 0
     assert dr.report(MON, user_id=week)["totals"]["fees_usd"] == 5       # two buys
-    assert closed["AAA"]["r"] == pytest.approx(1.9)
+    # the $1 of execution cost is split over the orders the same way: $0.50 each
+    assert t["drag_usd"] == 1.5 and closed["AAA"]["drag_usd"] == 1 and t["drag_unknown"] == 0
+    assert out["held"][0]["drag_usd"] == .5 and out["held"][0]["day_drag_usd"] == 0
+    assert (closed["AAA"]["gross_usd"], closed["CCC"]["gross_usd"]) == (100, -50)
+    assert closed["AAA"]["r"] == pytest.approx(1.88)
     assert sum(b["realized_usd"] for b in out["bots"].values()) == t["realized_usd"]
     assert sum(b["closed"] for b in out["tickers"].values()) == t["closed"]
 
@@ -91,10 +95,10 @@ def test_worker_freezes_the_day_with_closing_prices(week):
     assert dr.write_due(at(TUE, "16:31"), closes) == 1
     out = dr.report(TUE, user_id=week)
     assert out["held"][0]["price"] == 104.0
-    assert out["totals"]["unrealized_usd"] == pytest.approx(37.5)    # +$40 less the buy fee
+    assert out["totals"]["unrealized_usd"] == pytest.approx(37)    # +$40 less the buy's $3
     assert out["updated_at"] == at(TUE, "16:31")
     assert asked[-1] == ["AAA", "BBB"]      # AAA was sold, but its day starts at Monday's close
-    assert dr.report(MON, user_id=week)["totals"]["unrealized_usd"] == pytest.approx(-5)
+    assert dr.report(MON, user_id=week)["totals"]["unrealized_usd"] == pytest.approx(-6)
     assert dr.write_due(at(TUE, "16:40"), closes) == 0
 
     # after-hours: written once more, keeping the price when the source fails
@@ -115,15 +119,15 @@ def test_the_day_result_is_a_percentage_of_the_account(week):
     closes = {MON: {"AAA": 101.0, "BBB": 99.0}, TUE: {"BBB": 104.0}}
     dr.write_due(at(TUE, "16:31"), lambda tickers: closes)
     monday, tuesday = (dr.report(d, user_id=week) for d in (MON, TUE))
-    # AAA made $95 in all: $7.50 by Monday's close, $87.50 on Tuesday
-    assert monday["bots"]["bot-GO"]["day_usd"] == pytest.approx(7.5)
+    # AAA made $94 in all: $7 by Monday's close, $87 on Tuesday
+    assert monday["bots"]["bot-GO"]["day_usd"] == pytest.approx(7)
     go = tuesday["bots"]["bot-GO"]
-    assert go["day_usd"] == pytest.approx(87.5) and go["realized_usd"] == pytest.approx(95)
-    assert go["day_pct"] == pytest.approx(0.875, abs=0.006) and go["traded_pct"] == pytest.approx(8.75)
-    # all three bots: +87.50 (AAA) -55 (CCC) +50 (BBB, 99 to 104)
+    assert go["day_usd"] == pytest.approx(87) and go["realized_usd"] == pytest.approx(94)
+    assert go["day_pct"] == pytest.approx(0.87, abs=0.006) and go["traded_pct"] == pytest.approx(8.7)
+    # all three bots: +87 (AAA) -56 (CCC) +50 (BBB, 99 to 104)
     t = tuesday["totals"]
-    assert t["day_usd"] == pytest.approx(82.5) and t["account_usd"] == 30_000
-    assert t["day_pct"] == pytest.approx(0.275, abs=0.006) and t["traded_usd"] == 3000
+    assert t["day_usd"] == pytest.approx(81) and t["account_usd"] == 30_000
+    assert t["day_pct"] == pytest.approx(0.27, abs=0.006) and t["traded_usd"] == 3000
     assert t["day_unknown"] == 0
 
 
@@ -131,7 +135,7 @@ def test_an_unfinished_day_starts_from_the_saved_closes(week):
     dr.write_due(at(TUE, "16:10"), lambda tickers: {MON: {"AAA": 101.0}})
     out = dr.report(TUE, user_id=week)
     assert out["updated_at"] is None
-    assert out["bots"]["bot-GO"]["day_usd"] == pytest.approx(87.5)
+    assert out["bots"]["bot-GO"]["day_usd"] == pytest.approx(87)
     assert out["bots"]["bot-70"]["day_pct"] is None         # still held, no price: not zero
     assert out["totals"]["day_unknown"] == 1
 
@@ -142,8 +146,8 @@ def test_reused_money_is_counted_once_in_the_peak(owner):
         virtualbook.close_position(trade, 101.75, "target_hit",
                                    et(TUE, f"1{i // 2}:{i % 2 * 30 + 29}"), user_id=owner)
     bot = dr.report(TUE, user_id=owner)["bots"]["bot-gap-mgd"]
-    assert bot["day_usd"] == pytest.approx(100)             # 8 x ($17.50 less the $5 fee)
-    assert bot["day_pct"] == pytest.approx(1.0) and bot["traded_pct"] == pytest.approx(1.25)
+    assert bot["day_usd"] == pytest.approx(92)              # 8 x ($17.50 less $5 fee, $1 execution)
+    assert bot["day_pct"] == pytest.approx(.92) and bot["traded_pct"] == pytest.approx(1.15)
     assert bot["traded_usd"] == 8000 and bot["peak_usd"] == 1000
 
 

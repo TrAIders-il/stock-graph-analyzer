@@ -14,6 +14,7 @@ from importlib import resources
 import pandas as pd
 
 from . import rules
+from ..data.schedule import calendar as exchange
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,7 @@ US_DONE = dtime(16, 20)        # a US daily bar counts as final 20 minutes after
 TA_DONE = dtime(18, 0)         # Tel Aviv closes 17:25 Israel time
 SPLIT_JUMP = 0.02              # held stock whose stored last close differs this much: split
 TA_INDEX = "^TA125.TA"
+FX = "ILS=X"
 
 BOTS = {
     "rebound_select_50": dict(
@@ -52,7 +54,7 @@ def universe(name: str) -> pd.DataFrame:
 
 
 def all_tickers() -> list[str]:
-    return (["SPY", TA_INDEX] + universe("sp500")["ticker"].tolist() + universe("sp400")["ticker"].tolist()
+    return (["SPY", TA_INDEX, FX] + universe("sp500")["ticker"].tolist() + universe("sp400")["ticker"].tolist()
             + universe("ta125")["ticker"].tolist())
 
 
@@ -64,10 +66,13 @@ class Prices:
     _cache: dict = field(default_factory=dict)
 
     def calendar(self, mkt: str) -> pd.DatetimeIndex:
-        return self.raw[TA_INDEX if mkt == "ta" else "SPY"].index
+        idx = self.raw[TA_INDEX if mkt == "ta" else "SPY"].index
+        if not len(idx) or not idx.is_unique or not idx.is_monotonic_increasing:
+            raise ValueError("unusable benchmark dates")
+        return exchange(mkt).sessions_in_range(idx[0], idx[-1])
 
     def frames(self, mkt: str) -> dict[str, pd.DataFrame]:
-        """Frames of one market on its calendar (forward-filled, dividends 0 on missing days).
+        """Frames of one market on its calendar (missing bars stay unavailable).
         'us' frames carry the rebound indicators and SPY."""
         if mkt in self._cache:
             return self._cache[mkt]
@@ -81,11 +86,12 @@ class Prices:
             df = self.raw.get(tk)
             if df is None or df.empty:
                 continue
-            df = df[~df.index.duplicated(keep="last")]
+            if not df.index.is_unique:
+                raise ValueError(f"duplicate bars for {tk}")
             if mkt == "ta":
                 df = rules.fix_units(df)
             div = df["dividend"].reindex(cal).fillna(0.0) if "dividend" in df else 0.0
-            df = df[["open", "high", "low", "close", "volume"]].reindex(cal).ffill()
+            df = df[["open", "high", "low", "close", "volume"]].reindex(cal)
             df["dividend"] = div
             out[tk] = rules.indicators(df, r20) if mkt == "us" else df
         self._cache[mkt] = out
@@ -106,8 +112,8 @@ def download(tickers: list[str], period: str = "2y") -> dict[str, pd.DataFrame]:
             except KeyError:
                 continue
             d = d.rename(columns={"Open": "open", "High": "high", "Low": "low", "Close": "close",
-                                  "Volume": "volume", "Dividends": "dividend"})
-            d = d[[c for c in ("open", "high", "low", "close", "volume", "dividend") if c in d]]
+                                  "Volume": "volume", "Dividends": "dividend", "Stock Splits": "split"})
+            d = d[[c for c in ("open", "high", "low", "close", "volume", "dividend", "split") if c in d]]
             d = d.dropna(subset=["close"])
             if "dividend" not in d:
                 d["dividend"] = 0.0
@@ -120,15 +126,18 @@ def download(tickers: list[str], period: str = "2y") -> dict[str, pd.DataFrame]:
 # ----------------------------------------------------------------------------- days
 def finished_days(mkt: str, cal: pd.DatetimeIndex, now: pd.Timestamp) -> list[pd.Timestamp]:
     """Days of `cal` whose daily bar is final at `now` (a tz-aware timestamp)."""
-    tz, done = (IL, TA_DONE) if mkt == "ta" else (ET, US_DONE)
-    local = now.tz_convert(tz)
-    today = pd.Timestamp(local.date())
-    return [d for d in cal if d < today or (d == today and local.time() >= done)]
+    schedule = exchange(mkt)
+    lag = pd.Timedelta(minutes=45 if mkt == "ta" else 20)
+    return [d for d in cal if schedule.is_session(d) and schedule.session_close(d) + lag <= now]
 
 
 def _bar(frames, day, full: bool):
     def bar(tk):
         r = frames[tk].loc[day]
+        if (not all(0 < float(r[c]) < float("inf") for c in ("open", "high", "low", "close"))
+                or not float(r["volume"]) > 0 or r["low"] > min(r.open, r.close)
+                or r["high"] < max(r.open, r.close)):
+            raise ValueError(f"{tk}: unavailable execution bar {day}")
         b = dict(open=float(r["open"]), close=float(r["close"]))
         if full:
             b.update(high=float(r["high"]), low=float(r["low"]), atr=float(r["atr"]))
@@ -159,8 +168,20 @@ def missing_prices(st: dict, prices: Prices) -> list[str]:
 
 
 def apply_splits(st: dict, prices: Prices) -> list[str]:
-    """A held stock whose close on the account's last day now reads differently by more
-    than 2% was split (or re-based) since: scale its shares and prices to the new basis."""
+    """Rebase only when a published corporate action explains the revision."""
+    def confirm(symbol, day, ratio):
+        frame = prices.raw[symbol]
+        if "split" not in frame:
+            raise ValueError(f"{symbol}: unexplained price revision")
+        actions = frame.loc[frame.index > pd.Timestamp(day), "split"].dropna()
+        actions = actions[actions > 0]
+        if actions.empty or abs(ratio / actions.prod() - 1) > 0.001:
+            raise ValueError(f"{symbol}: split ledger does not match price revision")
+        ledger = st.setdefault("actions", {})
+        for date, factor in actions.items():
+            ledger[f"{symbol}@{date.date()}"] = float(factor)
+        return float(actions.prod())
+
     done = []
     for mkt, p in _held(st):
         last_day = st["parts"][mkt]["last_day"] if "parts" in st else st["last_day"]
@@ -173,8 +194,9 @@ def apply_splits(st: dict, prices: Prices) -> list[str]:
         r = p["last"] / now_close                       # new shares per old share
         if abs(r - 1) <= SPLIT_JUMP:
             continue
+        r = confirm(p["tk"], last_day, r)
         p["shares"] *= r
-        for k in ("entry", "stop", "init_stop", "hi_close", "last", "target"):
+        for k in ("entry", "stop", "init_stop", "hi_close", "last", "last_usd", "target"):
             if k in p:
                 p[k] /= r
         done.append(f"{p['tk']} x{r:.4g}")
@@ -184,6 +206,7 @@ def apply_splits(st: dict, prices: Prices) -> list[str]:
         if fr is not None and day in fr.index and q.get("close"):
             r = q["close"] / float(fr.loc[day, "close"])
             if abs(r - 1) > SPLIT_JUMP:
+                r = confirm(q["tk"], day, r)
                 q["atr"] /= r
                 q["close"] /= r
     return done
@@ -209,12 +232,15 @@ def catch_up(bot: str, st: dict, prices: Prices, now: pd.Timestamp) -> list[str]
         if day <= pd.Timestamp(st["last_day"]):
             continue
         ds = day.strftime("%Y-%m-%d")
+        if not spy.at[day, "close"] > 0:
+            raise ValueError("benchmark unavailable")
         if kind == "rebound":
             ev = rules.step_rebound(st, ds, _bar(fr, day, True), _div(fr, day))
             rules.plan_rebound(st, ds, rules.rebound_candidates(fr, day), BOTS[bot]["conc"])
         else:
             ev = rules.step_momentum(st, ds, _bar(fr, day, False), _div(fr, day))
-            rules.momentum_repick(st, day, rules.momentum_scores(fr, day), BOTS[bot]["top"])
+            rules.momentum_repick(st, day, rules.momentum_scores(fr, day), BOTS[bot]["top"],
+                                  month_end=exchange().next_session(day).month != day.month)
         st.setdefault("events", {})[ds] = ev
         _record(st, ds, float(spy.loc[day, "close"]), positions=len(st["positions"]))
         done.append(ds)
@@ -222,8 +248,8 @@ def catch_up(bot: str, st: dict, prices: Prices, now: pd.Timestamp) -> list[str]
 
 
 def _catch_up_3m(st: dict, prices: Prices, now: pd.Timestamp) -> list[str]:
-    """Every finished day of any market, in date order (Tel Aviv first on a shared date).
-    Tel Aviv prices are agorot; its third is counted at the fixed start rate st['fx0']."""
+    """Order markets by their opening times. Defer all closing marks until all
+    opens on that date have been processed. Publish one NAV per completed date."""
     days = {m: set(finished_days(m, prices.calendar(m), now)) for m in rules.MARKETS}
     todo = sorted({d for m in rules.MARKETS for d in days[m]
                    if d > pd.Timestamp(st["parts"][m]["last_day"])})
@@ -231,15 +257,36 @@ def _catch_up_3m(st: dict, prices: Prices, now: pd.Timestamp) -> list[str]:
     done = []
     for day in todo:
         ds = day.strftime("%Y-%m-%d")
+        markets = [m for m in rules.MARKETS if exchange(m).is_session(day)]
+        if any(day not in days[m] for m in markets):
+            break
         ev_day = []
-        for mkt in rules.MARKETS:
+        updates = []
+        for mkt in sorted(markets, key=lambda m: exchange(m).session_open(day)):
             part = st["parts"][mkt]
             if day not in days[mkt] or day <= pd.Timestamp(part["last_day"]):
                 continue
             fr = prices.frames(mkt)
-            usd = (lambda x: x / 100.0 / st["fx0"]) if mkt == "ta" else (lambda x: x)
-            ev_day += rules.step_part(st, mkt, ds, _bar(fr, day, False), _div(fr, day), usd)
-            rules.momentum_repick(part, day, rules.market_scores(fr, day, mkt == "ta"), rules.TOP)
+            if mkt == "ta":
+                fx = prices.raw[FX]["close"]
+                prior = fx[fx.index < day].dropna()
+                if prior.empty or (day - prior.index[-1]).days > 5 or not 0 < prior.iloc[-1] < float("inf"):
+                    raise ValueError("no fresh prior USD/ILS mark")
+                rate = float(prior.iloc[-1])
+                st["last_fx"] = dict(day=str(prior.index[-1].date()), rate=rate)
+                def usd(x, rate=rate):
+                    return x / 100.0 / rate
+            else:
+                def usd(x):
+                    return x
+            ev_day += rules.step_part(st, mkt, ds, _bar(fr, day, False), _div(fr, day), usd,
+                                      defer_marks=True)
+            updates.append((mkt, fr, usd))
+        for mkt, fr, usd in updates:
+            part = st["parts"][mkt]
+            rules.mark_part(part, ds, _bar(fr, day, False), usd)
+            rules.momentum_repick(part, day, rules.market_scores(fr, day, mkt == "ta"), rules.TOP,
+                                  month_end=exchange(mkt).next_session(day).month != day.month)
             part["last_day"] = ds
         st["last_day"] = ds
         row = dict(day=ds, equity=rules.equity(st), cash=st["cash"],
@@ -247,7 +294,10 @@ def _catch_up_3m(st: dict, prices: Prices, now: pd.Timestamp) -> list[str]:
         spy_now = spy.asof(day)
         if pd.notna(spy_now):
             row["spy"] = float(spy_now)
-        st.setdefault("equity", []).append(row)
+        if st.get("equity") and st["equity"][-1]["day"] == ds:
+            st["equity"][-1] = row
+        else:
+            st.setdefault("equity", []).append(row)
         if ev_day:
             st.setdefault("events", {})[ds] = ev_day
         done.append(ds)

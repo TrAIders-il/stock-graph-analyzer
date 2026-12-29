@@ -1,8 +1,8 @@
 """In-memory broker for tests, replays and dry runs.
 
 Prices come from :meth:`SimBroker.set_price`; resting orders are checked on each
-price update. A stop fills at the stop price and a limit at the limit price (no
-gap modelling). Settlement is not modelled: ``settled_cash`` equals ``cash``.
+price update. Stops fill at the triggering quote. Limits respect price improvement.
+Settlement is not modelled: ``settled_cash`` equals ``cash``.
 """
 from __future__ import annotations
 
@@ -51,6 +51,8 @@ class SimBroker:
     def set_price(self, symbol: str, price: float) -> list[Fill]:
         """Move the market and fill whatever this price triggers."""
         sym = symbol.upper()
+        if not 0 < float(price) < float("inf"):
+            raise ValueError("invalid market price")
         self._prices[sym] = float(price)
         before = len(self._fills)
         for o in list(self._orders.values()):
@@ -163,7 +165,10 @@ class SimBroker:
             return
         px = req.limit_price or req.stop_price or self._prices.get(req.symbol)
         cost = req.qty * float(px) + self.commission_per_order
-        if cost > self.cash + 1e-9:
+        reserved = sum((o.req.qty - o.filled_qty) * o.req.limit_price + self.commission_per_order
+                       for o in self._orders.values() if o.state.is_open and
+                       o.req.side == "buy" and o.req.limit_price)
+        if cost + reserved > self.cash + 1e-9:
             raise OrderRejected(f"needs ${cost:.2f}, cash ${self.cash:.2f}")
 
     def _try_fill(self, o: _Order) -> None:
@@ -176,10 +181,10 @@ class SimBroker:
             fill_px = px
         elif r.type == "limit":
             if (r.side == "buy" and px <= r.limit_price) or (r.side == "sell" and px >= r.limit_price):
-                fill_px = r.limit_price
+                fill_px = px
         elif r.type == "stop":
             if (r.side == "sell" and px <= r.stop_price) or (r.side == "buy" and px >= r.stop_price):
-                fill_px = r.stop_price
+                fill_px = px
         if fill_px is not None:
             self._fill(o, fill_px)
 
@@ -199,7 +204,7 @@ class SimBroker:
         o.state, o.filled_qty, o.avg_fill_price = OrderState.FILLED, r.qty, price
         self._fills.append(Fill(client_order_id=r.client_order_id, symbol=r.symbol, side=r.side,
                                 qty=r.qty, price=price, commission=self.commission_per_order,
-                                ts=float(self.clock())))
+                                ts=float(self.clock()), execution_id=r.client_order_id))
         for other in self._orders.values():
             if other.parent == r.client_order_id:              # entry filled → arm the legs
                 other.active = True

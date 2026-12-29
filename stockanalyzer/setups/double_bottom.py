@@ -117,11 +117,12 @@ def find_entry(o, h, l, t, cfg: DoubleBottomConfig):
     if hit is None:
         return None
     p1, p2, neck, floor = hit
-    for e in range(p2 + 1, min(p2 + cfg.max_entry_bars + 1, len(l))):
-        if l[e] < floor:
-            break
+    for e in range(p2 + 2, min(p2 + cfg.max_entry_bars + 1, len(l))):
+        # A working buy stop can fill before a break of the floor.
         if h[e] >= neck:
             return e, max(neck, o[e]), floor * (1 - STOP_BUFFER), p1, p2
+        if l[e] < floor:
+            break
     return None
 
 

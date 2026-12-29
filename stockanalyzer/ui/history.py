@@ -6,9 +6,11 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from stockanalyzer import costs
 from stockanalyzer.db.repositories.analysis_history import AnalysisHistoryRepository
 from stockanalyzer.db.repositories.paper_trades import PaperTradeRepository
 from stockanalyzer.db.repositories.trades import TradeRepository
+from stockanalyzer.ui import theme
 
 _PAGE_SIZE = 25
 _TIMEFRAMES = ("", "1D", "5D", "1M", "6M", "YTD", "1Y", "5Y")
@@ -389,6 +391,12 @@ def _render_trade_card(row: dict) -> None:
         two.metric("Exit", _format_number(row.get("exit_price"), money=True))
         three.metric("P&L", _format_percent(row.get("pnl_pct"), signed=True))
         four.metric("P&L value", _format_number(row.get("pnl_usd"), money=True))
+        if (pnl := costs.booked_pnl(row)) is not None:
+            st.caption(theme.md(
+                f"P&L is net: {_format_number(pnl.gross_usd, money=True)} between the fills, less "
+                f"{_format_number(pnl.fee_usd, money=True)} fees and " + (
+                    f"{_format_number(pnl.drag_usd, money=True)} modeled execution cost."
+                    if pnl.drag_usd is not None else "no execution cost (not recorded then).")))
         prices = [{
             "Stop": _format_number(row.get("stop"), money=True),
             "Target": _format_number(row.get("target"), money=True),

@@ -40,6 +40,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from stockanalyzer import costs
+
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_FILES = (ROOT / ".local" / "trade-export.env", ROOT / ".env")
 CACHE_DIR = ROOT / ".local" / "trade-query"
@@ -63,7 +65,7 @@ TABLES = {
                "status", "close_reason", "opened_at", "closed_at", "open_date", "close_date",
                "close_month", "weekday", "entry_time", "hold_min", "entry", "init_stop",
                "stop", "target", "trigger_price", "exit_price", "stake", "shares", "pnl_pct",
-               "pnl_usd", "risk_pct", "r", "mfe_pct", "mae_pct", "win", "managed",
+               "pnl_usd", "gross_usd", "fee_usd", "drag_usd", "cost_basis", "risk_pct", "r", "mfe_pct", "mae_pct", "win", "managed",
                "stop_moves", "entry_rvol", "planned_rr", "cohort_id", "guidance", "snapshot"],
     "journal": ["id", "recorded_at", "record_date", "ticker", "level", "score", "setup", "kind",
                 "entry", "stop", "target", "rr", "status", "result_pct", "guidance", "payload"],
@@ -256,6 +258,7 @@ def shape_trade(raw: dict) -> dict:
     risk = (entry - stop) / entry * 100 if entry and stop and entry > stop else None
     done = raw.get("status") == "closed" and raw.get("close_reason") != "cancelled"
     pnl = raw.get("pnl_pct")
+    parts = costs.booked_pnl({**raw, "snapshot": snap}) if done else None
     return {
         **raw,
         "strategy": raw.get("trader"), "setup": snap.get("setup") or "?",
@@ -271,6 +274,8 @@ def shape_trade(raw: dict) -> dict:
         "risk_pct": risk and round(risk, 2),
         "r": round(pnl / risk, 2) if done and risk and pnl is not None else None,
         "win": int(pnl > 0) if done and pnl is not None else None,
+        "gross_usd": parts and round(parts.gross_usd, 2),
+        "drag_usd": parts and parts.drag_usd, "cost_basis": parts and parts.basis,
         "managed": int(bool(raw.get("managed"))),
         "planned_rr": snap.get("rr"), "guidance": snap.get("guidance"),
         "snapshot": json.dumps(snap),
@@ -462,7 +467,9 @@ def inspect_report(conn, strategy: str | None, period: str | None, ticker: str |
     out = ["# " + " · ".join(title)]
     n = query(conn, f"SELECT COUNT(*) FROM closed_trades WHERE {cond}", params)[1][0][0]
     if n:
-        out += ["## Summary", table(f"""SELECT {AGG}, AVG(hold_min) AS avg_hold_min,
+        out += ["## Summary", table(f"""SELECT {AGG}, SUM(gross_usd) AS before_costs_usd,
+            SUM(fee_usd) AS fees_usd, SUM(drag_usd) AS execution_usd,
+            AVG(hold_min) AS avg_hold_min,
             100.0 * SUM(CASE WHEN win = 1 THEN pnl_usd ELSE 0 END)
               / NULLIF(-SUM(CASE WHEN win = 0 THEN pnl_usd ELSE 0 END), 0) / 100.0
               AS profit_factor

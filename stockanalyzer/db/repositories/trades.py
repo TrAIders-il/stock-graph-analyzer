@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import time
 from collections import defaultdict
 
 from sqlalchemy import func, select
 
 from stockanalyzer.db.models import (
-    Trade, TradeEvent, TradeIndicator, TradeSignal, TradeSwingCheck, TradeVerdict,
+    EtfLink, User, Trade, TradeEvent, TradeIndicator, TradeSignal, TradeSwingCheck, TradeVerdict,
 )
 from stockanalyzer.db.session import session_scope
 
@@ -16,12 +17,12 @@ _CONFIRM_MARGIN = 0.002
 
 
 _HUMAN_TRADERS = frozenset({"me"})       # mirrors virtualbook.HUMAN_TRADERS
-DAY_FLAT_BEFORE_CLOSE_MIN = 2           # a bot's day trade is flat by the close
+DAY_FLAT_BEFORE_CLOSE_MIN = 5           # a bot's day trade is flat by the close
 
 
 def _day_trade_due(row, reference: float, now: float) -> bool:
-    """A bot's one-day position still open 2 minutes before the close (15:58 ET, or
-    12:58 on an early-close day) on (or after) the day it was filled. The replay and
+    """A bot's one-day position still open 5 minutes before the close (15:55 ET, or
+    12:55 on an early-close day) on (or after) the day it was filled. The replay and
     every backtest close day trades at the last regular bar; the live book used to
     keep them until the 1.5-day expiry, i.e. overnight (2026-11-10).
     ``hold_weekend`` keeps its meaning: an explicit hold."""
@@ -35,6 +36,15 @@ def _day_trade_due(row, reference: float, now: float) -> bool:
     cutoff = (market_session.close_time(filled)
               - pd.Timedelta(minutes=DAY_FLAT_BEFORE_CLOSE_MIN))
     return pd.Timestamp(now, unit="s", tz="UTC") >= cutoff
+
+
+def _expired(row, reference, now):
+    if row.trader in _HUMAN_TRADERS or not row.horizon_days or row.horizon_days <= 1:
+        return now - reference > (row.horizon_days or 1) * 1.5 * 86400
+    from stockanalyzer.data.schedule import session_end
+    if reference < 1_167_609_600:  # pre-2007 legacy records outside exchange data
+        return now - reference > row.horizon_days * 1.5 * 86400
+    return now >= session_end(reference, row.horizon_days) - DAY_FLAT_BEFORE_CLOSE_MIN * 60
 
 
 def _cohort_id(trade: dict, snapshot: dict) -> str:
@@ -145,9 +155,32 @@ class TradeRepository:
                 Trade.status.in_(("open", "pending")),
             ).limit(1)) is not None
 
-    def insert(self, user_id: str, trade: dict, context: dict | None = None) -> dict:
+    def insert(self, user_id: str, trade: dict, context: dict | None = None,
+               *, reserve_since: float | None = None) -> dict | None:
         snapshot = context or trade.get("snapshot") or {}
         with session_scope() as session:
+            if reserve_since is not None:
+                # Serialize per owner, including the empty-book case. SQLite ignores
+                # FOR UPDATE, so take its writer lock before reading reservations.
+                if session.get_bind().dialect.name == "sqlite":
+                    from sqlalchemy import update
+                    session.execute(update(User).where(User.id == user_id).values(id=User.id))
+                else:
+                    session.scalar(select(User.id).where(User.id == user_id).with_for_update())
+                ticker = trade["ticker"].upper()
+                links = list(session.scalars(select(EtfLink).where(EtfLink.user_id == user_id)))
+                roots = {lk.etf: lk.underlying for lk in links}
+                root = roots.get(ticker, ticker)
+                trade["snapshot"] = snapshot = {**snapshot, "underlying": root,
+                    "leverage": next((lk.leverage for lk in links if lk.etf == ticker), 1.0)}
+                held = session.execute(select(Trade.ticker, Trade.status, Trade.snapshot).where(
+                    Trade.user_id == user_id, Trade.trader == trade["trader"],
+                    (Trade.status.in_(("open", "pending"))) |
+                    ((Trade.ticker == ticker) & (Trade.activated_ts >= reserve_since))))
+                for symbol, status, snap in held:
+                    if (symbol == ticker or (status in ("open", "pending") and
+                            root in (roots.get(symbol, symbol), (snap or {}).get("underlying")))):
+                        return None
             row = Trade(
                 id=trade["id"], user_id=user_id, ticker=trade["ticker"].upper(),
                 trader=trade["trader"], status=trade["status"], kind=trade["kind"],
@@ -216,11 +249,27 @@ class TradeRepository:
     @staticmethod
     def _finish(row: Trade, exit_price: float | None, reason: str, now: float,
                 spread: float = 0.0) -> None:
-        """Close ``row``. ``exit_price`` stays the fill price; P&L ($ and %) is net of
-        the row's round-trip fee (0 on rows opened before fees were booked)."""
+        """Close ``row`` and book its P&L ($ and %), once. A row opened under execution
+        contract 2 keeps the raw fill in ``exit_price`` and pays its fee and its recorded
+        drag beside it; ``spread`` is not used. An older row still closes the way it was
+        opened: its own fee (0 before fees were booked), and ``spread`` off the exit price.
+        ``costs.booked_pnl`` reads the parts back."""
         row.status = "closed"; row.close_reason = reason; row.closed_ts = now
         row.closed = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
         if exit_price is not None:
+            if not math.isfinite(exit_price) or exit_price <= 0:
+                raise ValueError("invalid exit price")
+            snap = row.snapshot or {}
+            if snap.get("execution_version") == 2:
+                from stockanalyzer.costs import simulated_net
+                drag = snap["drag_per_share"]
+                net = simulated_net(row.entry, exit_price, row.shares, row.fee_usd, drag)
+                row.exit_price = float(exit_price)
+                row.pnl_pct = round(100 * net / (row.entry * row.shares), 2)
+                row.pnl_usd = round(net, 2)
+                row.snapshot = {**snap, "raw_exit": row.exit_price, "net_usd": net,
+                                "execution_cost": drag * row.shares, "exit_ts": now}
+                return
             adjusted = float(exit_price) - spread
             row.exit_price = round(adjusted, 4)
             fee = row.fee_usd or 0.0
@@ -229,8 +278,8 @@ class TradeRepository:
             row.pnl_usd = round((adjusted - row.entry) * row.shares - fee, 2)
 
     def mark(self, user_id: str, ticker: str, price: float,
-             now: float | None = None) -> list[dict]:
-        if not price or price <= 0:
+             now: float | None = None, *, crossed=False) -> list[dict]:
+        if not price or not math.isfinite(price) or price <= 0:
             return []
         now = now or time.time(); changed = []
         with session_scope() as session:
@@ -239,8 +288,14 @@ class TradeRepository:
                 Trade.status.in_(("open", "pending")),
             ).with_for_update()).all()
             for row in rows:
-                stale = now - row.opened_ts > row.horizon_days * 1.5 * 86400
+                if now < (row.activated_ts or row.opened_ts):
+                    continue
+                stale = row.status == "pending" and _expired(row, row.opened_ts, now)
                 if row.status == "pending":
+                    if _day_trade_due(row, row.opened_ts, now) or stale:
+                        self._finish(row, None, "cancelled", now)
+                        changed.append(_dict(row))
+                        continue
                     trigger = row.trigger_price or row.entry
                     if row.broke_out_ts is None:
                         if price >= trigger * (1 + _CONFIRM_MARGIN):
@@ -251,6 +306,11 @@ class TradeRepository:
                     if price <= row.stop:
                         self._finish(row, None, "cancelled", now); changed.append(_dict(row))
                     elif price <= row.entry:
+                        if not crossed:
+                            row.entry = min(row.entry, price)
+                            if (row.snapshot or {}).get("execution_version") == 2:
+                                from stockanalyzer.costs import round_trip_cost
+                                row.snapshot = {**row.snapshot, "drag_per_share": round_trip_cost(row.entry)}
                         row.status = "open"; row.activated_ts = now
                         row.shares = round(row.stake / row.entry, 4); changed.append(_dict(row))
                     elif stale:
@@ -258,7 +318,7 @@ class TradeRepository:
                     continue
                 reference = row.activated_ts or row.opened_ts
                 if price <= row.stop:
-                    self._finish(row, row.stop, "stop_hit", now); changed.append(_dict(row))
+                    self._finish(row, row.stop if crossed else price, "stop_hit", now); changed.append(_dict(row))
                 elif price >= row.target:
                     self._finish(row, row.target, "target_hit", now); changed.append(_dict(row))
                 elif _day_trade_due(row, reference, now):
@@ -266,15 +326,15 @@ class TradeRepository:
                     self._finish(row, price, "eod", now,
                                  spread=_SPREAD_PER_SHARE if row.managed else 0.0)
                     changed.append(_dict(row))
-                elif now - reference > row.horizon_days * 1.5 * 86400:
+                elif _expired(row, reference, now):
                     self._finish(row, price, "expired", now); changed.append(_dict(row))
         return changed
 
     def manage(self, user_id: str, ticker: str, price: float, reports=None,
                trend_change=None, now: float | None = None,
-               friday_flat: bool | None = None) -> list[dict]:
+               friday_flat: bool | None = None, only_id=None) -> list[dict]:
         """Apply adaptive exit management to this user's managed positions."""
-        if not price or price <= 0:
+        if not price or not math.isfinite(price) or price <= 0:
             return []
         now = now or time.time()
         if friday_flat is None:
@@ -298,6 +358,8 @@ class TradeRepository:
                 Trade.status == "open", Trade.managed.is_(True),
             ).with_for_update()).all()
             for row in rows:
+                if only_id is not None and row.id != only_id:
+                    continue
                 excursion = round((price / row.entry - 1) * 100, 2)
                 row.mfe_pct = max(row.mfe_pct or 0.0, excursion)
                 row.mae_pct = min(row.mae_pct or 0.0, excursion)
@@ -325,7 +387,7 @@ class TradeRepository:
                         ))
                         changed.append(_dict(row))
                         break
-                    if action.new_stop is not None and action.new_stop > row.stop:
+                    if action.new_stop is not None and row.stop < action.new_stop < price:
                         row.stop = round(action.new_stop, 4)
                         row.stop_moves = (row.stop_moves or 0) + 1
                         session.add(TradeEvent(

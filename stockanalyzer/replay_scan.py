@@ -42,12 +42,13 @@ _PKG = Path(__file__).resolve().parent
 # cache; presentation code (charting, ui) deliberately does not.
 _ENGINE_SOURCES = ("analysis", "setups", "explain", "verdict", "replay.py", "strategy.py",
                    "virtualbook.py", "manage.py", "db/repositories/trades.py",
-                   "db/sandbox.py", "sectors.py", "scored_bots.py")
+                   "db/sandbox.py", "sectors.py", "scored_bots.py", "costs.py",
+                   "setup_bots.py", "data/schedule.py", "etf_links.py", "session.py", "data/market_session.py", "replay_scan.py")
 
 ALL_BOTS = {key: True for key in replay.BOT_KEYS}
 
 # Bump when DayResult's shape changes, so old cached payloads are recomputed.
-_RESULT_VERSION = 1
+_RESULT_VERSION = 2
 
 
 # --------------------------------------------------------------------------- #
@@ -165,6 +166,7 @@ def summarize(sess: replay.ReplaySession, db: Path) -> DayResult:
                             "entry": None if entry is None else round(float(entry), 4)})
 
     clock_of = {b.epoch: b.clock for b in sess.bars}
+    clock_of[sess.bars[-1].epoch + 300] = sess.bars[-1].clock
     card = replay.scorecard(sess, db)
     trades, net_r = [], 0.0
     for row in card["book"]:
@@ -178,7 +180,13 @@ def summarize(sess: replay.ReplaySession, db: Path) -> DayResult:
             "in": clock_of.get(row.get("activated_ts") or row.get("opened_ts")),
             "out": clock_of.get(row.get("closed_ts")),
             "entry": row["entry"], "exit": row.get("exit_price"),
+            "stop": row.get("init_stop") or row["stop"], "target": row["target"],
+            "managed": bool(row.get("managed")), "stake": row["stake"],
+            "shares": row["shares"], "fee_usd": row["fee_usd"],
             "why": row.get("close_reason") or row.get("status"),
+            "gross_r": ((row["exit_price"] - row["entry"]) /
+                        (row["entry"] - (row.get("init_stop") or row["stop"])))
+                       if row.get("exit_price") else None,
             "r": r, "pnl_pct": row.get("pnl_pct"), "pnl_usd": row.get("pnl_usd"),
         })
     totals = card["stats"].get("totals") or {}
@@ -218,7 +226,7 @@ def scan_day(hist: dict, ticker: str, day) -> DayResult:
                                  hist["prev_close"].get(day), ticker=ticker,
                                  market_i5=hist.get("market_i5"),
                                  market_sign=int(hist.get("market_sign", 1)),
-                                 sector=hist.get("sector"))
+                                 sector=hist.get("sector"), ref=hist.get("ref"))
     with tempfile.TemporaryDirectory(prefix="replay-scan-") as tmp:
         db = Path(tmp) / "scan.db"
         try:
@@ -387,7 +395,7 @@ def main(argv=None) -> None:
 
     def _load(tk: str) -> dict:
         if tk not in hists:
-            hists[tk] = replay.load_history(tk)
+            hists[tk] = replay.with_references(replay.load_history(tk), tk)
         return hists[tk]
 
     days: set = set()

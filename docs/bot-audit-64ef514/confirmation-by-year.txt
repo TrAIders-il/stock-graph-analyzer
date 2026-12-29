@@ -1,0 +1,17 @@
+sample          bot   n  dates  gross  fee_only   net    total  win_pct   pf   low  high  no_best  drawdown  double_drag
+   all        close 440    378  -0.16     -5.16 -6.43 -2830.03    42.95 0.51 -8.68 -4.13    -6.72   3012.24        -7.71
+   all close-volume 164    158   1.98     -3.02 -4.29  -704.06    47.56 0.64 -7.69 -0.84    -4.74    732.72        -5.57
+2020 close 53 -2.136
+2020 close-volume 22 -5.321
+2021 close 38 -5.762
+2021 close-volume 12 -1.774
+2022 close 90 -5.487
+2022 close-volume 36 0.054
+2023 close 31 -11.847
+2023 close-volume 12 -13.579
+2024 close 51 -9.964
+2024 close-volume 17 -11.511
+2025 close 69 -5.403
+2025 close-volume 21 1.556
+2026 close 108 -6.998
+2026 close-volume 44 -5.493

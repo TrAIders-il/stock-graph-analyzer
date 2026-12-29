@@ -872,7 +872,8 @@ def _price_of(res) -> float | None:
 
 def _quiet_price(tk: str) -> float | None:
     try:
-        return _price_of(_run_quiet(tk))
+        result = _run_quiet(tk)
+        return setup_bots.current_price(getattr(result, "quote", None), session.now_et())
     except Exception:
         return None
 
@@ -1106,7 +1107,7 @@ def _run_bots(ticker: str, plan, reports=None, verdict=None, rec=None,
 
     The Gap-and-Go bots have their own ORB entry logic (gap + window + OR-High
     break + volume). No bot opens during the opening-range freeze (first 15 min)."""
-    if phase == "opening_range":
+    if phase in ("opening_range", "closed", "premarket"):
         return                                    # 15-min freeze: no entries
     _run_gap_bots(ticker, reports, orange, price)
     if not getattr(plan, "actionable", True) or _is_extended(plan):
@@ -1115,7 +1116,7 @@ def _run_bots(ticker: str, plan, reports=None, verdict=None, rec=None,
         try:
             if cond(plan) and not virtualbook.has_open(ticker, name, user_id=st.session_state.auth_user_id):
                 row = virtualbook.open_position(
-                    ticker=ticker, trader=name, entry=plan.entry, stop=plan.stop,
+                    ticker=ticker, trader=name, entry=price if price and plan.kind == "immediate" else plan.entry, stop=plan.stop,
                     target=plan.target1, kind=plan.kind, trigger=plan.trigger,
                     horizon_days=3,
                     snapshot=_plan_snapshot(plan, reports, verdict, rec),
@@ -1139,7 +1140,7 @@ def _run_reversal_bots(tk: str, res, price: float | None, phase=None) -> None:
         card = build_day_card(reports, price)
         if card is not None:
             higher_trend = None
-            for tf in (Timeframe.M1, Timeframe.D5, Timeframe.M6):
+            for tf in (Timeframe.M1, Timeframe.M6, Timeframe.Y1):
                 rep = reports.get(tf)
                 if rep is not None:
                     higher_trend = rep.trend.direction
@@ -1211,8 +1212,9 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
             market_sign=setup_bots.market_sign(tk), **setup_bots.reference(tk, uid))
     except Exception:
         return
-    for dec in setup_bots.decisions(ctx, opening_range=phase == "opening_range"):
-        if not dec.fired:
+    for signal in setup_bots.decisions(ctx, opening_range=phase == "opening_range"):
+        dec = setup_bots.live_fill(signal, ctx, res.quote, session.now_et())
+        if not dec:
             continue
         try:
             if virtualbook.has_open(tk, dec.variant, user_id=uid):
@@ -1221,11 +1223,9 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
                 ticker=tk, trader=dec.variant, entry=dec.entry, stop=dec.stop,
                 target=dec.target, kind="immediate", horizon_days=1,
                 managed=setup_bots.is_managed(dec),
-                snapshot=setup_bots.snapshot(dec, ctx.asof), user_id=uid)
+                snapshot=setup_bots.snapshot(dec, ctx.asof + setup_bots.BAR), user_id=uid)
             if row is None:                # the target doesn't pay for the fee
                 continue
-            if setup_bots.stopped_on_fill(dec, ctx):
-                virtualbook.close_position(row["id"], dec.stop, "stop_hit", user_id=uid)
             st.toast(f"{dec.variant} opened {dec.setup} {tk} at \\${dec.entry:.2f} "
                      f"(stop \\${dec.stop:.2f}, target \\${dec.target:.2f})",
                      icon=":material/adjust:")
@@ -1236,9 +1236,9 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
                     ticker=tk, trader=twin.bot.name, entry=dec.entry, stop=dec.stop,
                     target=dec.target, kind="immediate", horizon_days=1,
                     stake=twin.stake, managed=setup_bots.is_managed(dec),
-                    snapshot=twin.snapshot(setup_bots.snapshot(dec, ctx.asof)), user_id=uid)
-                if row and setup_bots.stopped_on_fill(dec, ctx):
-                    virtualbook.close_position(row["id"], dec.stop, "stop_hit", user_id=uid)
+                    snapshot=twin.snapshot(setup_bots.snapshot(dec, ctx.asof + setup_bots.BAR)), user_id=uid)
+                if not row:
+                    continue
                 st.toast(f"{twin.bot.name} opened {dec.setup} {tk} at \\${dec.entry:.2f} "
                          f"({twin.tier} score, \\${twin.stake:,.0f})", icon=":material/adjust:")
         except Exception:
@@ -1478,18 +1478,11 @@ def _radar_body(tracked: list[str]) -> None:
                 # `res` is already in hand — going back through _quiet_price
                 # would re-enter st.cache_data and pay a full unpickle of a
                 # seven-timeframe AnalysisResult just to read one float.
-                px = _price_of(res)
+                px = setup_bots.current_price(getattr(res, "quote", None), session.now_et())
                 reports = res.reports if res is not None else None
-                _run_bots(tk, plan, reports=reports, orange=orange,
-                          price=px, phase=phase)
-                _run_reversal_bots(tk, res, px, phase)
-                _run_setup_bots(tk, res, phase)
                 if px:
                     dec = _radar_decision_rep(res) if res is not None else None
                     tc = getattr(dec, "trend_change", None)
-                    virtualbook.manage(
-                        tk, px, reports, tc,
-                        user_id=st.session_state.auth_user_id)   # before mark
                     for chg in virtualbook.mark(
                             tk, px, user_id=st.session_state.auth_user_id):
                         if chg["status"] == "closed":
@@ -1499,6 +1492,10 @@ def _radar_body(tracked: list[str]) -> None:
                         else:
                             st.toast(f"{chg['trader']}'s breakout order filled in {tk}",
                                      icon=":material/bolt:")
+                    virtualbook.manage(tk, px, reports, tc, user_id=st.session_state.auth_user_id)
+                    _run_bots(tk, plan, reports=reports, orange=orange, price=px, phase=phase)
+                    _run_reversal_bots(tk, res, px, phase)
+                    _run_setup_bots(tk, res, phase)
             _radar_card(tk, plan, res, tier=tier)
     st.caption("Adaptive scan: imminent setups refresh every 5 to 10 seconds, far "
                "buildups about every minute. No entries in the first 15 minutes after "
@@ -1692,6 +1689,7 @@ def _portfolio_panel() -> None:
         cur_book, old_book = traders.split_current(book)
 
         def _history_rows(positions: list[dict]) -> list[dict]:
+            parts = {p["id"]: costs.booked_pnl(p) for p in positions}
             return [{
                 "closed": _fmt_ts(p.get("closed_ts") or p.get("closed")),
                 "ticker": p["ticker"],
@@ -1699,6 +1697,9 @@ def _portfolio_panel() -> None:
                 "stake $": p.get("stake", 1000.0),
                 "entry": p["entry"], "exit": p.get("exit_price"),
                 "P&L %": p.get("pnl_pct"), "P&L $": p.get("pnl_usd"),
+                "before costs $": getattr(parts[p["id"]], "gross_usd", None),
+                "fees $": getattr(parts[p["id"]], "fee_usd", None),
+                "execution $": getattr(parts[p["id"]], "drag_usd", None),
                 "score": p.get("snapshot", {}).get("score"),
                 "setup": p.get("snapshot", {}).get("setup"),
             } for p in reversed(positions)]
@@ -1728,8 +1729,10 @@ def _portfolio_panel() -> None:
                 line += f" · open unrealized **\\${unreal:+,.0f}**{unpriced}"
             st.markdown(line)
             st.caption("Realized = closed trades (cancelled orders excluded). Unrealized = "
-                       "open positions marked to the latest price: (now − entry) × shares. "
-                       "Armed breakout orders hold no shares yet, so they add nothing.")
+                       "open positions as if sold at the latest price. Both are net: the move "
+                       "between the fills, less the round-trip fee and the modeled spread and "
+                       "slippage. Trades booked before those costs existed keep the result they "
+                       "had. Armed breakout orders hold no shares yet, so they add nothing.")
             old_done = [p for p in old_book if p["status"] == "closed"
                         and p.get("close_reason") != "cancelled"]
             if old_done:
@@ -1743,8 +1746,9 @@ def _portfolio_panel() -> None:
                 rows = []
                 for p in live:
                     cur = prices.get(p["ticker"])
-                    upnl = ((cur / p["entry"] - 1) * 100) if (cur and p["status"] == "open") else None
-                    udollar = (upnl / 100 * p.get("stake", 1000.0)) if upnl is not None else None
+                    udollar = (costs.open_pnl(p, cur).net_usd
+                               if cur and p["status"] == "open" else None)
+                    upnl = udollar / p["stake"] * 100 if udollar is not None else None
                     rows.append({
                         "ticker": p["ticker"], "trader": p["trader"],
                         "status": ("retest" if (p["status"] == "pending" and p.get("broke_out_ts"))
@@ -1772,8 +1776,10 @@ def _portfolio_panel() -> None:
                     pid = sel.split(" · ")[-1]
                     pos = next((p for p in live if p["id"] == pid), None)
                     px = prices.get(pos["ticker"]) if pos else None
+                    if not px and pos and pos["status"] == "open":
+                        st.warning("No fresh market quote. Position remains open.")
                     closed = virtualbook.close_position(
-                        pid, px or (pos or {}).get("entry", 0), user_id=st.session_state.auth_user_id)
+                        pid, px, user_id=st.session_state.auth_user_id)
                     if closed:
                         st.toast(f"Closed {closed['ticker']} "
                                  f"({closed.get('pnl_pct', 0):+.1f}%)", icon=":material/sell:")
@@ -1795,15 +1801,20 @@ def _portfolio_panel() -> None:
                 bot_df = pd.DataFrame(report["rows"]).rename(columns={
                     "win_rate": "win %", "avg_pnl_pct": "avg %",
                     "realized_usd": "realized $", "unrealized_usd": "unrealized $",
+                    "gross_usd": "before costs $", "fees_usd": "fees $",
+                    "drag_usd": "execution $",
                     "total_usd": "total $", "last_close": "last close"})
                 bot_df = bot_df[["trader", "status", "added", "total $", "realized $",
+                                 "before costs $", "fees $", "execution $",
                                  "unrealized $", "closed", "win %", "avg %", "wins",
                                  "losses", "open", "armed", "cancelled", "last close",
                                  "rule"]]
                 st.dataframe(
                     _pnl_style(bot_df.sort_values("total $"),
                                pct_cols=["avg %"],
-                               usd_cols=["realized $", "unrealized $", "total $"]),
+                               usd_cols=["realized $", "unrealized $", "total $",
+                                         "before costs $"],
+                               price_cols=["fees $", "execution $"]),
                     use_container_width=True, hide_index=True,
                     height=min(420, 40 + 36 * len(bot_df)))
                 if report["months"]:
@@ -1897,8 +1908,9 @@ def _portfolio_panel() -> None:
                         st.caption(f"Their {len(old_hist)} closed trades")
                         st.dataframe(
                             _pnl_style(pd.DataFrame(_history_rows(old_hist)),
-                                       pct_cols=["P&L %"], usd_cols=["P&L $"],
-                                       price_cols=["stake $", "entry", "exit"]),
+                                       pct_cols=["P&L %"], usd_cols=["P&L $", "before costs $"],
+                                       price_cols=["stake $", "entry", "exit", "fees $",
+                                                   "execution $"]),
                             use_container_width=True, height=240)
                         # Managed vs fixed — is the Gap-and-Go bot SMARTER? Paired on the
                         # same ORB entry (shared cohort_id), so this isolates the exit
@@ -1936,8 +1948,9 @@ def _portfolio_panel() -> None:
                 h_rows = _history_rows(hist)
                 st.dataframe(
                     _pnl_style(pd.DataFrame(h_rows),
-                               pct_cols=["P&L %"], usd_cols=["P&L $"],
-                               price_cols=["stake $", "entry", "exit"]),
+                               pct_cols=["P&L %"], usd_cols=["P&L $", "before costs $"],
+                               price_cols=["stake $", "entry", "exit", "fees $",
+                                           "execution $"]),
                     use_container_width=True, height=240)
             st.caption("Traders: " + " · ".join(
                 f"**{t}** ({rule})" for t, rule in virtualbook.TRADER_RULES.items()
@@ -2001,7 +2014,8 @@ def _journal_panel() -> None:
         st.dataframe(_pnl_style(pd.DataFrame(rows), pct_cols=["result %"],
                                 price_cols=["entry", "stop", "target"]),
                      use_container_width=True, height=260)
-        st.caption("Statuses update when you press Evaluate (or just leave records to "
+        st.caption("Result % is the price move of the alert, before any fee, spread or slippage. "
+                   "Statuses update when you press Evaluate (or just leave records to "
                    "mature — fast props expire after 3 trading days at mark-to-market). "
                    "Use the per-level win rates to keep tuning the algorithm: if ≥80% "
                    "props don't beat ≥60% ones, the score needs recalibration.")
@@ -2746,16 +2760,10 @@ def _live_mid_frame(ctx: dict) -> None:
     # BEFORE mark so a freshly-tightened stop can close on the same tick.
     mark_gap = 2 if virtualbook.has_any_open(
         ticker, user_id=st.session_state.auth_user_id) else 10
-    if plan is not None and live_price and now - ss.get("vb_last_mark", 0) > mark_gap:
+    if live_price and now - ss.get("vb_last_mark", 0) > mark_gap:
         ss.vb_last_mark = now
         phase = session.market_phase()
         orange = _opening_range(ticker, ctx["result"])
-        _run_bots(ticker, plan, reports=shared["reports"], verdict=shared["swing_verdict"],
-                  rec=shared["swing_rec"], orange=orange, price=live_price, phase=phase)
-        tc = d1.trend_change if d1 is not None else None
-        virtualbook.manage(
-            ticker, live_price, shared["reports"], tc,
-            user_id=st.session_state.auth_user_id)
         for chg in virtualbook.mark(
                 ticker, live_price, user_id=st.session_state.auth_user_id):
             if chg["status"] == "closed":
@@ -2764,6 +2772,13 @@ def _live_mid_frame(ctx: dict) -> None:
             else:
                 st.toast(f"{chg['trader']}'s breakout order filled in {ticker}",
                          icon=":material/bolt:")
+
+        tc = d1.trend_change if d1 is not None else None
+        virtualbook.manage(ticker, live_price, shared["reports"], tc,
+                           user_id=st.session_state.auth_user_id)
+        if plan is not None:
+            _run_bots(ticker, plan, reports=shared["reports"], verdict=shared["swing_verdict"],
+                      rec=shared["swing_rec"], orange=orange, price=live_price, phase=phase)
 
     if ctx["buy_price"] and plan is not None and live_price:
         _cost_basis_block(ctx["buy_price"], live_price, plan.stop, plan.target1)

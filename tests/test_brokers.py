@@ -90,7 +90,7 @@ def test_sim_bracket_stop_hit_cancels_target():
     b.set_price("SNXX", 28.9)
     assert b.get_order("t1-stop").state is OrderState.FILLED
     assert b.get_order("t1-target").state is OrderState.CANCELLED
-    assert b.positions() == [] and b.account().cash == pytest.approx(990)
+    assert b.positions() == [] and b.account().cash == pytest.approx(989)
 
 
 def test_sim_limit_entry_arms_legs_only_after_fill():
@@ -181,10 +181,10 @@ def test_router_skips_an_order_too_small_for_its_fee():
 
 
 def test_router_daily_loss_limit():
-    r, b = _router(daily_loss_limit_usd=5)
+    r, b = _router(daily_loss_limit_usd=16)
     r.on_open(_trade(id="t1"))
-    b.set_price("SNXX", 28.5)                     # stop at 29 → −$10 on 10 shares
-    assert realized_today(b.fills(0)) == pytest.approx(-10)
+    b.set_price("SNXX", 28.0)  # gap through 29 costs $20
+    assert realized_today(b.fills(0)) == pytest.approx(-20)
     b.set_price("SNXX", 30)
     assert "daily loss limit" in r.on_open(_trade(id="t2")).reason
 

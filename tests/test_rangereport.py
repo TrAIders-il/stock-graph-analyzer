@@ -50,8 +50,9 @@ def book(owner):
 def test_the_days_add_up_to_the_trades(book):
     rng = rr.load(MON, FRI, user_id=book)
     total = rr.measure(rng.rows, rng.ledger)
-    # AAA +75, HLD +27.50 (only its buy paid), CCC -55, DDD +55 twice
-    assert total["range_usd"] == pytest.approx(75 + 27.5 - 55 + 55 + 55)
+    # each trade less $5 fees and $1 execution: AAA +74, CCC -56, DDD +54 twice; HLD +27
+    # (only its buy paid: $2.50 and $0.50)
+    assert total["range_usd"] == pytest.approx(74 + 27 - 56 + 54 + 54)
     assert rr.mismatch(rng) == 0
     days = rr.daily(rng)
     assert [d["day"] for d in days] == [MON, TUE, WED, THU, FRI]
@@ -61,6 +62,7 @@ def test_the_days_add_up_to_the_trades(book):
     for d in days:
         assert d["usd"] == pytest.approx(dr.report(d["day"], user_id=book)["totals"]["day_usd"], abs=.02)
     assert total["account_usd"] == 40_000 and total["fees_usd"] == 22.5
+    assert total["drag_usd"] == 4.5 and total["drag_unknown"] == 0
     assert days[1]["worst"] == "bot-gap-mgd" and days[2]["wins"] == 2
 
 
@@ -68,7 +70,7 @@ def test_the_days_add_up_to_the_trades(book):
 def test_every_split_adds_up_to_the_total(book, dimension):
     rng = rr.load(MON, FRI, user_id=book)
     total, parts = rr.measure(rng.rows, rng.ledger), rr.split(rng, dimension)
-    for key in ("range_usd", "closed", "opened", "fees_usd"):
+    for key in ("range_usd", "closed", "opened", "fees_usd", "drag_usd", "gross_usd"):
         assert sum(p[key] for p in parts.values()) == pytest.approx(total[key])
     cells = rr.grid(rng, dimension, "bot", "range_usd")
     assert cells.sum().sum() == pytest.approx(total["range_usd"])
@@ -77,8 +79,8 @@ def test_every_split_adds_up_to_the_total(book, dimension):
 def test_the_percent_grid_is_each_cells_own_percent(book):
     rng = rr.load(MON, FRI, user_id=book)
     cells = rr.grid(rng, "ticker", "bot", "range_pct")
-    # DDD by bot-gap-mgd: +$55 out of that one bot's $10,000
-    assert cells.loc["DDD", "bot-gap-mgd"] == pytest.approx(0.55)
+    # DDD by bot-gap-mgd: +$54 out of that one bot's $10,000
+    assert cells.loc["DDD", "bot-gap-mgd"] == pytest.approx(0.54)
     assert pd.isna(cells.loc["DDD", "bot-GO"])
     assert rr.MEASURES["range_pct"] == "Result %"
 
@@ -86,7 +88,7 @@ def test_the_percent_grid_is_each_cells_own_percent(book):
 def test_fees_as_a_share_of_the_result_before_them(book):
     rng = rr.load(MON, FRI, user_id=book)
     total = rr.measure(rng.rows, rng.ledger)
-    assert total["gross_usd"] == pytest.approx(157.5 + 22.5)
+    assert total["gross_usd"] == pytest.approx(153 + 22.5 + 4.5)     # net, fees, execution
     assert total["fee_share"] == round(22.5 / 180 * 100)
     parts = rr.split(rng, "ticker")
     assert sum(p["gross_usd"] for p in parts.values()) == pytest.approx(total["gross_usd"])
@@ -112,7 +114,7 @@ def test_a_missing_close_is_unknown_and_lands_on_the_next_day(owner):
     days = rr.daily(rng)
     assert days[1]["unknown"] == 1 and days[1]["usd"] == 0
     assert days[2]["usd"] == pytest.approx(40)
-    assert rr.measure(rng.rows, rng.ledger)["range_usd"] == pytest.approx(47.5)
+    assert rr.measure(rng.rows, rng.ledger)["range_usd"] == pytest.approx(47)
     # carried in with no price before the range: that part is unknown, never invented
     late = rr.build(rows, TUE, TUE, {TUE: {"HLD": 105.0}})
     assert late.rows["range_usd"].isna().all() and rr.attention(late)
@@ -125,7 +127,7 @@ def test_quality_is_judged_per_idea_and_small_samples_say_so(book):
     assert total["win_rate"] == 75 and total["early"]
     assert total["win_low"] == 21 and total["win_high"] == 94
     assert rr.likely_range(0, 0) is None
-    assert total["profit_factor"] == pytest.approx(185 / 55, abs=.01)
+    assert total["profit_factor"] == pytest.approx(182 / 56, abs=.01)
     assert rr.worst_fall([10, -30, 5, -10, 50]) == -35
     assert rr.losing_streaks([True, False, False, True, False]) == (2, 1)
 
@@ -224,19 +226,20 @@ def test_every_section_renders(book, section):
     app = _page(book, rr_section=section)
     if section not in ("One day", "Not traded", "Health"):
         shown = {m.label: m.value for m in app.metric}
-        # closed: +75 -55 +55 +55 out of four trades of $1,000
-        assert shown["Net profit"] == "$130.00" and shown["Net % of the trades"] == "+3.25%"
-        assert shown["Out of the accounts"] == "+0.39%"
+        # closed: +74 -56 +54 +54 out of four trades of $1,000
+        assert shown["Net profit"] == "$126.00" and shown["Net % of the trades"] == "+3.15%"
+        assert shown["Out of the accounts"] == "+0.38%"
+        assert "after $20.00 fees and $4.00 execution" in [m.delta for m in app.metric]
 
 
 def test_the_page_filters_splits_and_opens_a_saved_view(book):
     app = _page(book, rr_section="Explore", rr_across="bot", rr_bots=["bot-GO"])
-    assert app.metric[1].value == "+7.50%"
+    assert app.metric[1].value == "+7.40%"
     dr._REPOSITORY.save_view(book, "gap bot", {"bots": ["bot-gap-mgd"], "period": "Custom"})
     app = _page(book)
     app.selectbox(key="rr_view").set_value("gap bot").run(timeout=60)
     assert not app.exception and app.multiselect(key="rr_bots").value == ["bot-gap-mgd"]
-    assert app.metric[0].value == "$0.00"                        # -55 and +55
+    assert app.metric[0].value == "-$2.00"                       # -56 and +54
 
 
 def test_choices_survive_a_look_at_one_day(book):
@@ -246,7 +249,7 @@ def test_choices_survive_a_look_at_one_day(book):
     app.session_state["rr_section"] = "Bots"
     app.run(timeout=60)
     assert not app.exception and app.multiselect(key="rr_bots").value == ["bot-GO"]
-    assert app.metric[1].value == "+7.50%"
+    assert app.metric[1].value == "+7.40%"
 
 
 def test_a_user_without_trades_sees_an_empty_page(owner):

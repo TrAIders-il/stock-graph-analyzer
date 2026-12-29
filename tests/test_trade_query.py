@@ -42,7 +42,7 @@ def conn(raw):
 def test_friendly_columns(conn):
     row = conn.execute("SELECT opened_at, entry_time, weekday, hold_min, risk_pct, r, score_band "
                        "FROM closed_trades WHERE strategy = 'sb-am-bias'").fetchone()
-    assert row == ("2026-12-01 10:05", "10:00", "Tue", 60, 2.0, 1.75, "70-79")  # +4% less the $5 fee
+    assert row == ("2026-12-01 10:05", "10:00", "Tue", 60, 2.0, 1.7, "70-79")  # +4% less $5 fee, $1 execution
 
 
 def test_matches_the_app_report_card(conn, owner):

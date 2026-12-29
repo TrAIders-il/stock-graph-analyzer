@@ -1,0 +1,28 @@
+NBIZ 5
+NBIS 5
+INTC 5
+MU 5
+AMD 5
+NVDA 5
+SMCI 5
+SNDQ 5
+SNDK 5
+PLTR 5
+SNXX 5
+TSLA 5
+QQQ.pkl 6bc4e5f45f637183c2a546e0eea232d921fd1a1e90cc99163e1b9061e3a7d867
+fund-names.json 5415ca863185f4b3186db04360ab7fb621b4a56cfe28dc11bd74a17a9ee7e303
+bars            53110
+unfinished      43903
+different       43653
+days               60
+errors              0
+parity_diffs        0
+dtype: int64
+                   n  dates    pnl     r
+trader                                  
+bot-gap-mgd        1      1  -8.06 -0.05
+bot-gap-score      1      1  -8.06 -0.05
+rev-strong-touch   2      2 -18.66 -2.00
+rev-trend-confirm  1      1  -8.58 -1.00
+xfade-score        6      3  75.09  4.00

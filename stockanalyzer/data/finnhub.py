@@ -83,6 +83,7 @@ class Quote:
     prev_close: float | None = None
     source: str = ""
     session: str = "regular"   # regular / pre-market / after-hours
+    observed_ts: float | None = None
 
     @property
     def is_extended(self) -> bool:
@@ -188,7 +189,7 @@ class FinnhubClient:
             price=float(d["c"]),
             regular_close=float(d["c"]),
             prev_close=float(d["pc"]) if d.get("pc") else None,
-            source="finnhub",
+            source="finnhub", observed_ts=float(d["t"]) if d.get("t") else None,
         )
 
     def news(self, ticker: str, _from: str, _to: str) -> list:

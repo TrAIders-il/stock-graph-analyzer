@@ -16,15 +16,10 @@ screen's numbers are in ``docs/plans/2026-12-20-level-fade-plan.md``):
 - Side (the book is long-only): leverage < 0 (an inverse ETF) fades the reference's
   **high**: a long in the inverse ETF is a short in the stock. Leverage > 0 (the
   stock itself, or a long ETF) buys the bounce at the reference's **low**.
-- Entry, no confirmation: a resting order 0.2% before the zone, on the reference's
-  price. The session opening inside the band fills at the open; opening beyond the
-  zone means the edge is already broken: no trade. 09:30–15:00, one trade a day.
-  This setup may fire in the opening range (``OPENING_RANGE_OK``): most of its
-  fills are in the first minutes.
-- Stop: ``stop_pct`` beyond the far side of the zone (on the reference).
-- Prices on the traded ticker: a leveraged ETF moves as an affine map of its stock
-  within a day, so a reference price x maps to ``base_t * (1 + L * (x / base_r - 1))``
-  from the previous bar's closes (the opening prints for an open fill).
+- A touch 0.2% before the zone signals a possible trade. The first executable
+  price after observing the signal determines entry. No retroactive ETF fill.
+- Stop distance uses signed leverage and the reference's remaining distance to
+  invalidation, measured from synchronized closing prints.
 - Exit (``trail_stop``): the hard stop until the open profit reaches +1R; then the
   stop goes to the entry (breakeven); then it rises to each broken resistance: a
   confirmed 5-min pivot high (2 bars each side) that a completed bar closed above,
@@ -35,7 +30,7 @@ screen's numbers are in ``docs/plans/2026-12-20-level-fade-plan.md``):
   harness judges with ``judge_trade``, the same function bar by bar.
 
 Not modelled: news, the market's direction, volume, 1-minute fills, an ETF's
-tracking error beyond the affine map (the entry is clamped into the bar's range).
+tracking error beyond the stop approximation.
 """
 from __future__ import annotations
 
@@ -142,8 +137,11 @@ def signal(ctx: SetupContext, cfg: LevelFadeConfig) -> SetupDecision:
     s = ctx.session
     if s is None or not len(s):
         return no(cfg, NAME, "no session bars")
+    if ctx.reference_required and (ctx.ref_session is None or ctx.ref_daily is None
+                                   or ctx.ref_leverage is None):
+        return no(cfg, NAME, "missing required underlying")
     rs, daily, lev = reference(ctx)
-    if lev == 0:
+    if not np.isfinite(lev) or lev == 0:
         return no(cfg, NAME, "zero leverage")
     if rs is not s:
         rs = rs.reindex(s.index)
@@ -163,20 +161,17 @@ def signal(ctx: SetupContext, cfg: LevelFadeConfig) -> SetupDecision:
     if lev == 1.0 and rs is s:
         entry, stop = r_fill, r_stop
     else:
-        o, h, l, c = (s[col].to_numpy(dtype=float) for col in ("open", "high", "low", "close"))
-        bt, br = (o[0], ro[0]) if k == 0 else (c[k - 1], rc[k - 1])
-
-        def to_t(x: float) -> float:
-            return bt * (1 + lev * (x / br - 1))
-
-        entry, stop = to_t(r_fill), to_t(r_stop)
-        clamped = min(max(entry, l[k]), h[k])         # it must have traded in the bar
-        stop, entry = stop + (clamped - entry), clamped
+        # Translate remaining structural risk only. The fund quote sets the
+        # decision price. The actual entry waits for the next tradable print.
+        entry = float(s["close"].iloc[-1])
+        if rc[k] <= 0 or (rc[k] - r_stop) * lev <= 0:
+            return no(cfg, NAME, "underlying invalidated before the decision")
+        stop = entry * (1 + lev * (r_stop / rc[k] - 1))
     what = "high" if side < 0 else "low"
     why = (f"{'fade' if side < 0 else 'bounce at'} the 52-week {what} {ext:.2f} + round "
            f"{rnd:g} (zone {zl:.2f}–{zh:.2f}, stop {r_stop:.2f} on the underlying)")
     return fire(cfg, NAME, why, entry, stop, entry + cfg.target_r * (entry - stop),
-                filled_intrabar=True)
+                filled_intrabar=rs is s)
 
 
 # ── the exit ───────────────────────────────────────────────────────────────── #
@@ -200,7 +195,7 @@ def trail_stop(entry: float, init_stop: float, cur_stop: float,
         len(after_fill) and float(after_fill["high"].max()) >= entry + cfg.be_at * risk)
     if not armed:
         return None
-    new, why = max(cur_stop, entry), f"+{cfg.be_at:g}R reached: stop to breakeven"
+    new, why = max(cur_stop, entry), f"+{cfg.be_at:g}R reached: stop to breakeven (entry, before costs)"
     h = session["high"].to_numpy(dtype=float)
     last = float(session["close"].iloc[-1])
     broken = [p for p in pivot_highs(h) if last > p]
@@ -208,7 +203,7 @@ def trail_stop(entry: float, init_stop: float, cur_stop: float,
         lvl = max(broken) * (1 - cfg.pad)
         if lvl > new:
             new, why = lvl, f"closed above the {max(broken):.2f} swing high: stop under it"
-    if new > cur_stop + 1e-9:
+    if cur_stop + 1e-9 < new < last:
         return round(new, 4), why
     return None
 
@@ -224,11 +219,21 @@ def judge_trade(dec: SetupDecision, sess: pd.DataFrame, j: int, cfg: LevelFadeCo
     cur = init
     status, px, k_exit = None, None, len(sess) - 1
     if l[j] <= cur:
-        status, px, k_exit = "stop", cur, j
+        status, px, k_exit = "stop", min(cur, o[j]), j
+    elif not dec.filled_intrabar and h[j] >= dec.target:
+        status, px, k_exit = "target", dec.target, j
     else:
         upd = trail_stop(entry, init, cur, sess.iloc[j:j + 1], sess.iloc[:j + 1], cfg)
         cur = upd[0] if upd else cur
+        from ..data.market_session import last_bar_clock
+        cutoff = last_bar_clock(sess.index[j])
         for k in range(j + 1, len(sess)):
+            if t[k] == cutoff and cur < o[k] < dec.target:
+                status, px, k_exit = "eod", o[k], k
+                break
+            if o[k] >= dec.target:
+                status, px, k_exit = "target", dec.target, k
+                break
             if l[k] <= cur:
                 status = "trail" if cur > init + 1e-9 else "stop"
                 px, k_exit = min(cur, o[k]), k
@@ -240,6 +245,7 @@ def judge_trade(dec: SetupDecision, sess: pd.DataFrame, j: int, cfg: LevelFadeCo
             cur = upd[0] if upd else cur
         else:
             status, px = "eod", float(c[-1])
+    from .. import costs
     gross = (px - entry) / risk
-    return {"status": status, "gross_r": float(gross), "net_r": float(gross) - spread / risk,
+    return {"status": status, "gross_r": float(gross), "net_r": costs.net_r(entry, init, gross, drag=spread),
             "risk_pct": risk / entry * 100, "exit_t": t[k_exit]}

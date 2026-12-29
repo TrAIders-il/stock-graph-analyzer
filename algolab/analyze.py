@@ -143,29 +143,31 @@ def managed_ab(user_id: str) -> None:
 
 
 def cost_table(rows: list[dict]) -> dict:
-    """Per trader: n, gross R, R after the common cost model, avg gross % per trade and
-    the account view (``stockanalyzer.costs``). Pure, so tests can feed rows."""
+    """Per trader: n, the booked net $ (never changed), and the NORMALIZED comparison:
+    every trade repriced from its raw fills with the same fee and drag, so trades booked
+    before those costs existed can stand beside newer ones (``costs.normalized_pnl``).
+    Gross R, net R and the account view are normalized. Pure, so tests can feed rows."""
     from stockanalyzer import costs
     out: dict[str, dict] = {}
     for r in rows:
-        entry, exit_px = r.get("entry"), r.get("exit_price")
-        stop = r.get("init_stop") or r.get("stop")
-        if not entry or exit_px is None or not stop or float(entry) <= float(stop):
+        pnl = costs.normalized_pnl(r) if r.get("entry") and r.get("shares") else None
+        if pnl is None or pnl.net_r is None:
             continue
-        entry, exit_px, stop = float(entry), float(exit_px), float(stop)
-        risk = entry - stop
-        # managed closes already paid the flat spread; add it back to get gross
-        gross_px = exit_px + (costs.PER_SHARE if r.get("managed") else 0.0)
-        gross_r = (gross_px - entry) / risk
-        b = out.setdefault(r.get("trader") or "?", {"n": 0, "gross_r": 0.0, "net_r": 0.0,
-                                                     "pcts": []})
+        b = out.setdefault(r.get("trader") or "?", {
+            "n": 0, "booked_usd": 0.0, "older": 0, "net_usd": 0.0, "gross_r": 0.0,
+            "net_r": 0.0, "moves": []})
         b["n"] += 1
-        b["gross_r"] += gross_r
-        b["net_r"] += gross_r - costs.cost_r(entry, stop)
-        b["pcts"].append((gross_px / entry - 1) * 100)
+        b["booked_usd"] += r["pnl_usd"]
+        b["older"] += costs.cost_basis(r) != costs.MODELED
+        b["net_usd"] += pnl.net_usd
+        b["gross_r"] += pnl.gross_r
+        b["net_r"] += pnl.net_r
+        b["moves"].append((pnl.gross_usd / (r["entry"] * r["shares"]) * 100,
+                           costs.drag_pct(r["entry"])))
     for b in out.values():
-        b["account"] = costs.account_view(b.pop("pcts"))
-        b["gross_r"], b["net_r"] = round(b["gross_r"], 2), round(b["net_r"], 2)
+        b["account"] = costs.account_view(b.pop("moves"))
+        for k in ("booked_usd", "net_usd", "gross_r", "net_r"):
+            b[k] = round(b[k], 2)
     return out
 
 
@@ -176,15 +178,19 @@ def cost_view(user_id: str) -> None:
     if not table:
         print("No closed trades with a stop yet.")
         return
-    print(f"R cost = max(${costs.PER_SHARE:.2f}/share, {costs.BPS:g} bps) round trip. "
-          f"Account: ${costs.ACCOUNT_FEE:.0f} fee per round trip.")
+    print("Booked $ is what the book holds. Everything after it is a NORMALIZED COMPARISON: "
+          "all trades repriced\nfrom their raw fills with the same costs, "
+          f"${costs.ACCOUNT_FEE:.0f} fee and max(${costs.PER_SHARE:.2f}/share, {costs.BPS:g} bps) "
+          "drag per round trip. 'older' trades were\nbooked with fewer costs, so their booked $ "
+          "is higher than their normalized net $.")
     stakes = costs.ACCOUNT_STAKES
-    print(f"  {'trader':18s} {'n':>4} {'gross R':>8} {'net R':>8} {'avg %':>7} "
-          + " ".join(f"{'$%d' % s:>8}" for s in stakes) + "  break-even")
+    print(f"  {'trader':18s} {'n':>4} {'older':>5} {'booked $':>9} {'net $':>9} {'gross R':>8} "
+          f"{'net R':>8} {'avg %':>7} " + " ".join(f"{'$%d' % s:>8}" for s in stakes) + "  break-even")
     for k, v in sorted(table.items()):
         a = v["account"]
         be = a["breakeven_stake"]
-        print(f"  {k[:18]:18s} {v['n']:>4} {v['gross_r']:+8.2f} {v['net_r']:+8.2f} "
+        print(f"  {k[:18]:18s} {v['n']:>4} {v['older']:>5} {v['booked_usd']:+9.2f} "
+              f"{v['net_usd']:+9.2f} {v['gross_r']:+8.2f} {v['net_r']:+8.2f} "
               f"{a['avg_gross_pct']:+7.3f} "
               + " ".join(f"{a['net'][s]:+8.2f}" for s in stakes)
               + f"  {'never' if be == float('inf') else f'${be:,.0f}'}")

@@ -83,6 +83,20 @@ def asof_daily(daily_prior: pd.DataFrame, session_bars: pd.DataFrame,
     return pd.concat([daily_prior, today])
 
 
+def half_hours(i5, i30, decided):
+    """Open-stamped frames. Rebuild the incomplete interval from known prints only."""
+    width, step = pd.Timedelta(minutes=30), pd.Timedelta(minutes=5)
+    start = decided.floor("30min")
+    done = i30[i30.index + width <= decided]
+    part = i5[(i5.index >= start) & (i5.index + step <= decided)]
+    if not len(part) or not part.index.equals(pd.date_range(start, end=decided - step, freq=step)):
+        return done
+    bar = pd.DataFrame({"open": [part["open"].iloc[0]], "high": [part["high"].max()],
+                        "low": [part["low"].min()], "close": [part["close"].iloc[-1]],
+                        "volume": [part["volume"].sum()]}, index=[start])
+    return pd.concat([done, bar])
+
+
 def asof_reports(intraday5, intraday30, daily, day, t) -> dict:
     """The full multi-timeframe view the radar would have had at bar t."""
     sess = session_upto(intraday5, day, t)
@@ -90,7 +104,8 @@ def asof_reports(intraday5, intraday30, daily, day, t) -> dict:
     d1 = asof_intraday(intraday5, t, days=2)
     if len(d1) >= MIN_BARS:
         reports[Timeframe.D1] = analyze_timeframe(d1)
-    d5 = asof_intraday(intraday30, t, days=5)
+    decided = t + pd.Timedelta(minutes=5)
+    d5 = asof_intraday(half_hours(intraday5, intraday30, decided), t, days=5)
     if len(d5) >= MIN_BARS:
         reports[Timeframe.D5] = analyze_timeframe(d5)
     for tf in (Timeframe.M1, Timeframe.M6, Timeframe.Y1):
@@ -114,7 +129,7 @@ def decision_rep(reports: dict):
 
 def higher_trend(reports: dict):
     """The prevailing (daily) trend direction the reversal engine gates on."""
-    for tf in (Timeframe.M1, Timeframe.D5, Timeframe.M6):
+    for tf in (Timeframe.M1, Timeframe.M6, Timeframe.Y1):
         rep = reports.get(tf)
         if rep is not None:
             return rep.trend.direction

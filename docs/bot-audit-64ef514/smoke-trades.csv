@@ -1,0 +1,12 @@
+trader,setup,in,out,entry,exit,why,r,pnl_pct,pnl_usd,family,day,ticker
+xfade-score,double_bottom,10:35,11:45,498.899,507.0492,target_hit,1.0,1.13,11.34,scored,2026-12-18,AMD
+rev-trend-confirm,reversal_support,12:00,12:05,101.23,100.8679,stop_hit,-1.0,-0.86,-8.58,rev,2026-12-21,NBIS
+xfade-score,double_bottom,10:35,15:50,100.6953,98.6313,stop_hit,-1.0,-2.55,-25.5,scored,2026-12-21,NBIS
+xfade-score,double_bottom,12:20,14:35,29.49,30.0989,target_hit,1.0,1.56,15.65,scored,2026-12-18,NBIZ
+rev-strong-touch,reversal_support,14:10,15:05,36.25,36.0677,stop_hit,-1.0,-1.0,-10.03,rev,2026-12-23,NBIZ
+xfade-score,double_bottom,10:20,12:30,89.1,90.5927,target_hit,1.0,1.18,11.75,scored,2026-12-21,SNDK
+bot-gap-mgd,gap_and_go_orb,09:55,10:45,25.25,25.1727,stop_hit,-0.05,-0.81,-8.06,orb,2026-12-18,SNDQ
+bot-gap-score,gap_and_go_orb,09:55,10:45,25.25,25.1727,stop_hit,-0.05,-0.81,-8.06,scored,2026-12-18,SNDQ
+xfade-score,double_bottom,10:20,12:30,15.52,16.035,target_hit,1.0,2.82,28.18,scored,2026-12-21,SNXX
+rev-strong-touch,reversal_support,09:55,10:00,15.285,15.2295,stop_hit,-1.0,-0.86,-8.63,rev,2026-12-21,SNXX
+xfade-score,double_bottom,13:35,13:45,14.2007,14.4753,target_hit,1.0,1.68,33.67,scored,2026-12-22,SNXX

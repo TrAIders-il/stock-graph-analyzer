@@ -48,7 +48,8 @@ def _et(now=None) -> pd.Timestamp:
 
 
 def _is_weekday(ts: pd.Timestamp) -> bool:
-    return ts.weekday() < 5             # Mon..Fri
+    from .data.schedule import calendar
+    return ts.weekday() < 5 and calendar().is_session(ts.date())
 
 
 def market_phase(now=None) -> str:
@@ -81,6 +82,11 @@ def is_orb_window(now=None) -> bool:
     """True inside the Gap-and-Go entry window (9:45–11:30 ET, weekdays)."""
     ts = _et(now)
     return _is_weekday(ts) and _ORB_START <= ts.time() <= _ORB_END
+
+
+def entry_cutoff(now):
+    """Last regular bar opens here. Its high/low/close are still unknown."""
+    return close_time(now) - pd.Timedelta(minutes=5)
 
 
 def close_time(now=None) -> pd.Timestamp:

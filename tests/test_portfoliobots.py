@@ -230,7 +230,11 @@ def test_a_split_rescales_the_holding():
         tk="AAPL", buy_day="2026-12-01", entry=200.0, shares=10.0, size=2000.0, stop=180.0, init_stop=180.0,
         hi_close=200.0, last=200.0, days=3)])
     eq = rules.equity(st)
+    with pytest.raises(ValueError, match="unexplained"):
+        engine.apply_splits(st, prices)
+    prices.raw["AAPL"].loc[days[-1] + pd.Timedelta(days=1), "split"] = 4.0
     assert engine.apply_splits(st, prices) == ["AAPL x4"]
+    assert engine.apply_splits(st, prices) == []
     p = st["positions"][0]
     assert p["shares"] == 40 and p["entry"] == 50 and p["stop"] == 45
     assert rules.equity(st) == pytest.approx(eq)
@@ -239,7 +243,7 @@ def test_a_split_rescales_the_holding():
 def _fake_prices(end="2026-12-22", n=420):
     days = pd.bdate_range(end=end, periods=n)
     rng = np.random.default_rng(1)
-    raw = {"SPY": _frame(days, 500 * np.cumprod(1 + rng.normal(0, 0.01, n)), 1),
+    raw = {engine.FX: _frame(days, np.full(len(days), 3.2)), "SPY": _frame(days, 500 * np.cumprod(1 + rng.normal(0, 0.01, n)), 1),
            engine.TA_INDEX: _frame(days, 2000 * np.cumprod(1 + rng.normal(0, 0.01, n)), 2)}
     tickers = (engine.universe("sp500")["ticker"].tolist()[:15] + engine.universe("sp400")["ticker"].tolist()[:12]
                + engine.universe("ta125")["ticker"].tolist()[:12])
