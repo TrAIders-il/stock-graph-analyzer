@@ -3,11 +3,12 @@
 Paper vs live is chosen by the key pair and ``mode``. Alpaca names a bracket's
 exit legs itself, so ``<id>-stop`` / ``<id>-target`` are resolved through the
 parent order's legs. Alpaca does not report settled cash, so
-``Account.settled_cash`` is ``None`` and the router falls back to ``cash``.
+``Account.settled_cash`` is ``None`` and the router works it out from the sales.
 """
 from __future__ import annotations
 
 import importlib
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -21,6 +22,8 @@ _FILLED = {"filled"}
 _PARTIAL = {"partially_filled"}
 _CANCELLED = {"canceled", "expired", "replaced", "done_for_day"}
 _REJECTED = {"rejected", "suspended"}
+_LEAVING = {"pending_cancel", "pending_replace"}  # may stop working at any moment
+_CONFIRM_S = 3.0                                  # how long to wait for a cancel
 _TYPES = {"market": "market", "limit": "limit", "stop": "stop"}
 
 
@@ -117,7 +120,7 @@ class AlpacaBroker:
 
     def positions(self) -> list[Position]:
         return [Position(symbol=p.symbol, qty=int(float(p.qty)),
-                         avg_cost=float(p.avg_entry_price))
+                         avg_cost=float(p.avg_entry_price), mark=_f(getattr(p, "current_price", None)))
                 for p in self._call(self._client().get_all_positions)]
 
     def open_orders(self) -> list[OrderStatus]:
@@ -212,6 +215,10 @@ class AlpacaBroker:
             raise OrderNotFound(client_order_id)
         if self._status(o, client_order_id).state.is_open:
             self._call(self._client().cancel_order_by_id, o.id)
+            end = time.monotonic() + _CONFIRM_S             # the cancel is only a request
+            while (self._status(self._raw(client_order_id), client_order_id).state.is_open
+                   and time.monotonic() < end):
+                time.sleep(0.25)
 
     # ---- helpers ---------------------------------------------------------
     def _by_client_id(self, cid: str):
@@ -259,4 +266,5 @@ class AlpacaBroker:
             side="buy" if _val(o.side) == "buy" else "sell", qty=int(float(o.qty or 0)),
             filled_qty=filled, avg_fill_price=_f(o.filled_avg_price) if filled else None,
             state=_state(_val(o.status)), type=_TYPES.get(_val(o.order_type), "market"),
-            limit_price=_f(o.limit_price), stop_price=_f(o.stop_price))
+            limit_price=_f(o.limit_price), stop_price=_f(o.stop_price),
+            active=_val(o.status) not in _LEAVING)

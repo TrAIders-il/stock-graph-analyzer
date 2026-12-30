@@ -246,3 +246,31 @@ def test_entrypoint_command_path_executes_before_application_migration():
     migration = entrypoint.index("alembic upgrade head")
 
     assert command_guard < command_exec < migration
+
+
+def test_a_commission_stored_as_zero_becomes_unknown_and_says_so(tmp_path):
+    """20261229_02 on a ledger with old rows, both ways, on the documented local SQLite path."""
+    url = f"sqlite:///{tmp_path / 'ledger.db'}"
+
+    def migrate(*step):
+        subprocess.run([sys.executable, "-m", "alembic", *step], check=True, capture_output=True,
+                       env={**os.environ, "DATABASE_URL": url})
+
+    def rows(columns):
+        with create_engine(url).begin() as connection:
+            return [tuple(r) for r in connection.execute(
+                text(f"SELECT {columns} FROM broker_executions ORDER BY execution_id"))]
+
+    migrate("upgrade", "20261229_01")
+    with create_engine(url).begin() as connection:
+        connection.execute(text("INSERT INTO broker_ledgers (account, revision) VALUES ('a', 0)"))
+        connection.execute(text(
+            "INSERT INTO broker_executions (account, execution_id, client_order_id, symbol, side, "
+            "qty, price, commission, ts) VALUES ('a', 'one', 'o', 'AAA', 'buy', 1, 10, 0, 1), "
+            "('a', 'two', 'o', 'AAA', 'buy', 1, 10, 2.5, 2)"))
+    migrate("upgrade", "head")
+    assert rows("commission, commission_source") == [(None, "legacy_zero"), (2.5, "reported")]
+    migrate("downgrade", "20261229_01")
+    assert rows("commission") == [(0.0,), (2.5,)]
+    migrate("upgrade", "head")
+    assert rows("commission, commission_source")[0] == (None, "legacy_zero")

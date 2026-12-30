@@ -21,5 +21,20 @@ the whole plan.
    Quotes built from 5-minute bars will often be refused by the router, whose limit is 60 s for all.
 3. **Measure the currency step on a copy of the stored Momentum 3 Markets account** before its first
    update on this code, so the step is not read as a loss.
-4. **Collect shadow results from 2026-12-29 on** (`python algolab/shadows.py`). Nothing before that
-   date can confirm them.
+4. **Run the registered shadow comparison once, on its last session** (`python algolab/shadows.py`).
+   The design is in `algolab/shadows.py` (`DESIGNS`): two shadows, fixed funds, fixed dates. Any
+   other run is exploratory and says so. **Decide before 2027-01-04:** its reversal shadow is judged on
+   a replay that does not trade like the live reversal bots, so its verdict would not carry over.
+   Drop it, or change how the reversal bots decide first (point 7). The gap shadow can stay.
+5. **Decide on the 1-month RSI.** It is computed from 22 daily bars and is often far from the real one
+   (`algolab/LEARNINGS.md`, 2026-12-30). A fix changes scores, so it is a separate `[ALGO]` change.
+6. **Compare with the real trades.** The replay was checked against the worker's code on past
+   sessions, not against what the NUC booked. `sh scripts/fetch_trades.sh`, then
+   `live_parity.py compare` ([replay-parity.md](../replay-parity.md)).
+7. **Decide on the unfinished bar.** Reversal, gap and swing bots act on it live; the replay cannot.
+   Either the gap bots read finished bars and the reversal bots also compare the bar's close, or they
+   are judged only with `live_parity.py simulate`. An `[ALGO]` change of its own.
+8. **Look at the first days of January.** The year-to-date chart then has one to three bars and can
+   read fully bullish or bearish, about 8 points of the investor score. Live and replay alike.
+9. **Verify the broker on paper**: the list at the end of [brokers.md](../brokers.md). It includes the
+   IBKR order linkage and one real statement import.

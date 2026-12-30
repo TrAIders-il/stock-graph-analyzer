@@ -50,7 +50,7 @@ def test_cycle_scans_saved_radars_without_a_streamlit_session():
         FakeRepository([("user-a", "AAPL"), ("user-b", "AAPL"), ("user-b", "MSFT")]),
         analyze=analyze,
         process=process,
-        asof=datetime(2026, 7, 22, 14, 0, tzinfo=timezone.utc),
+        clock=lambda: datetime(2026, 7, 22, 14, 0, tzinfo=timezone.utc),
     )
 
     assert analyzed == ["AAPL", "MSFT"]
@@ -62,6 +62,26 @@ def test_cycle_scans_saved_radars_without_a_streamlit_session():
     assert report.assignments == 3
     assert report.tickers_analyzed == 2
     assert report.failures == 0
+
+
+def test_each_decision_uses_the_time_it_is_made():
+    """Three tickers at 40 seconds each: the third is decided two minutes after the start, and
+    the first is not kept waiting for the others."""
+    from stockanalyzer.radar_worker import run_cycle
+
+    now, steps = [0.0], []
+
+    def analyze(ticker):
+        now[0] += 40
+        if ticker == "BAD":
+            raise RuntimeError("no data")
+        return ticker
+    report = run_cycle(
+        FakeRepository([("a", "T1"), ("b", "BAD"), ("b", "T1"), ("a", "T3")]), analyze=analyze,
+        process=lambda user, ticker, result, asof: steps.append((user, ticker, asof)),
+        clock=lambda: now[0])
+    assert steps == [("a", "T1", 40), ("b", "T1", 40), ("a", "T3", 120)]
+    assert (report.assignments, report.tickers_analyzed, report.failures) == (4, 2, 1)
 
 
 _ASOF = datetime(2026, 7, 22, 14, 0, tzinfo=timezone.utc)      # the scan these tests run

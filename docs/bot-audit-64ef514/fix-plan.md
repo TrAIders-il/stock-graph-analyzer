@@ -4,6 +4,16 @@
 
 These findings and probes describe the unmodified baseline, so the text below still says what was wrong there. The next table says what this branch did about it.
 
+## Before setup optimization, status on 2026-12-30
+
+| Step | State | Open |
+|---|---|---|
+| 1 · Exposure conflicts, protective stops | Done for paper trades. A bot never holds two tickers on one underlying, or one it cannot place | IBKR's link between the three orders needs a paper account |
+| 2 · Fills, commissions, costs | Done. One net result in every report, export and engine | One real statement: the 2% cap, whether it covers ETFs, regulatory charges |
+| 3 · Replay against the running app | Setups: 29 of 29 the same as the worker's own code. Reversal bots: 1 of 16, so not to be replayed. [replay-parity.md](../replay-parity.md) | The trades the NUC really booked |
+| 4 · One shared account | Done and checked against a second ledger. Two months give no evidence of profit ([LEARNINGS](../../algolab/LEARNINGS.md)) | More sessions |
+| 5 · Setup optimization | Not started | |
+
 ## Status on 2026-12-29
 
 **Everything in the plan that is code is written. Nothing is released**, and what needs new market days, a PostgreSQL server or a broker account has not been shown yet.
@@ -17,8 +27,21 @@ These findings and probes describe the unmodified baseline, so the text below st
 | 5 · Exposure and router | Done against the simulated broker. The router is still connected to nothing | `test_broker_ledger.py`, `test_execution_contract.py` |
 | A · Failing examples, gate errors | Done. Each line of [checks.txt](checks.txt) that describes a defect has a test | `test_audit_defects.py` (39 of 42 fail on `64ef514`) |
 | B, C · Attribution | Done on three funds, October 27 to December 23. Costs explain −$744 of what `64ef514` reported, time and fills −$217 | [attribution.md](attribution.md) |
-| D · Strategy experiments | Five shadows registered on 2026-12-29, each with one changed rule and a parent. They trade nothing. **No prospective result exists yet**, and the other ideas in [bots.md](bots.md) are still ideas | `algolab/shadows.py`, `test_shadows.py` |
+| D · Strategy experiments | Five shadows, each with one changed rule and a parent. Two of them are the registered comparison since 2026-12-30. They trade nothing. **No prospective result exists yet**, and the other ideas in [bots.md](bots.md) are still ideas | `algolab/shadows.py`, `test_shadows.py` |
 | E · Portfolio bots | Done in code: missing bars, daily exchange rate, restart, daily reconciliation. **The holdout, risk review and deployment decision are for people** | `test_portfoliobots_operations.py` |
+
+### Status on 2026-12-30, after the [review of phases 1 to 3](astra-opus-review.md)
+
+| Recommendation | State | Where it is proven |
+|---|---|---|
+| 1 · Protect held shares, one causal clock | Done against the simulated broker and stand-in clients. **IBKR's linkage of the three orders needs a paper account** | `test_broker_exits.py`, `test_brokers.py`, `test_broker_adapters.py` |
+| 2 · Same instruments and one account in replay and live | Done. Inputs and fund links are frozen in a manifest and both sides share one cash account | `test_etf_links.py`, `test_algo_replay_ab.py` |
+| 3 · Reports and shadow evidence | Done: journal fills, RSI, idea identity, range by day, one registered design | `test_papertrade.py`, `test_rangereport.py`, `test_shadows.py` |
+| 4 · Calibrated gate | Done. Correct and better are judged apart | `test_calibrate.py`, `test_algo_gate.py`, [algo-gate.md](../algo-gate.md) |
+| 5 · Broker reconciliation, tariff | Done in code. **The 2% cap, whether it covers ETFs, and regulatory charges need the owner's statement** | `test_broker_ledger.py`, `test_accounting.py` |
+
+The hold on funded use and on choosing setups stays. The seven pinned functions stay unapproved
+until someone other than their author reviews them.
 
 What is left before a release is in [follow-ups.md](follow-ups.md).
 

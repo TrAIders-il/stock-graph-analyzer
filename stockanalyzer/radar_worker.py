@@ -20,16 +20,17 @@ from typing import Callable, Iterator, Protocol
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from stockanalyzer import (scored_bots, session as market_session, setup_bots,
+from stockanalyzer import (etf_links, scored_bots, session as market_session, setup_bots,
                            swingwatch, virtualbook, workerstatus)
 from stockanalyzer.setups import orb, reversal
 from stockanalyzer.analysis.daycard import _intraday_frame, build_day_card
-from stockanalyzer.data.schema import Timeframe
+from stockanalyzer.data.schema import Print, Timeframe
 from stockanalyzer.explain import UseCase
 from stockanalyzer.explain.swing import build_swing_plan
 from stockanalyzer.strategy import SwingPace
 from stockanalyzer.verdict.aggregate import build_verdict
 from stockanalyzer.db.repositories.paper_trades import PaperTradeRepository
+from stockanalyzer.db.repositories.trades import TradeRepository
 from stockanalyzer.db.session import transaction_scope
 
 logger = logging.getLogger(__name__)
@@ -134,29 +135,31 @@ def run_cycle(
     *,
     analyze: Callable[[str], object],
     process: Callable[[str, str, object, datetime], object],
-    asof: datetime,
+    clock: Callable[[], datetime],
 ) -> CycleReport:
-    """Analyze each unique ticker once, then apply it to every owning user."""
+    """Analyze each unique ticker once and apply it to every owning user right away, each at
+    the time ``clock`` shows then. A long watchlist takes minutes to analyze: with one time
+    for the whole cycle, a price could look fresh long after it was observed."""
     assignments = repository.list_assignments()
-    results: dict[str, object] = {}
-    failures = 0
-    for _user_id, ticker in assignments:
-        if ticker in results:
-            continue
+    owners: dict[str, list[str]] = {}
+    for user_id, ticker in assignments:
+        owners.setdefault(ticker, []).append(user_id)
+    analyzed = failures = 0
+    for ticker, users in owners.items():
         try:
-            results[ticker] = analyze(ticker)
+            result = analyze(ticker)
+            analyzed += 1
         except Exception:
             failures += 1
             logger.exception("radar analysis failed ticker=%s", ticker)
-    for user_id, ticker in assignments:
-        if ticker not in results:
             continue
-        try:
-            process(user_id, ticker, results[ticker], asof)
-        except Exception:
-            failures += 1
-            logger.exception("radar processing failed user=%s ticker=%s", user_id, ticker)
-    return CycleReport(len(assignments), len(results), failures)
+        for user_id in users:
+            try:
+                process(user_id, ticker, result, clock())
+            except Exception:
+                failures += 1
+                logger.exception("radar processing failed user=%s ticker=%s", user_id, ticker)
+    return CycleReport(len(assignments), analyzed, failures)
 
 
 def _decision_report(result):
@@ -505,8 +508,7 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
     ctx = setup_bots.live_context(
         d1.df, y1.df if y1 is not None else None,
         getattr(quote, "prev_close", None), asof,
-        market=setup_bots.market_frame(), market_sign=setup_bots.market_sign(ticker),
-        **setup_bots.reference(ticker, user_id))
+        market=setup_bots.market_frame(), **setup_bots.reference(ticker, user_id))
     opened = []
     for intent in setup_bots.decisions(ctx, opening_range=opening_range):
         decision = setup_bots.live_fill(intent, ctx, quote, asof)
@@ -615,6 +617,9 @@ def _positive_seconds(name: str, default: float) -> float:
     return value
 
 
+RECENT_MARK_S = 90.0        # a position marked this recently is watched
+
+
 def protection_heartbeat(heartbeat: Path) -> Path:
     """The protection thread's own liveness file, beside the worker's."""
     return heartbeat.with_name(heartbeat.name + "-protection")
@@ -625,38 +630,47 @@ def protection_pass(provider=None, now=None) -> list[str]:
 
     It needs no plan, no radar assignment and no successful analysis. A symbol without a
     fresh price is returned, not guessed: its stop is not being watched. One symbol's
-    failure never keeps the others from their exits."""
+    failure never keeps the others from their exits. A bar's price carries the bar's start,
+    so it never acts after a quote the radar already saw inside that bar; the symbol then
+    counts as watched only while that quote is recent (``RECENT_MARK_S``)."""
     from sqlalchemy import select
     from .db.models import Trade
     from .db.session import session_scope
     from .data.providers import get_provider
-    with session_scope() as db:
-        held = list(db.execute(select(Trade.user_id, Trade.ticker).where(
-            Trade.status.in_(("open", "pending"))).distinct()))
-    now = now or market_session.now_et()
-    if market_session.market_phase(now) not in ("regular", "opening_range"):
+    def clock():
+        return now if now is not None else market_session.now_et()
+
+    if market_session.market_phase(clock()) not in ("regular", "opening_range"):
         return []
+    with session_scope() as db:
+        rows = list(db.execute(select(Trade.ticker, Trade.user_id, Trade.last_mark_ts).where(
+            Trade.status.in_(("open", "pending")))))
+    held: dict[str, dict[str, float]] = {}
+    for ticker, owner, seen in rows:            # the oldest of an owner's marks on it
+        marks = held.setdefault(ticker, {})
+        marks[owner] = min(marks.get(owner, float("inf")), seen or 0.0)
     provider = provider or get_provider()
-    prices, blind = {}, []
-    for ticker in sorted({tk for _, tk in held}):
+    blind = []
+    for ticker, owners in sorted(held.items()):
         try:
             df = provider.fetch_cached(ticker, Timeframe.D1, live_mode=True)
-            if len(df) and 0 <= now.timestamp() - df.index[-1].timestamp() < 300:
-                prices[ticker] = float(df.close.iloc[-1])
-                continue
-            logger.warning("missing fresh protection price for %s", ticker)
+            when = clock().timestamp()          # read after the fetch, which can be slow
+            stamp = df.index[-1].timestamp() if len(df) else 0.0
+            price = Print(df.close.iloc[-1], stamp) if 0 <= when - stamp < 300 else None
         except Exception:
             logger.exception("protection price failed for %s", ticker)
-        blind.append(ticker)
-    for owner, ticker in held:
-        if ticker not in prices:
-            continue
-        try:
-            virtualbook.mark(ticker, prices[ticker], now=now.timestamp(), user_id=owner)
-        except Exception:
-            logger.exception("protection mark failed for %s", ticker)
             blind.append(ticker)
-    return blind
+            continue
+        for owner, seen in owners.items():
+            try:
+                if price is not None and price.observed_ts >= seen:
+                    virtualbook.mark(ticker, price, now=when, user_id=owner)
+                elif when - seen >= RECENT_MARK_S:      # nothing newer checked it either
+                    blind.append(ticker)
+            except Exception:
+                logger.exception("protection mark failed for %s", ticker)
+                blind.append(ticker)
+    return sorted(set(blind))
 
 
 def protect_positions(stop, interval, beat: Callable[[], None] | None = None):
@@ -668,6 +682,7 @@ def protect_positions(stop, interval, beat: Callable[[], None] | None = None):
             blind = protection_pass()
             if blind:
                 logger.warning("exits not watched this pass: %s", ", ".join(blind))
+            workerstatus.coverage(blind)
             if beat is not None:
                 beat()
         except Exception:
@@ -707,15 +722,17 @@ def run_forever() -> int:
                              protection_heartbeat(heartbeat)))).start()
         with heartbeat_writer(heartbeat, stop):
             while not stop.is_set():
-                asof = market_session.now_et().to_pydatetime()
-                if market_session.market_phase(asof) != "closed":
+                if market_session.market_phase(market_session.now_et()) != "closed":
+                    # What each ticker follows, before a bot reads it or buys beside it.
+                    # A held one that is no longer tracked counts too.
+                    etf_links.prewarm([*repository.list_assignments(), *TradeRepository().held()])
                     report = run_cycle(
                         repository,
                         analyze=lambda ticker: analyze_ticker(
                             ticker, include_fundamentals=False, live_mode=True
                         ),
                         process=process_analysis,
-                        asof=asof,
+                        clock=lambda: market_session.now_et().to_pydatetime(),
                     )
                     logger.info(
                         "radar cycle assignments=%s tickers=%s failures=%s",

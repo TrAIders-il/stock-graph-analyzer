@@ -8,6 +8,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from scripts import algo_gate as gate
 from scripts import algo_probe as probe
 
@@ -174,6 +176,100 @@ def test_history_layer_blocks_on_existing_bots_and_renders_its_table():
     report = gate.render(ctx)
     assert "## 4. Real-history A/B: non-swing bots and setups" in report
     assert "Verdict: **TRADES DIFFER, no regression**" in report and "#### Per bot" in report
+
+
+def _x(**changes):
+    return dict(dict(trades=40, changed=40, uncosted=0, delta_usd=80.0, delta_mean=2.0, delta_p=.001,
+                     delta_no_best=60.0, edge="positive", change="positive"), **changes)
+
+
+def _hist(**bots):
+    return {"all_days": True, "economics": bots, "unobserved": ["dormant"], "regressions": [], "noise": [],
+            "changed_bots": [b for b, x in bots.items() if x["changed"]],
+            "account": {"base": {"net_usd": 10.0, "drawdown": 5.0}, "change": {"net_usd": 12.0, "drawdown": 5.0}}}
+
+
+def _judge(history, evidence, static=(), **changes):
+    given = dict(evidence=evidence, static=list(static), history=history, algo_change=True, behavior=False,
+                 edited=set(), worse=[], failed=[], known_tests={"tests/a.py", "tests/a.py::test_x"})
+    found, notes = gate.judge(**{**given, **changes})
+    return found["correctness"], found["economics"], notes
+
+
+FIX = {"claim": "correction", "because": {"moved": "why"}, "tests": {"moved": ["tests/a.py::test_x"]}}
+
+
+def test_a_shared_correction_passes_with_unmoved_and_dormant_bots():
+    """The old gate asked every bot on the roster for 30 changed dates, so nothing could pass."""
+    history = _hist(moved=_x(delta_usd=-50.0, change="negative", edge="negative"), still=_x(changed=0, delta_p=None))
+    history["regressions"] = ["`moved` net R fell"]
+    history["account"]["change"]["net_usd"] = -9.0
+    correct, economic, notes = _judge(history, FIX)
+    assert (correct, economic) == ([], [])
+    text = " ".join(notes)
+    assert "Regression rule: `moved`" in text and "+10.00 → -9.00" in text      # the cost stays in sight
+    assert "nothing to judge: dormant" in text
+
+
+def test_a_correction_must_explain_and_test_what_moved():
+    history = _hist(moved=_x(), other=_x())
+    correct, _, _ = _judge(history, FIX)
+    assert [c for c in correct if "other" in c] == correct and len(correct) == 2
+    assert "does not exist" in _judge(_hist(moved=_x()), {**FIX, "tests": {"moved": ["tests/b.py"]}})[0][0]
+    assert "fails" in _judge(_hist(moved=_x()), FIX, failed=["tests/a.py::test_x[1]"])[0][0]
+    assert "No claim" in " ".join(_judge(_hist(), {})[0])
+    assert "Use full history" in _judge({**_hist(moved=_x()), "all_days": False}, FIX)[0][0]
+    assert _judge(_hist(), {"claim": "correction"})[0] == []                     # nothing moved, nothing owed
+
+
+def test_code_no_replay_reaches_needs_its_own_evidence():
+    static = [{"path": "stockanalyzer/brokers/router.py", "area": "core", "functions": ["f (changed)"], "sensitive": []},
+              {"path": "app.py", "area": "execution", "functions": ["_run_bots (changed)"], "sensitive": ["_run_bots"]}]
+    given = {"claim": "correction", "because": {}, "tests": {}}
+    correct, _, _ = _judge(_hist(), given, static)
+    assert len(correct) == 4 and any("stockanalyzer/brokers/" in c for c in correct)
+    names = ("stockanalyzer/brokers/", "app.py")
+    given = {**given, "because": dict.fromkeys(names, "why"), "tests": dict.fromkeys(names, ["tests/a.py"])}
+    assert _judge(_hist(), given, static)[0] == []
+
+
+def test_an_improvement_is_judged_on_the_family_it_declared():
+    claim = {**FIX, "claim": "improvement", "family": ["moved"], "effect_usd": 1.0, "registered": "2026-12-30"}
+    assert _judge(_hist(moved=_x()), claim)[1] == []
+
+    def why(**changes):
+        return _judge(_hist(moved=_x(**changes)), claim)[1][0]
+    assert "inconclusive, 12 of 30" in why(changed=12)
+    assert "no measured difference" in why(delta_p=.2)
+    assert "under the declared 1 $" in why(delta_mean=.4)
+    assert "worse than before" in why(delta_mean=-2.0)
+    assert "one date" in why(delta_no_best=-3.0)
+    assert "uncertain on its own result" in why(edge="uncertain")
+    # every candidate counts, also one that never traded
+    wide = {**claim, "family": ["moved", *"abcdefghij"]}
+    assert "no measured difference (Holm p 0.110)" in _judge(_hist(moved=_x(delta_p=.01)), wide)[1][0]
+    # the shared account and the regression rule still hold a claimed improvement
+    history = _hist(moved=_x())
+    history["account"]["change"]["drawdown"] = 9.0
+    assert "drawdown 5.00 → 9.00" in _judge(history, claim)[1][0]
+
+
+def test_the_evidence_file_is_checked(tmp_path):
+    def read(text):
+        path = tmp_path / "e.json"
+        path.write_text(text, encoding="utf-8")
+        return gate.read_evidence(str(path))
+    assert gate.read_evidence(None) == {}
+    both = read('{"claim": "correction", "because": {"a, b": "why"}, "tests": {"a": ["t"]}}')
+    assert both["because"] == {"a": "why", "b": "why"} and both["tests"] == {"a": ["t"]}
+    for bad in ('{}', '{"claim": "improvement", "family": ["a"]}', '{"claim": "correction", "tests": ["t"]}'):
+        with pytest.raises(ValueError, match="evidence"):
+            read(bad)
+
+
+def test_named_tests_are_found_in_the_tree():
+    names = gate.test_names(ROOT)
+    assert {"tests/test_algo_gate.py", "tests/test_algo_gate.py::test_named_tests_are_found_in_the_tree"} <= names
 
 
 def test_the_default_base_is_where_work_merges():

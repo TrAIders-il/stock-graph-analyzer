@@ -195,7 +195,21 @@ def test_daily_for_day_rebuilds_the_trailing_month_from_the_six_month_frame():
     assert m1.index.max() < day                               # never the day itself
     assert m1.index.min() >= pd.Timestamp("2026-04-15")
     assert len(m1) >= 20                                      # a full month, not ~0 rows
-    assert out[Timeframe.M6] is m6
+    assert out[Timeframe.M6].equals(m6[m6.index < day])       # nor in the longer frame
+    assert Timeframe.Y1 not in out                            # six months are not a year
+
+
+def test_every_daily_frame_is_the_one_the_radar_had_that_morning():
+    """Two months later the 1-year download starts two months later too. The two-year frame
+    gives each session its own year, half-year, year to date and month."""
+    idx = pd.bdate_range("2025-01-01", "2026-12-24")
+    two = pd.DataFrame({k: 1.0 for k in ("open", "high", "low", "close", "volume")}, index=idx)
+    day = pd.Timestamp("2026-10-12")
+    out = replay.daily_for_day({Timeframe.Y1: two.iloc[-250:], replay.LONG: two}, day)
+    starts = {tf: out[tf].index[0] for tf in out}
+    assert starts == {Timeframe.M1: pd.Timestamp("2026-09-14"), Timeframe.M6: pd.Timestamp("2026-04-13"),
+                      Timeframe.YTD: pd.Timestamp("2026-01-01"), Timeframe.Y1: pd.Timestamp("2025-10-13")}
+    assert {f.index[-1] for f in out.values()} == {pd.Timestamp("2026-10-09")}
 
 
 def test_daily_for_day_is_a_no_op_without_a_six_month_frame():

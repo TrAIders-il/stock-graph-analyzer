@@ -163,6 +163,7 @@ class Position:
     symbol: str
     qty: int
     avg_cost: float
+    mark: float | None = None      # the broker's current price, None when it gives none
 
 
 @dataclass(frozen=True)

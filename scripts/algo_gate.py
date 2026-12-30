@@ -11,10 +11,11 @@ in three layers, so it catches changes that never edit an "algorithm" file:
    frozen in-repo data for BOTH trees; any different plan, bot verdict or
    backtest outcome is an algorithm change, whatever file caused it.
 3. **Confirmed mode** (``--confirmed-algo-change``, only after the user has
-   explicitly confirmed the change is meant to improve the algorithm) — also runs
-   the full pytest suite on both trees and fails on any NEW failure, on any
-   backtest headline metric getting worse, or on a missing
-   ``algolab/LEARNINGS.md`` entry.
+   explicitly confirmed the change is meant to alter the algorithm) — also runs
+   the full pytest suite on both trees and fails on any NEW failure or on a missing
+   ``algolab/LEARNINGS.md`` entry. Then it judges two things apart, from the claim in
+   ``--evidence``: is the change CORRECT (everything that moved is explained and pinned
+   by a test), and, only if it claims so, is it an IMPROVEMENT (``docs/algo-gate.md``).
 
 Verdicts (exit code): PASS (0) · BLOCKED (1, algorithm change without
 confirmation) · HOLD (1, needs research) · FAIL (1, engineering failure) · ERROR (2).
@@ -34,6 +35,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+if __package__:
+    from . import algo_economics as economics
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import algo_economics as economics
 
 # --------------------------------------------------------------------------- #
 # What counts as "the algorithm".
@@ -427,6 +434,17 @@ def render(ctx: dict) -> str:
             L.append(f"- Already failing on base (ignored): {', '.join(f'`{t}`' for t in pre)}")
         L.append("")
 
+    if ctx.get("judged"):
+        L += ["## What this change claims", "",
+              f"Claim: **{ctx['claim'] or 'none given'}**. Correctness and profit are judged apart.", ""]
+        for name, title in (("correctness", "Execution correctness"), ("economics", "Economic improvement")):
+            found = ctx["judged"][name]
+            if name == "economics" and ctx["claim"] != "improvement":
+                L.append(f"- {title}: not claimed, so not judged and not approved.")
+            else:
+                L.append(f"- {title}: " + ("shown." if not found else f"{len(found)} open point(s), listed above."))
+        L += ["", *_bullets(ctx["notes"], 40), ""]
+
     if ctx.get("history"):
         body = ctx["history"]["report"].replace("\n## ", "\n#### ").replace("# Replay A/B:", "Verdict:", 1)
         L += ["## 4. Real-history A/B: non-swing bots and setups", "", body, ""]
@@ -463,23 +481,123 @@ def run_history(root: Path, merge_base: str, mode: str, scratch: Path, all_days=
     return result
 
 
-def affected_bots(static, history, root):
-    """Scope a setup edit to its variants. Shared execution changes affect the roster."""
-    roster = set(history.get("unobserved", [])) | set(history["economics"])
-    affected = set()
+def edited_variants(static, root) -> set[str]:
+    """The strategies whose own setup file was edited."""
+    out = set()
     for item in static:
-        path = item["path"]
-        if not item["functions"] and not item["sensitive"]:
-            continue
-        if path.startswith("scripts/"):
-            continue
-        if _is_setup(path) and (root / path).exists():
-            variants = set(_variants((root / path).read_text(encoding="utf8")))
-            if variants:
-                affected.update(variants)
-                continue
-        affected.update(roster)
-    return affected
+        if (item["functions"] or item["sensitive"]) and _is_setup(item["path"]) and (root / item["path"]).exists():
+            out.update(_variants((root / item["path"]).read_text(encoding="utf8")))
+    return out
+
+
+# Real-money and account code that no replay of the paper bots reaches.
+UNREPLAYED = ("stockanalyzer/portfoliobots/", "stockanalyzer/brokers/",
+              "stockanalyzer/db/repositories/broker_ledger.py",
+              "stockanalyzer/db/repositories/portfolio_bots.py")
+
+
+def read_evidence(path: str | None) -> dict:
+    """The claim of a change, written before its result is read (``docs/algo-gate.md``)."""
+    if not path:
+        return {}
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if data.get("claim") not in ("correction", "improvement"):
+        raise ValueError("evidence: claim must be correction or improvement")
+    if data["claim"] == "improvement" and not (
+            data.get("family") and data.get("effect_usd", 0) > 0 and data.get("registered")):
+        raise ValueError("evidence: an improvement declares its family, effect_usd and registered date")
+    for field, kind in (("because", dict), ("tests", dict), ("family", list)):
+        if not isinstance(data.get(field, kind()), kind):
+            raise ValueError(f"evidence: {field} must be a {kind.__name__}")
+    # One entry may speak for several things: "bot-a, bot-b": ...
+    for field in ("because", "tests"):
+        data[field] = {name.strip(): v for names, v in data.get(field, {}).items() for name in names.split(",")}
+    return data
+
+
+def judge(*, evidence: dict, static: list[dict], history: dict | None, algo_change: bool, behavior: bool,
+          edited: set[str], worse: list[str], failed: list[str], known_tests: set[str]) -> tuple[dict, list[str]]:
+    """({"correctness": problems, "economics": problems}, notes) of a confirmed change.
+
+    Two questions with different answers. Correctness: is what moved explained, pinned by a
+    test, and seen on every usable day? A correction may well lower historical profit and
+    still be right, so its results are reported and hold nothing. Economics: is a claimed
+    improvement shown? Only for the strategies the claim names. A strategy that did not move
+    is no evidence either way, and neither is one nobody trades."""
+    because, tests = evidence.get("because", {}), evidence.get("tests", {})
+    correctness, economic, notes = [], [], []
+    needs = {}                                   # what must be explained -> how it moved
+    if history:
+        if algo_change and not history.get("all_days"):
+            correctness.append("Selected history cannot clear a changed algorithm. Use full history and all days.")
+        for bot in history["changed_bots"]:
+            x = history["economics"].get(bot, {})
+            needs[bot] = f"trades changed, {x.get('delta_usd', 0.0):+.2f} $ on {x.get('changed', 0)} dates"
+            if x.get("uncosted"):
+                correctness.append(f"{bot}: {x['uncosted']} rows could not be costed.")
+        for bot in sorted(edited - set(history["changed_bots"])):
+            if not history["economics"].get(bot, {}).get("trades"):
+                needs[bot] = "edited, no fills in the history"
+        if history.get("signal_only"):
+            needs["signals"] = f"signals changed without a trade on {history['signal_only']} days"
+        quiet = sorted(set(history.get("unobserved", [])) - set(needs))
+        if quiet:
+            notes.append("No fills on either side, so nothing to judge: " + ", ".join(quiet) + ".")
+    elif algo_change:
+        correctness.append("No real-history replay was run.")
+    if worse:
+        needs["backtest"] = "frozen metrics fell: " + "; ".join(worse)
+    elif behavior:
+        needs["frozen data"] = "decisions on frozen data changed"
+    for folder in UNREPLAYED:
+        if any(f["path"].startswith(folder) and (f["functions"] or f["sensitive"]) for f in static):
+            needs[folder] = "edited, and no replay reaches it"
+    for item in static:
+        if item["area"] == "execution" and item["sensitive"]:
+            needs[item["path"]] = "live wiring edited, which the replay doesn't run"
+    for name, how in needs.items():
+        if not because.get(name):
+            correctness.append(f"Not explained in the evidence file: {name} ({how}).")
+        pinned = tests.get(name) or []
+        if not pinned:
+            correctness.append(f"No test named for {name} in the evidence file.")
+        for test in pinned:
+            if test not in known_tests:
+                correctness.append(f"{name}: the named test {test} does not exist.")
+            elif any(f == test or f.startswith((test + "::", test + "[")) for f in failed):
+                correctness.append(f"{name}: the named test {test} fails.")
+    results = []
+    if history:
+        results += [f"Regression rule: {x}" for x in history.get("regressions", [])]
+        results += [f"Drop that hangs on exceptional days: {x}" for x in history.get("noise", [])]
+        account = history.get("account")
+        if account:
+            old, new = account["base"], account["change"]
+            line = (f"Shared account: net {old['net_usd']:+.2f} → {new['net_usd']:+.2f} $, "
+                    f"drawdown {old['drawdown']:.2f} → {new['drawdown']:.2f} $")
+            fell = new["net_usd"] < old["net_usd"] - .005 or new["drawdown"] > old["drawdown"] + .005
+            (results if fell else notes).append(line)
+        elif algo_change:
+            correctness.append("Missing shared account results.")
+    claim = evidence.get("claim")
+    if claim == "improvement":
+        if history:
+            shown = economics.promotion(history["economics"], evidence["family"], evidence["effect_usd"],
+                              evidence.get("min_changed", 30))
+            economic += [f"{bot}: {why}." for bot, why in shown.items() if why]
+            economic += [f"{bot}: worse than before (paired interval below zero)." for bot in history["changed_bots"]
+                         if bot not in shown and history["economics"].get(bot, {}).get("change") == "negative"]
+        else:
+            economic.append("An improvement needs a real-history replay.")
+        economic += results
+    else:
+        notes += results
+    if algo_change and not needs:
+        notes.append("Nothing moved: the same trades on every replayed day and the same frozen decisions.")
+    if not claim and (needs or algo_change):
+        correctness.append("No claim. Say in an evidence file whether this is a correction or an "
+                           "improvement (`--evidence`, docs/algo-gate.md).")
+    return {"correctness": correctness, "economics": economic}, notes
 
 
 def history_moves(history: dict) -> list[str]:
@@ -489,6 +607,18 @@ def history_moves(history: dict) -> list[str]:
 
 
 BASE_REFS = ("origin/devel", "origin/dev", "origin/master")   # devel is where work merges
+
+
+def test_names(root: Path) -> set[str]:
+    """Every test file, and every ``file::test`` in it."""
+    out = set()
+    for path in (root / "tests").glob("test_*.py"):
+        name = f"tests/{path.name}"
+        out.add(name)
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("test"):
+                out.add(f"{name}::{node.name}")
+    return out
 
 
 def default_base(refs: list[str]) -> str:
@@ -503,10 +633,11 @@ def main() -> int:
     ap.add_argument("--base", default=None, help="base ref (default: the first of " + ", ".join(BASE_REFS) + ")")
     ap.add_argument("--confirmed-algo-change", action="store_true",
                     help="ONLY after the user explicitly confirmed this change is meant to "
-                         "improve the algorithm: run the full no-regression verification")
+                         "alter the algorithm: run the full verification")
     ap.add_argument("--full-suite", action="store_true",
                     help="also run the full pytest suite on base and change (implied by "
                          "--confirmed-algo-change; does NOT confirm anything)")
+    ap.add_argument("--evidence", help="JSON file with the claim of this change (docs/algo-gate.md)")
     ap.add_argument("--report", help="also write the markdown report here")
     ap.add_argument("--monthly-data-usd", type=float, help="subscription per calendar month touched")
     ap.add_argument("--owner", help="use stored ETF links for this owner")
@@ -516,6 +647,7 @@ def main() -> int:
                     help="also replay real history for the non-swing bots and every setup "
                          "(scripts/algo_replay_ab.py); confirmed mode runs `fast` by default")
     args = ap.parse_args()
+    evidence = read_evidence(args.evidence)
     history_mode = args.history or ("fast" if args.confirmed_algo_change or args.all_days else None)
 
     root = Path(git("rev-parse", "--show-toplevel")).resolve()
@@ -617,79 +749,36 @@ def main() -> int:
         else:
             worse = metric_regressions(cmp_["summary"])
             learn = "algolab/LEARNINGS.md" in git("diff", "--name-only", merge_base, cwd=root).split()
-            problems = []
+            broken = []
             if new_fail:
-                problems.append(f"{len(new_fail)} new test failure(s).")
-            if worse:
-                problems.append("Backtest metrics got worse: " + "; ".join(worse) + ".")
+                broken.append(f"{len(new_fail)} new test failure(s).")
             if algo_change and not learn:
-                problems.append("No dated `algolab/LEARNINGS.md` entry (required by CLAUDE.md).")
+                broken.append("No dated `algolab/LEARNINGS.md` entry (required by CLAUDE.md).")
             if cmp_["errors"]:
-                problems.append("The probe errored on one side; behavior could not be compared.")
-            if history and history["regressions"]:
-                problems.append("Real-history regression (net R + win % rule): "
-                                + "; ".join(history["regressions"]) + ".")
-            # Preserve the existing R and win-rate checks, but distinguish an
-            # inconclusive economic review from broken tests or implementation errors.
-            hard_failure = new_fail or cmp_["errors"] or (algo_change and not learn)
-            if history:
-                if algo_change and (not args.all_days or history_mode != "full"):
-                    problems.append("Selected history cannot clear a changed algorithm. Use full history and all days.")
-                if algo_change and not history["changed_bots"]:
-                    problems.append("No changed fills observed. Inspect dormant and signal-only paths.")
-                if history.get("signal_only"):
-                    problems.append("Changed signals without matched execution require review.")
-                affected = affected_bots(static, history, root) | set(history["changed_bots"])
-                missing = sorted(name for name in affected if not history["economics"].get(name, {}).get("trades"))
-                if missing:
-                    problems.append("No fills for affected strategies " + ", ".join(missing))
-                account = history.get("account")
-                if algo_change and not account:
-                    problems.append("Missing shared account results.")
-                elif account and account["change"]["net_usd"] < account["base"]["net_usd"] - .005:
-                    problems.append("Shared account net result deteriorated.")
-                if account and account["change"]["drawdown"] > account["base"]["drawdown"] + .005:
-                    problems.append("Shared account drawdown increased.")
-                outside = [f["path"] for f in static if f["path"].startswith(
-                    ("stockanalyzer/portfoliobots/", "stockanalyzer/brokers/"))
-                    and (f["functions"] or f["sensitive"])]
-                if outside:
-                    problems.append("Execution and portfolio changes require separate evidence " +
-                                    ", ".join(outside))
-                if history.get("unobserved"):
-                    reasons.append("No fills for " + ", ".join(history["unobserved"]) + ".")
-                if not history["economics"] and algo_change:
-                    problems.append("No economic observations in the history comparison.")
-                for name, stats in history["economics"].items():
-                    if stats.get("uncosted"):
-                        problems.append(f"{name}: {stats['uncosted']} rows could not be costed. "
-                                        "They cannot certify anything.")
-                    if name in affected and stats["change"] in (
-                            "insufficient", "uncertain"):
-                        problems.append(f"{name}: insufficient or inconclusive paired evidence.")
-                    if name in affected and stats["edge"] != "positive":
-                        problems.append(f"{name}: absolute evidence {stats['edge']}.")
-                    if name in affected and (stats["delta_usd"] < -0.005 or stats["change"] == "new"):
-                        problems.append(f"{name}: economic review required "
-                                        f"(delta {stats['delta_usd']:+.2f} USD, "
-                                        f"paired {stats['change']}, absolute {stats['edge']}).")
-                if history.get("noise"):
-                    problems.append("Full-sample deterioration survives as a review item. "
-                                    "Tail exclusions cannot clear it.")
-            if problems:
-                ctx["verdict"] = ("FAIL: test, probe or audit requirements" if hard_failure
-                                  else "HOLD: review economic or regression evidence")
-                reasons.extend(problems)
+                broken.append("The probe errored on one side; behavior could not be compared.")
+            found, notes = judge(
+                evidence=evidence, static=static, history=history, algo_change=algo_change,
+                behavior=behavior_changed, edited=edited_variants(static, root), worse=worse,
+                failed=ctx["pytest"]["change"]["failed"], known_tests=test_names(root))
+            ctx["judged"], ctx["claim"], ctx["notes"] = found, evidence.get("claim"), notes
+            if broken:
+                ctx["verdict"] = "FAIL: test, probe or audit requirements"
             elif not algo_change:
                 ctx["verdict"] = "PASS: no algorithm change (full suite verified)"
                 reasons.append("No algorithm change was detected, and the full suite has no new "
                                "failures vs base.")
+            elif found["correctness"]:
+                ctx["verdict"] = "HOLD: correctness not shown"
+            elif found["economics"]:
+                ctx["verdict"] = "HOLD: improvement not shown"
+            elif evidence["claim"] == "correction":
+                ctx["verdict"] = "PASS: execution correctness only, no profitability approval"
             else:
-                ctx["verdict"] = "PASS: regression checks only, no profitability approval"
-                reasons.append("All tests pass (no new failures vs base), no backtest headline "
-                               "metric got worse"
-                               + (", the real-history A/B shows no regression" if history else "")
-                               + ", and LEARNINGS.md is updated.")
+                ctx["verdict"] = "PASS: improvement shown on this history, ready for review"
+            reasons += broken + found["correctness"] + found["economics"]
+            if evidence.get("claim") == "correction":
+                reasons += [f"Cost of the correction, for your decision: {x}" for x in notes
+                            if x.startswith(("Regression rule", "Drop that", "Shared account"))]
 
         report = render(ctx)
         sys.stdout.buffer.write(report.encode("utf-8"))

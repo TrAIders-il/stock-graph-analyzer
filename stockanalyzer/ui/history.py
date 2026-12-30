@@ -196,11 +196,7 @@ def _virtual_trade_stats(rows: list[dict]) -> dict[str, int | float | None]:
 
 def _paper_trade_stats(rows: list[dict]) -> dict[str, int | None]:
     decided = [row for row in rows if row.get("status") in {"target_hit", "stop_hit", "expired"}]
-    wins = sum(
-        row.get("status") == "target_hit"
-        or (row.get("status") == "expired" and float(row.get("result_pct") or 0) > 0)
-        for row in decided
-    )
+    wins = sum(float(row.get("result_pct") or 0) > 0 for row in decided)
     return {
         "decided": len(decided),
         "wins": wins,

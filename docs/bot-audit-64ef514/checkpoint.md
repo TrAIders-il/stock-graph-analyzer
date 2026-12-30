@@ -1,7 +1,8 @@
 # Branch status, 2026-12-29
 
 **This is not a release approval.** Nothing here has been pushed, deployed or connected to a broker.
-It covers everything on `review/gate-math-64ef514` since `64ef514`: the execution and gate review, the
+It covers everything since `64ef514` on `claude/red-team-math-review-383972`, which continues
+`review/gate-math-64ef514`: the execution and gate review, the
 accounting work (`docs/accounting.md`), and the rest of the [fix plan](fix-plan.md).
 
 The other documents in this folder describe the original commit `64ef514` and the first gate
@@ -32,14 +33,33 @@ Entry scores and the R:R thresholds did not change. These rules did, so trades w
 
 The seven pinned functions are in [pinned-functions.md](pinned-functions.md).
 
+### Added on 2026-12-30, after the [Astra and Opus review](astra-opus-review.md)
+
+| Area | Before | Now |
+|---|---|---|
+| Fund links | One name lookup, a failure meant "ordinary share" | Looked up again after a failure. Until it is known, setups that need the underlying stand aside |
+| ANTC, ANTQ and other new funds | Taken for ordinary shares, because Yahoo files them so | Recognized by their name. Long and short funds on one stock are no longer held together |
+| SOXL, TQQQ and other index funds | No reference | Levels are read from the plain fund on the same index (SOXX, QQQ, SPY, IWM) |
+| Prices | An older price could follow a newer one | Skipped |
+| Time | One clock per cycle | Read at each decision |
+| Unknown funds | A bot could hold two tickers when nobody knew what one of them follows | Refused until both are known. Manual trades are not limited |
+| Live charts | The 6-month chart was kept 6 hours, 1 year 12, 5 years 24, and their "today" with them | Today's part comes from the 5-minute chart at every look, in the worker, the radar panel and an open ticker |
+| Scored bots (`*-score`) | Their "2 days" and "5 days" were calendar days: on a Monday Friday was missing | Trading days |
+| RSI | 100 while warming up and on a flat price | Unknown while warming up, 50 when flat. A reading of 0 counts as 0, not as 50. **Scores move with it:** 8 of 200 frozen plans, by 3 to 6 points |
+
 ## Tests
 
 | Run | Result |
 |---|---|
 | Whole suite, once, all 83 files | 1,152 passed, 9 failed, 17 skipped |
+| Whole suite again on 2026-12-30, with everything below | 1,313 passed, the same 9 failed, 17 skipped |
+| Radar worker against replay, 40 sessions | Setups 29 of 29 the same, gap bots the same signals, reversal bots 1 of 16 |
+| Algo gate, detection | `BLOCKED: algorithm change detected`, as it must be |
 | Ruff `E9,F`, as in CI | Passed |
 | Before and after on three funds, October 27 to December 23 | [attribution.md](attribution.md). Too few dates to judge a bot |
 | Migration `20261229_01`: up, down, up, `alembic check` | Passed on SQLite only |
+
+Later runs, the replay against the worker and the shared account: [replay-parity.md](../replay-parity.md).
 
 The skipped tests include every PostgreSQL test. There is no PostgreSQL on this computer.
 

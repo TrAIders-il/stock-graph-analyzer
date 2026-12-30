@@ -29,26 +29,83 @@ def round_trip_cost(entry):
     return _model().round_trip_cost(entry)
 
 
-def allocate(trades, links, cash, related_held):
-    """One account, with sale proceeds available at the next entry after the exit."""
-    held = []
-    for trade in sorted(trades, key=lambda t: (t["in_ts"], t["ticker"], t.get("trader", ""))):
-        remaining = []
+BAR_S = 300                     # an exit is stamped with its bar's start
+PRIORITY = ("earliest order, then best planned net reward:risk, then ticker, then the plan's own "
+            "numbers, then the strategy's place in the frozen list; never the bot's name")
+
+
+def priority(t):
+    """Who goes first when several orders want the account at the same moment (``PRIORITY``).
+    Declared before any outcome is known, and reads none."""
+    plan = [t.get(k) or 0.0 for k in ("entry", "stop", "target", "shares")]
+    rr = 0.0
+    if 0 < plan[1] < plan[0] < plan[2] and plan[3] > 0:
+        rr = unit_economics(*plan, t.get("fee_usd", 0.0), round_trip_cost(plan[0]))["net_rr"]
+    return (-round(rr, 6), t["ticker"], *plan, bool(t.get("managed")), t.get("rank", 0))
+
+
+def _placed(t):
+    return t.get("placed_ts", t["in_ts"])
+
+
+def allocate(orders, links, cash, related_held, settles=None):
+    """One cash account, walked in the order things happened. Sets ``refused`` on each order.
+
+    An order reserves its cost from ``placed_ts`` (default: its fill, ``in_ts``). Filled, it
+    holds the symbol to the end of the bar it leaves in (``out_ts``), because within a bar
+    nobody knows what came first, and its proceeds buy again only from ``settles(out_ts)``.
+    Never filled (``in_ts`` None), it gives the reservation back when it is cancelled or
+    expires (``end_ts``) and never touches the profit. An order whose end is unknown holds
+    its cash to the end. The account never holds two positions in one symbol or in funds
+    on one underlying, whichever bots ask.
+
+    ``later`` marks a further entry of the same bot, ticker and day: it counts only if the
+    account refused the ones before it."""
+    settled, due, held, entered = cash, [], [], set()
+    for order in sorted(orders, key=lambda t: (_placed(t), priority(t))):
+        now, working = _placed(order), []
         for h in held:
-            if h["out_ts"] is not None and h["out_ts"] <= trade["in_ts"] and h["net_usd"] is not None:
-                cash += h["net_usd"]
+            if h["in_ts"] is None:
+                if h.get("end_ts") is None or h["end_ts"] > now:
+                    working.append(h)
+                else:
+                    settled += h["_cost"]
+            elif h["out_ts"] is None or h["net_usd"] is None or h["out_ts"] + BAR_S > now:
+                working.append(h)
             else:
-                remaining.append(h)
-        held = remaining
-        related = related_held(links, trade["ticker"], [h["ticker"] for h in held])
-        free = cash - sum(h["stake"] + h.get("fee_usd", 0) / 2 for h in held)
-        trade["refused"] = ""
-        if related:
-            trade["refused"] = f"{related[0][1]} with {related[0][0]}"
-        elif free < trade["stake"] + trade.get("fee_usd", 0) / 2:
-            trade["refused"] = "no cash left"
+                due.append((settles(h["out_ts"]) if settles else h["out_ts"] + BAR_S,
+                            h["_cost"] + h["net_usd"]))
+        held = working
+        settled += sum(usd for when, usd in due if when <= now)
+        due = [(when, usd) for when, usd in due if when > now]
+        symbols = [h["ticker"] for h in held]
+        related = related_held(links, order["ticker"], symbols)
+        cost = order["stake"] + order.get("fee_usd", 0) / 2
+        once = (order.get("trader"), order["ticker"], order.get("day"))
+        order["refused"] = ""
+        if order.get("later") and once in entered:
+            order["refused"] = "entered earlier"
+        elif order["ticker"] in symbols:
+            order["refused"] = f"already holds {order['ticker']}"
+        elif related:
+            order["refused"] = f"{related[0][1]} with {related[0][0]}"
+        elif settled < cost:
+            order["refused"] = ("cash not settled yet" if settled + sum(usd for _, usd in due) >= cost
+                                else "no cash left")
         else:
-            held.append(trade)
+            entered.add(once)
+            settled -= cost
+            held.append({**order, "_cost": cost})
+
+
+def whole_shares(t, costs):
+    """The trade as an account would place it: whole shares within the bot's stake, priced
+    again at that size. None when not even one share, or its target does not pay the fee."""
+    shares = math.floor(round(t["stake"] / t["entry"], 6))
+    if shares < 1 or not costs.entry_check(t["entry"], t["stop"], t["target"], shares * t["entry"]).ok:
+        return None
+    sized = {**t, "shares": shares, "stake": shares * t["entry"], "fee_usd": costs.round_trip_fee(shares)}
+    return {**sized, **price_trade(sized, costs)}
 
 
 def unit_economics(entry, stop, target, qty, fee, drag):
@@ -94,16 +151,58 @@ def price_trade(t, costs):
                 net_rr=model["net_rr"], binary_be=model["break_even"])
 
 
-def interval(values, seed=514, draws=4000, block=5):
-    """Circular moving-block bootstrap of mean dollars per session, including zeros."""
+def paired_test(values, block=5):
+    """(95% interval of the mean per session, two-sided p), zeros included, or None when there
+    are fewer than six groups or nothing varies.
+
+    Neighbouring sessions move together, so the independent unit is a group of ``block`` of
+    them, judged with Student's t on the number of groups. A bootstrap of the same blocks
+    called 4.5% of pure noise significant at 1% with 30 sessions and 2.6% with 60; this calls
+    0.5% to 1.6% (``algolab/calibrate.py``)."""
+    from scipy.stats import t as student
     v = np.asarray(values, dtype=float)
-    n = len(v)
-    if n < 2*block or not np.isfinite(v).all():
+    n, groups = len(v), len(v) // block
+    if groups < 6 or not np.isfinite(v).all():
         return None
-    rng = np.random.default_rng(seed)
-    starts = rng.integers(n, size=(draws, math.ceil(n/block), 1))
-    indices = ((starts + np.arange(block)) % n).reshape(draws, -1)[:, :n]
-    return np.quantile(v[indices].mean(axis=1), [.025, .975]).tolist()
+    mean = float(v.mean())
+    sums = np.array([(w - mean).sum() for w in np.array_split(v, groups)])
+    error = math.sqrt(groups / (groups - 1) * float((sums ** 2).sum())) / n
+    if error <= 1e-12 * max(1.0, abs(mean)):
+        return None
+    half = float(student.ppf(.975, groups - 1)) * error
+    return [mean - half, mean + half], float(2 * student.sf(abs(mean) / error, groups - 1))
+
+
+def holm(ps, count):
+    """Holm's adjusted p for each of ``ps``, for a family of ``count`` tests: every candidate
+    that could have been picked, not only the ones with enough evidence for a p."""
+    out, running = [0.0] * len(ps), 0.0
+    for i, k in enumerate(sorted(range(len(ps)), key=ps.__getitem__)):
+        running = max(running, min(1.0, (count - i) * ps[k]))
+        out[k] = running
+    return out
+
+
+def promotion(economics, family, effect_usd, min_changed=30):
+    """{bot: why it is NOT shown to be better, or ""} for a claimed improvement of ``family``.
+    All of it was fixed before the result: who is in the family, the smallest mean difference
+    per session worth a change, and how many dates have to differ."""
+    found = {bot: economics.get(bot) or {} for bot in family}
+    tested = [bot for bot, x in found.items()
+              if x.get("delta_p") is not None and x["changed"] >= min_changed and not x["uncosted"]]
+    adjusted = dict(zip(tested, holm([found[b]["delta_p"] for b in tested], len(found))))
+    out = {}
+    for bot, x in found.items():
+        mean = x.get("delta_mean", 0.0)
+        out[bot] = (
+            f"{x['uncosted']} rows without a cost" if x.get("uncosted") else
+            f"inconclusive, {x.get('changed', 0)} of {min_changed} changed dates" if bot not in adjusted else
+            f"no measured difference (Holm p {adjusted[bot]:.3f})" if adjusted[bot] >= .05 else
+            f"worse than before by {-mean:.2f} $ a session" if mean < 0 else
+            f"{mean:+.2f} $ a session is under the declared {effect_usd:g} $" if mean < effect_usd else
+            "better only because of one date" if x["delta_no_best"] <= 0 else
+            f"still {x['edge']} on its own result" if x["edge"] != "positive" else "")
+    return out
 
 
 def evidence(base, change, by_exposure=False):
@@ -140,7 +239,8 @@ def evidence(base, change, by_exposure=False):
         # Never turn unobserved bot days into zero-profit sessions for inference.
         selected = (any(t.get("family") != "setups" for _, t in a[name] + b[name])
                     and any(r.get("replayed") is False for r in (*base.values(), *change.values())))
-        band, diff = (None, None) if selected else (interval(new), interval(delta))
+        (band, _), (diff, p) = ((None, None),) * 2 if selected else (
+            paired_test(x) or (None, None) for x in (new, delta))
         stress = daily(b[name], "stress_usd")
         eq = np.r_[0.0, np.cumsum(new)]
         # A floor for descriptive labels, not an assertion of sufficient power.
@@ -159,7 +259,8 @@ def evidence(base, change, by_exposure=False):
                          stressed_usd=float(stress.sum()), delta_usd=float(delta.sum()),
                          no_best=float(new.sum()-new.max()), worst=float(new.min()),
                          drawdown=float((np.maximum.accumulate(eq)-eq).max()),
-                         daily_ci=band, delta_daily_ci=diff,
+                         daily_ci=band, delta_daily_ci=diff, delta_p=p,
+                         delta_mean=float(delta.mean()), delta_no_best=float(delta.sum()-delta.max()),
                          edge=direction(new, active, band),
                          change=direction(delta, moved, diff) if a[name] else "new")
     return out
@@ -171,7 +272,7 @@ def table(data, title="Economic screen · research only"):
     lines = ["## " + title, "",
              "Dollar P&L at modeled size including fees and execution drag. Normalized: both "
              "sides are repriced from raw fills with the same costs. Stress doubles drag. "
-             "Paired intervals use five-session blocks with zero days. Selected days and short "
+             "Paired intervals compare groups of five sessions, zero days included. Selected days and short "
              "samples cannot establish profitability. No shocks or outliers are deleted.", "",
              "| Bot | Active dates | Base $ | Change $ | Stress $ | Drawdown $ | "
              "Δ $/session 95% interval | Absolute | Paired |",

@@ -30,7 +30,10 @@ def add(ticker: str, path: Path | None = None, *, user_id: str | None = None) ->
         if ticker and ticker not in items: items.append(ticker); path.write_text(json.dumps(items))
         return items
     if not user_id: raise ValueError("user_id is required")
-    return _repo.add(user_id, ticker)
+    out = _repo.add(user_id, ticker)
+    from stockanalyzer import etf_links
+    etf_links.ensure(ticker, user_id=user_id)       # what it follows, before a bot looks at it
+    return out
 
 
 def remove(ticker: str, path: Path | None = None, *, user_id: str | None = None) -> list[str]:

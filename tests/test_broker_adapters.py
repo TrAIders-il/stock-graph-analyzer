@@ -10,7 +10,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from stockanalyzer.brokers import (
-    BracketRequest, BrokerConfigError, OrderRejected, OrderRequest, OrderState,
+    BracketRequest, BrokerConfigError, BrokerUnavailable, OrderRejected, OrderRequest, OrderState,
 )
 from stockanalyzer.brokers.alpaca import AlpacaBroker
 from stockanalyzer.brokers.ibkr import IBKRBroker
@@ -321,6 +321,36 @@ def test_ibkr_delayed_commission_and_fractional_reports():
     fill.execution.shares = 1.5
     with pytest.raises(BrokerUnavailable, match="fractional"):
         broker.fills(0)
+
+
+def test_ibkr_reads_usd_from_an_account_kept_in_another_currency():
+    """The totals then come in ILS only. A missing USD value is an error, never zero."""
+    broker = _ibkr()
+    values = [NS(tag="TotalCashValue", value="3700", currency="ILS"),
+              NS(tag="CashBalance", value="1000", currency="USD"),
+              NS(tag="NetLiquidationByCurrency", value="1010", currency="USD")]
+    broker._ib.accountValues = lambda acct: values
+    a = broker.account()
+    assert (a.currency, a.cash, a.settled_cash, a.equity) == ("USD", 1000, None, 1010)
+    del values[1]
+    with pytest.raises(BrokerUnavailable, match="no USD value for TotalCashValue"):
+        broker.account()
+
+
+def test_ibkr_listens_until_the_gateway_answers():
+    """ib_async changes an order's state only while its loop runs."""
+    broker, heard = _ibkr(), []
+    broker.place_bracket(BracketRequest("sa-1", "SNXX", 10, 29, 32))
+    trade = broker._ib.trades()[1]
+    broker._ib.cancelOrder = lambda order: setattr(trade.orderStatus, "status", "PendingCancel")
+
+    def listen(timeout):
+        heard.append(timeout)
+        if len(heard) == 3:
+            trade.orderStatus.status = "Cancelled"
+    broker._ib.waitOnUpdate = listen
+    broker.cancel("sa-1-target")
+    assert len(heard) == 3 and broker.get_order("sa-1-target").state is OrderState.CANCELLED
 
 
 def test_ibkr_unconfirmed_stop_is_not_protection():

@@ -66,8 +66,62 @@ A daily report saved before this contract is not rewritten.
 
 - The entry gate deducts commission and modeled drag from the target and adds both to stop risk. The required net target is twice the commission.
 - A broker execution with missing commission carries a provisional estimate until its report arrives. Actual fill prices include spread and slippage.
-- The modeled tariff assumes the minimum takes precedence for small orders. The US stock cap and regulatory charge pass-through need confirmation against the account statement.
+- The commission counts a fraction of a share as a whole one, once per order: 250.1 shares cost $2.51.
+- The modeled tariff assumes the minimum takes precedence for small orders. The 2% cap on US stocks (and whether it covers ETFs) and the pass-through of regulatory charges need confirmation against the account statement. SEC and TAF charges are not modeled.
 - The long-term portfolio bots pay the order fee but no drag, and say so on the Reports page. Their
   cash depends on it, so this is an `[ALGO]` decision too.
-- Journal results (`result_pct`) are the price move of an alert, before any cost.
+- Journal results (`result_pct`) are the price move of an alert, before any cost and without a size.
+  They grade the alert, not an account. See below.
 - Actual broker results are not shown on any page yet; the router uses them for its daily loss limit.
+
+## One account for all bots
+
+Each bot has its own paper money, so adding the bots up says what nobody could have earned.
+`scripts/algo_replay_ab.py` also walks their orders through **one** cash account of $10,000:
+
+- Whole shares within the bot's stake, minimum commission and drag paid, trades that no longer pay left out.
+- Cash is reserved with half the commission at the order. Money from a sale buys again on the next
+  bank day (T+1, with bank holidays).
+- One position per ticker and per underlying, whichever bots ask. The reason of every refusal is counted.
+- Orders of one moment are ranked by a rule fixed beforehand, never by name or outcome.
+- Bars, bots, links and rules are frozen in a manifest before a result exists.
+
+The report gives two lines. **Finished-bar bots** are the ones the replay trades like the app does.
+**All live bots** adds the gap and reversal bots, whose replay is not the app's
+([replay-parity.md](replay-parity.md)), so it is for comparison only.
+
+A test checks the account against a second ledger that shares no code with it, on random busy days.
+
+Not in it: a refused bot's next signal where the bot does not list one, the price moving because
+of the order, and swing trades held overnight.
+
+## Trades, ideas and win rates
+
+An **idea** is one trading opportunity: the underlying, the direction, the setup and the moment of
+the signal (`trades.idea_id`). Two bots, or a share and its 2x fund, that act on one signal are one
+idea. A day trade's moment is its 5-minute bar; a swing plan's is its day. The older `cohort_id` is
+narrower: copies of one exact plan with the same prices.
+
+The range report gives the two win rates apart, each out of its own count:
+
+- **Win % (trades)**: closed trades that made money, out of closed trades.
+- **Win % (ideas)** and its likely range: ideas that made money, out of ideas.
+
+The likely range counts days, because ideas of one day share that day's market. In simulation it
+holds the true rate 94% to 99% of the time. The range used before held it 72% to 85% of the time when
+ideas of a day moved together. It needs two days, and it is wide on purpose when there are few.
+
+## How an alert is judged
+
+`papertrade.judge_outcome` reads finished daily bars after the day of the alert:
+
+- The open comes first. A gap under the stop is sold at the open; a gap over the target at the target.
+- Inside a day the stop counts before the target.
+- A breakout that fills at or beyond its own stop or target was never a trade: `invalid_fill`, left
+  out of the win rate.
+- A win is a result above zero, whatever ended it.
+- A missing session stops the judging there, and the page names it.
+- An alert whose own day already touched its stop or target is marked. A daily bar cannot say whether
+  that came before or after the alert.
+
+Alerts that were already final keep the result they were given.

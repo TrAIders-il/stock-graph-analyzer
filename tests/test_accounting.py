@@ -315,7 +315,7 @@ def test_a_row_without_costs_is_counted_and_certifies_nothing():
     good = dict(trader="A", net_usd=9.0, stress_usd=8.0, r=1.0)
     days = [f"2026-11-{d:02d}" for d in range(2, 28)] + [f"2026-12-{d:02d}" for d in range(1, 29)]
     base = {("X", d): {"trades": [dict(good)]} for d in days}
-    change = {k: {"trades": [dict(good, net_usd=12.0)]} for k in base}
+    change = {k: {"trades": [dict(good, net_usd=11.0 + 2 * (i % 2))]} for i, k in enumerate(base)}
     assert algo_economics.evidence(base, change)["A"]["edge"] == "positive"
     change[("X", days[0])] = {"trades": [dict(trader="A", r=None), dict(trader="B", r=None)]}
     out = algo_economics.evidence(base, change)

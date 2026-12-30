@@ -79,7 +79,8 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
                   stake: float = STAKE_USD, snapshot: dict | None = None,
                   managed: bool = False, hold_weekend: bool = False,
                   entry_rvol: float | None = None, init_stop: float | None = None,
-                  now: float | None = None, user_id: str) -> dict | None:
+                  now: float | None = None, quote_ts: float | None = None,
+                  user_id: str) -> dict | None:
     """Open a virtual position (or a pending breakout order).
 
     A bot's trade must be worth its fee: when the profit at target after the
@@ -92,7 +93,8 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
     ``snapshot`` carries the full decision context — signals, indicators,
     verdict, swing checks, recommendation — stored in normalized DB tables
     for post-hoc analysis. ``managed`` marks a row whose exit is run by
-    ``manage`` (the Gap-and-Go A/B); ``init_stop`` pins the original 1R.
+    ``manage`` (the Gap-and-Go A/B); ``init_stop`` pins the original 1R. ``quote_ts``: when
+    the price behind the decision was observed; no older print can mark the position.
     """
     now = now or time.time()
     status = "pending" if (kind == "breakout_wait" and trigger) else "open"
@@ -116,6 +118,8 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
     if not math.isfinite(qty) or qty <= 0:
         return None
     fee = costs.round_trip_fee(qty)
+    if quote_ts is not None:
+        snapshot = {**(snapshot or {}), "quote_ts": float(quote_ts)}
     snapshot = {**(snapshot or {}), "execution_version": 2, "fee_model": "interactive-israel-usd", "side": "long",
                 "drag_per_share": costs.round_trip_cost(entry),
                 "fee_schedule": {"per_order": fee / 2, "round_trip": fee},
@@ -154,6 +158,7 @@ def mark(ticker: str, price: float, now: float | None = None,
          *, user_id: str, crossed=False) -> list[dict]:
     """Mark a ticker's positions to ``price``: activate pending breakout orders,
     auto-close stop/target hits (stop wins on ambiguity), expire stale trades.
+    A ``Print`` older than the newest one a position has seen is ignored for it.
     Returns the positions whose status changed (for toasts)."""
     return _REPOSITORY.mark(_owner(user_id), ticker, price, now, crossed=crossed)
 
@@ -288,7 +293,7 @@ def bot_report(positions: list[dict], prices: dict[str, float] | None = None) ->
 def algorithm_correctness(*, user_id: str, exclude: frozenset[str] = frozenset()) -> dict:
     """Idea-level report (deduped across bots) — judge the algorithm's calls.
 
-    Collapses every trader that took one plan into a single idea (``cohort_id``),
+    Collapses every trader that took one plan into a single idea (``idea_id``),
     so the win rate reflects the engine's decisions rather than how many bots
     copied them. An idea is judged on its fixed-exit trades; one with only managed
     trades (Gap-and-Go since bot-gap-fixed retired) on those, flagged

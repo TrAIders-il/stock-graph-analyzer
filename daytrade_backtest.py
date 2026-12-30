@@ -7,8 +7,8 @@ breakout / gap-and-go / volume setups, did it fire — and if not, **which gate
 blocked it**.
 
 Fidelity notes (parity with the live radar):
-- The live 1D frame is only the last ~2 days of 5-min bars, so each as-of slice is
-  trailing-2-days up to the bar (`_asof_intraday`).
+- The live 1D frame is the 5-min bars of the last two trading days, so each as-of slice is
+  yesterday's session and today's up to the bar (`_asof_intraday`).
 - The swing guards (`overext`/`leg_spent`, "no chase", ADX, Bollinger) read the
   DAILY frame, whose last bar live is *today's partial bar*. We rebuild that partial
   bar from the session so far (`_asof_daily`) — this is what makes a +8% gap trip the

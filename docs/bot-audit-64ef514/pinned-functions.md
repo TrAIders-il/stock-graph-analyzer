@@ -18,6 +18,17 @@ Effect on bots: fewer entries (no stale prices, none outside the session), other
 swing bots, different exits when a stop moves, and a different reversal filter in the app when a stock
 has no 1M report. Entry scores, thresholds and setup rules in these functions did not change.
 
+## Changed again on 2026-12-30
+
+The same seven checks fail. The pins are still unchanged. Review these with the table above:
+
+| Function | Added since | Why |
+|---|---|---|
+| `app.py:_radar_body`, `_run_bots`, `_run_reversal_bots` | They act on `fresh_price`, a price that carries its own time, and hand that time to the book (`quote_ts`). The price on the screen is display only | A display price could be older than the one that already moved a stop |
+| `radar_worker.py:process_analysis`, `run_forever` | The clock is read at each decision, per ticker, instead of once per cycle. Fund links are looked up before the cycle | With many tickers the last decision used a time minutes old |
+
+The book skips a price older than the last one a position was marked with (`trades.last_mark_ts`).
+
 The accounting work of 2026-12-29 did not touch these functions: their fingerprints are the same
 before and after it. In `_portfolio_panel` it changed only what is displayed; the calls that trade
 are the same.

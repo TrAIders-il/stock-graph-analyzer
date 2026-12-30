@@ -11,6 +11,7 @@ import pytest
 from stockanalyzer import dailyreport as dr
 from stockanalyzer import portfoliobots, virtualbook
 from stockanalyzer.ui import reports as page
+from tests.conftest import looked_up
 
 MON, TUE, WED = date(2026, 12, 7), date(2026, 12, 8), date(2026, 12, 9)
 
@@ -34,6 +35,7 @@ def buy(owner, ticker, trader, when, entry=100.0, stop=95.0, target=110.0, **kw)
 @pytest.fixture()
 def week(owner):
     """A swing bought Monday and sold Tuesday, a Tuesday day trade, one swing held."""
+    looked_up(owner, "AAA", "BBB", "CCC", "DDD")
     swing = buy(owner, "AAA", "bot-GO", et(MON, "10:00"))
     buy(owner, "BBB", "bot-70", et(MON, "11:00"))
     day_trade = buy(owner, "CCC", "bot-gap-mgd", et(TUE, "09:50"), horizon_days=1)

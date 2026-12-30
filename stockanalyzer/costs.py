@@ -44,12 +44,11 @@ class EntryCheck:
 
 
 def order_fee(qty: float) -> float:
-    """USD equity order. Apply the published minimum and round to cents per order."""
-    from decimal import Decimal, ROUND_HALF_UP
+    """USD equity order: $0.01 a share, at least ``ORDER_FEE``. The tariff bills a fraction as
+    the next whole share, once per order: pass the order's total, never one partial fill."""
     if not math.isfinite(qty) or qty <= 0:
         raise ValueError("invalid order quantity")
-    return float(max(Decimal("2.50"), Decimal(str(qty)) * Decimal("0.01"))
-                 .quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    return max(ORDER_FEE, math.ceil(round(qty, 6)) / 100)
 
 
 def round_trip_fee(qty: float) -> float:
@@ -63,8 +62,8 @@ def shares_with_fee(budget: float, price: float) -> float:
     qty = (budget - ORDER_FEE) / price
     if order_fee(qty) == ORDER_FEE:
         return qty
-    # Invert the rounded order fee. At a cent boundary the larger fee may
-    # leave less cash than needed to reach its own threshold.
+    # The fee steps up a cent just above each whole share, so just past a step the budget
+    # may not reach: search the (still increasing) total cost instead of dividing.
     lo, hi = 0.0, qty
     for _ in range(60):
         mid = (lo + hi) / 2

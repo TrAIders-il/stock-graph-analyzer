@@ -5,6 +5,8 @@ import hashlib
 import math
 import time
 from collections import defaultdict
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import object_session
@@ -40,6 +42,14 @@ def _day_trade_due(row, reference: float, now: float) -> bool:
     return pd.Timestamp(now, unit="s", tz="UTC") >= cutoff
 
 
+def _is_older(row, price) -> bool:
+    """Was ``price`` observed before the newest print this position has seen? The worker, its
+    protection thread and the app read prices on their own, so they can arrive out of order.
+    A price without a source time (the replay's bars, in their own order) is never older."""
+    seen = getattr(price, "observed_ts", None)
+    return seen is not None and row.last_mark_ts is not None and seen < row.last_mark_ts
+
+
 def _expired(row, reference, now):
     if row.trader in _HUMAN_TRADERS or not row.horizon_days or row.horizon_days <= 1:
         return now - reference > (row.horizon_days or 1) * 1.5 * 86400
@@ -58,6 +68,28 @@ def _cohort_id(trade: dict, snapshot: dict) -> str:
     return hashlib.sha1(key.encode()).hexdigest()[:12]
 
 
+def _idea_id(trade: dict, snapshot: dict) -> str:
+    """One trading opportunity, however many bots, funds or prices took it: the underlying,
+    the direction on it, the setup, and when the signal came. A day trade's signal belongs to
+    the 5-minute bar it filled in; the opening-range break and the swing plans are read all
+    day, so theirs is the day. (``cohort_id`` is narrower: copies of one exact plan.)"""
+    ticker = (trade.get("ticker") or "").upper()
+    underlying = snapshot.get("underlying")
+    if underlying in (None, "", "?"):
+        underlying = ticker
+    side = "short" if (snapshot.get("leverage") or 1) < 0 else "long"
+    setup, zone = snapshot.get("setup") or "", ZoneInfo("America/New_York")
+    signal = datetime.fromtimestamp(float(trade["opened_ts"]), zone)
+    if snapshot.get("fill_bar"):
+        signal = datetime.fromisoformat(snapshot["fill_bar"])
+        signal = signal if signal.tzinfo else signal.replace(tzinfo=zone)
+    if setup == "gap_and_go_orb" or (trade.get("horizon_days") or 1) > 1:
+        when = signal.astimezone(zone).strftime("%Y-%m-%d")
+    else:
+        when = str(int(signal.timestamp() // 300))
+    return hashlib.sha1("|".join((underlying, side, setup, when)).encode()).hexdigest()[:12]
+
+
 def _dict(row: Trade) -> dict:
     return {
         "id": row.id, "ticker": row.ticker, "trader": row.trader,
@@ -69,12 +101,12 @@ def _dict(row: Trade) -> dict:
         "exit_price": row.exit_price, "close_reason": row.close_reason,
         "closed_ts": row.closed_ts, "closed": row.closed, "pnl_pct": row.pnl_pct,
         "pnl_usd": row.pnl_usd, "snapshot": row.snapshot or {},
-        "cohort_id": row.cohort_id,
+        "cohort_id": row.cohort_id, "idea_id": row.idea_id,
         "init_stop": row.init_stop, "mfe_pct": row.mfe_pct,
         "mae_pct": row.mae_pct, "stop_moves": row.stop_moves,
         "managed": row.managed, "entry_rvol": row.entry_rvol,
         "hold_weekend": row.hold_weekend, "fee_usd": row.fee_usd,
-        "release": row.release,
+        "release": row.release, "last_mark_ts": row.last_mark_ts,
     }
 
 
@@ -119,6 +151,15 @@ def trade_stats(trades: list[dict]) -> dict:
     }}
 
 
+def _exposure(ticker: str, roots: dict, snapshot: dict | None) -> set[str]:
+    """What ``ticker`` is known to follow: by its link today, and by the one it was bought
+    under. Empty when neither says (no row yet, or the ``?`` of an unnamed underlying)."""
+    snap = snapshot or {}
+    bought = (snap.get("underlying")
+              if snap.get("link_source") not in (None, "unverified", "unknown") else None)
+    return {r for r in (roots.get(ticker), bought) if r and r != "?"}
+
+
 class TradeRepository:
     def list(self, user_id: str) -> list[dict]:
         with session_scope() as session:
@@ -143,12 +184,12 @@ class TradeRepository:
                 Trade.trader == trader, Trade.activated_ts >= since,
             ).limit(1)) is not None
 
-    def open_tickers(self, user_id: str, trader: str) -> set[str]:
-        """Tickers ``trader`` currently holds (open or pending)."""
+    def held(self) -> list[tuple[str, str]]:
+        """Every (owner, ticker) with an open or pending position."""
         with session_scope() as session:
-            return set(session.scalars(select(Trade.ticker).where(
-                Trade.user_id == user_id, Trade.trader == trader,
-                Trade.status.in_(("open", "pending")))))
+            return [tuple(row) for row in session.execute(
+                select(Trade.user_id, Trade.ticker).distinct().where(
+                    Trade.status.in_(("open", "pending"))))]
 
     def has_any_open(self, user_id: str, ticker: str) -> bool:
         with session_scope() as session:
@@ -172,15 +213,25 @@ class TradeRepository:
                 links = list(session.scalars(select(EtfLink).where(EtfLink.user_id == user_id)))
                 roots = {lk.etf: lk.underlying for lk in links}
                 root = roots.get(ticker, ticker)
+                own = next((lk for lk in links if lk.etf == ticker), None)
                 trade["snapshot"] = snapshot = {**snapshot, "underlying": root,
-                    "leverage": next((lk.leverage for lk in links if lk.etf == ticker), 1.0)}
+                    "leverage": own.leverage if own else 1.0,
+                    "link_source": own.source if own else "unverified"}
                 held = session.execute(select(Trade.ticker, Trade.status, Trade.snapshot).where(
                     Trade.user_id == user_id, Trade.trader == trade["trader"],
                     (Trade.status.in_(("open", "pending"))) |
                     ((Trade.ticker == ticker) & (Trade.activated_ts >= reserve_since))))
+                mine = _exposure(ticker, roots, snapshot)
                 for symbol, status, snap in held:
-                    if (symbol == ticker or (status in ("open", "pending") and
-                            root in (roots.get(symbol, symbol), (snap or {}).get("underlying")))):
+                    if symbol == ticker:
+                        return None
+                    if status not in ("open", "pending"):
+                        continue
+                    theirs = _exposure(symbol, roots, snap)
+                    # Two tickers are only held together when it is known that they follow
+                    # different things. Nobody looked one up yet, or a geared fund does not
+                    # say what it follows: the bot stands aside, as the broker router does.
+                    if not mine or not theirs or mine & theirs:
                         return None
             row = Trade(
                 id=trade["id"], user_id=user_id, ticker=trade["ticker"].upper(),
@@ -195,6 +246,7 @@ class TradeRepository:
                 pnl_pct=trade.get("pnl_pct", 0.0) or 0.0,
                 pnl_usd=trade.get("pnl_usd", 0.0) or 0.0,
                 snapshot=snapshot, cohort_id=trade.get("cohort_id") or _cohort_id(trade, snapshot),
+                idea_id=_idea_id(trade, snapshot),
                 init_stop=float(trade.get("init_stop") or trade["stop"]),
                 mfe_pct=float(trade.get("mfe_pct", 0.0) or 0.0),
                 mae_pct=float(trade.get("mae_pct", 0.0) or 0.0),
@@ -204,6 +256,7 @@ class TradeRepository:
                 hold_weekend=bool(trade.get("hold_weekend", False)),
                 fee_usd=float(trade.get("fee_usd", 0.0) or 0.0),
                 release=trade.get("release") or release(),
+                last_mark_ts=snapshot.get("quote_ts"),
             )
             session.add(row)
             for timeframe, info in (snapshot.get("timeframes") or {}).items():
@@ -313,8 +366,9 @@ class TradeRepository:
                 Trade.status.in_(("open", "pending")),
             ).with_for_update()).all()
             for row in rows:
-                if now < (row.activated_ts or row.opened_ts):
+                if now < (row.activated_ts or row.opened_ts) or _is_older(row, price):
                     continue
+                row.last_mark_ts = getattr(price, "observed_ts", row.last_mark_ts)
                 stale = row.status == "pending" and _expired(row, row.opened_ts, now)
                 if row.status == "pending":
                     if _day_trade_due(row, row.opened_ts, now) or stale:
@@ -395,7 +449,7 @@ class TradeRepository:
                 Trade.status == "open", Trade.managed.is_(True),
             ).with_for_update()).all()
             for row in rows:
-                if only_id is not None and row.id != only_id:
+                if (only_id is not None and row.id != only_id) or _is_older(row, price):
                     continue
                 excursion = round((price / row.entry - 1) * 100, 2)
                 row.mfe_pct = max(row.mfe_pct or 0.0, excursion)
@@ -493,21 +547,21 @@ class TradeRepository:
 
     def algorithm_correctness(self, user_id: str, exclude: frozenset[str] = frozenset()) -> dict:
         # An idea is judged on its fixed-exit trades: a managed exit measures exit
-        # management, not the call. A cohort with no fixed-exit trade at all (since
+        # management, not the call. An idea with no fixed-exit trade at all (since
         # 2026-11-26, every Gap-and-Go idea: bot-gap-mgd trades it alone) is judged on
         # its managed trades instead, flagged ``managed_exit``, so it stays in view.
-        cohorts: dict[str, list[dict]] = defaultdict(list)
+        grouped: dict[str, list[dict]] = defaultdict(list)
         for trade in self.closed_trades(user_id):
             if trade["trader"] in exclude:
                 continue
-            cohorts[trade.get("cohort_id") or trade["id"]].append(trade)
+            grouped[trade.get("idea_id") or trade["id"]].append(trade)
         ideas = []
-        for cohort_id, every in cohorts.items():
+        for idea_id, every in grouped.items():
             trades = [t for t in every if not t.get("managed")] or every
             managed_exit = all(t.get("managed") for t in trades)
             pnls = [t["pnl_pct"] for t in trades]; snapshot = trades[0].get("snapshot") or {}
             mean = round(sum(pnls) / len(pnls), 2)
-            ideas.append({"cohort_id": cohort_id, "ticker": trades[0]["ticker"],
+            ideas.append({"idea_id": idea_id, "ticker": trades[0]["ticker"],
                           "setup": snapshot.get("setup") or "?", "score": snapshot.get("score"),
                           "band": _band(snapshot.get("score")), "n_trades": len(trades),
                           "traders": sorted({t["trader"] for t in trades}),

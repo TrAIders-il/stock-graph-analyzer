@@ -21,7 +21,7 @@ _FILLED = func.coalesce(Trade.activated_ts, Trade.opened_ts)
 _COLUMNS = (
     Trade.id, Trade.ticker, Trade.trader, Trade.entry, Trade.stop, Trade.target,
     Trade.init_stop, Trade.shares, Trade.stake, Trade.fee_usd, Trade.exit_price,
-    Trade.close_reason, Trade.closed_ts, Trade.pnl_usd, Trade.pnl_pct, Trade.cohort_id,
+    Trade.close_reason, Trade.closed_ts, Trade.pnl_usd, Trade.pnl_pct, Trade.idea_id,
     _FILLED.label("filled_ts"), Trade.snapshot["setup"].as_string().label("setup"),
     Trade.snapshot["score"].as_string().label("score"), Trade.release,
     Trade.snapshot["drag_per_share"].as_float().label("drag_per_share"),

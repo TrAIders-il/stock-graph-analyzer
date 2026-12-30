@@ -107,6 +107,7 @@ def conditions_at(i5, i30, daily: dict, decided) -> float | None:
     """The condition score from bars that had closed by ``decided``. No news sentiment, so
     the app, the worker and the replay score a trade alike."""
     from .analysis import asof
+    from .data.schema import Timeframe as T
     from .explain import UseCase
     from .explain.swing import build_swing_plan
     from .strategy import SwingPace
@@ -114,8 +115,9 @@ def conditions_at(i5, i30, daily: dict, decided) -> float | None:
     decided = pd.Timestamp(decided)
     decided = decided.tz_convert(asof.ET) if decided.tzinfo else decided.tz_localize(asof.ET)
     i5, i30 = (sectors.eastern(f[_OHLCV]) for f in (i5, i30))
-    daily = {k: f[_OHLCV].set_axis(asof.naive_dates(pd.DatetimeIndex(f.index)))
-             for k, f in daily.items() if f is not None}
+    # The same frames on both sides: the live caller hands over these three, a replay all.
+    daily = {k: daily[k][_OHLCV].set_axis(asof.naive_dates(pd.DatetimeIndex(daily[k].index)))
+             for k in (T.M1, T.M6, T.Y1) if daily.get(k) is not None}
     last = i5.index[i5.index + sectors.BAR <= decided]
     if not len(last):
         return None
@@ -171,11 +173,12 @@ def replay_verdicts(bar, ticker: str, i5, i30, daily: dict, legs: dict | None, r
         score = conditions_at(i5, i30, daily, decided)
         if score is not None:
             if ref:
-                if ref.get("missing"):
+                if ref.get("missing") and ref.get("ticker"):
                     continue
-                read = sectors.read(ref["ticker"], (ref["i5"], ref["daily"]),
-                                    ref.get("sector") or {}, decided,
-                                    -1 if ref["leverage"] < 0 else 1)
+                read = (sectors.SectorRead(reason="no_benchmark") if ref.get("missing") else
+                        sectors.read(ref["ticker"], (ref["i5"], ref["daily"]),
+                                     ref.get("sector") or {}, decided,
+                                     -1 if ref["leverage"] < 0 else 1))
             else:
                 read = sectors.read(ticker, (i5, daily.get(Timeframe.Y1)), legs or {}, decided)
             out.append(judge(BY_BASE[base], score, read))

@@ -85,7 +85,7 @@ def test_open_exposure_cannot_be_duplicated_by_inverse(owner):
 
 def test_signal_cannot_buy_historical_midpoint_or_last_bar():
     s = _sb_session()
-    s.iloc[9, 0] = 97.6
+    s.iloc[9, :3] = [97.6, 98.5, 97.35]        # the 97.3 limit traded in the signal bar only
     assert harness.run_day(_hist(s), 1, _sb()) == []
     s = _sb_session().iloc[:15]
     [row] = harness.run_day(_hist(s), 1, _sb())
@@ -121,6 +121,24 @@ def test_missing_same_day_on_both_sides_and_half_day_cutoff():
     assert replay.judge_intraday(bars.iloc[-1:], 100, 99, 102, 2) == ("eod", 0)
     hist["market_i5"] = bars.iloc[:-1]
     with pytest.raises(ValueError, match="market"):
+        validate_window(hist)
+
+
+def test_missing_bars_zero_liquidity_and_bad_references_are_different_problems():
+    from stockanalyzer.data.schedule import inspect_window
+    day = "2026-12-24"
+    good = _flat(day, 100, n=42)
+    traded, market, stock = good.drop(good.index[3:5]), good.copy(), good.copy()
+    traded.loc[good.index[7], "volume"] = 0
+    market["volume"] = 0.0                                  # an index: nobody trades it here
+    stock.loc[good.index[9], "low"] = 101.0                 # above its own open
+    hist = dict(days=pd.to_datetime(["2026-12-23", day]), i5=traded, market_i5=market, ref={"i5": stock})
+    expected, problems = inspect_window(hist)
+    assert [(p["frame"], p["kind"], p["bars"]) for p in problems] == [
+        ("instrument", "missing bars", 2), ("instrument", "zero liquidity", 1),
+        ("underlying", "invalid prints", 1)]
+    assert [str(d.date()) for d in expected] == [day] and {p["day"] for p in problems} == {day}
+    with pytest.raises(ValueError, match="instrument missing bars .*; instrument zero liquidity"):
         validate_window(hist)
 
 

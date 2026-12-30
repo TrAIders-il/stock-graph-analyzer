@@ -93,6 +93,47 @@ def executable(dec: SetupDecision, price: float, when) -> SetupDecision | None:
                    filled_intrabar=False)
 
 
+def fill_in_bar(dec: SetupDecision, bar, when, cost_gate: bool = True) -> SetupDecision | None:
+    """The fill a simulator books in the five minutes after a signal.
+
+    The live bot looks again every few seconds of that bar and buys at the first quote it
+    accepts. So: at the open when it is acceptable. When the open is only too expensive (the
+    target no longer pays for the fee, or the limit is lower), at the highest price that is
+    acceptable, if the bar traded down to it. An open at or below the stop ends the signal."""
+    from .. import costs
+
+    def take(price):
+        d = executable(dec, price, when)
+        return d if d and (not cost_gate or costs.entry_check(d.entry, d.stop, d.target).ok) else None
+
+    opening, low = float(bar["open"]), float(bar["low"])
+    at_open = take(opening)
+    if at_open or not dec.fired or not np.isfinite(opening) or opening <= dec.stop:
+        return at_open
+    # In whole cents: every price at or below the answer (and above the stop) is acceptable.
+    lo, hi = int(np.floor(dec.stop * 100)) + 1, int(np.floor(min(opening, dec.target) * 100))
+    if lo > hi or take(lo / 100) is None:
+        return None
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        lo, hi = (mid, hi) if take(mid / 100) else (lo, mid - 1)
+    return take(lo / 100) if low <= lo / 100 else None
+
+
+def after_fill(dec: SetupDecision, sess: pd.DataFrame, k: int, best: bool = False) -> pd.DataFrame:
+    """``sess`` as a position bought in bar ``k`` lives it. Bought below the open, that bar's
+    high may have come first: only its close is known to be later. ``best`` keeps the high,
+    for the optimistic bound."""
+    if round(float(sess["open"].iloc[k]), 4) <= dec.entry:
+        return sess
+    out = sess.copy()
+    at = out.index[k]
+    out.loc[at, "open"] = dec.entry
+    if not best:
+        out.loc[at, "high"] = max(dec.entry, float(out.loc[at, "close"]))
+    return out
+
+
 def in_opening_freeze(mod, when) -> bool:
     """May this setup not decide yet? Before 09:45 only the ones marked
     ``OPENING_RANGE_OK`` may. One rule for the harness, the replay and the live bots."""

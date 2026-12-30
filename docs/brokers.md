@@ -95,13 +95,20 @@ refuse to load.
 | `BROKER_MAX_ORDER_USD` | `300` | order size cap; size = whole shares of `min(stake, cap)` |
 | `BROKER_DAILY_LOSS_LIMIT_USD` | `30` | no new entries once today's closed round trips lost this much |
 | `BROKER_ALLOW_OUTSIDE_RTH` | `0` | allow entries outside 09:30–16:00 ET |
+| `BROKER_GAP_STRESS_PCT` | `0` | when the loss limit is checked, assume every stop fills this many percent lower |
 
 The router also refuses an entry it can't pay for with settled cash, and never
 raises: every call returns a `RouteResult` (`placed`, `modified`, `closed`,
-`skipped` or `failed` with a reason).
+`skipped`, `failed` or `emergency`, with a reason).
+
+**The daily loss limit** counts today's closed sales, the open loss, and what every held share
+would still lose at its stop, each once. A gain on one position never pays for the risk of
+another. A share held overnight is measured from the previous close, which the caller supplies
+(`Router(prev_close=...)`). Without it, or without a current price, no entry is placed.
 
 Create it with the account's owner: `Router(broker, settings, user_id=...)`. The owner's ETF
-links say which held funds share a stock. Without an owner it adds nothing while anything is held.
+links say which held funds share a stock. Without an owner it adds nothing while anything is held,
+and neither does a ticker nobody could classify yet.
 
 ## The router's ledger
 
@@ -120,9 +127,39 @@ Before each entry the router compares the broker's fills with its positions. It 
   built from 5-minute bars is usually older than that, so those trades are refused.
 
 **An order the broker never shows** keeps the account blocked on purpose. A person checks the
-broker's own order list for its id (`broker_ledgers.pending_order`). If the order is not there,
-set `pending_order` and `pending_since` to NULL for that account. If it is there but the router
+broker's own order list for its id (`python -m stockanalyzer.brokers check` prints it). If the order
+is not there, `release-order <id> --account <account>` clears it. If it is there but the router
 does not see it, that is a connector fault: leave the row and fix the connector.
+
+### Selling
+
+A sale has to take the protective stop away first, so a failure in the middle could leave shares
+with no stop. Every exit and stop move is therefore written to `broker_exits` before anything is
+cancelled, and ends in one of these:
+
+| Result | Meaning |
+|---|---|
+| `closed` / `modified` | Done. Repeating the call sends nothing |
+| `placed` | The sale is waiting for fills |
+| `failed` | The sale did not go through. A stop at the broker still protects the shares |
+| `emergency` | Shares may be held without a stop. It is logged as critical and blocks new entries |
+
+**Whoever connects the router must call `Router.recover()` at start and on every cycle.** It
+finishes what was interrupted. With trading switched off it sends nothing and only reports.
+
+### Completing the record from a statement
+
+IB Gateway lists only today's executions, so a day this program was offline is missing.
+
+```powershell
+python -m stockanalyzer.brokers import-statement flex.xml
+```
+
+It reads an IBKR Activity Flex Query (Trades at execution level, Cash Transactions, Corporate
+Actions), adds missing fills and commissions, applies corrections and splits, and records cash that
+moved without a trade. The same file twice changes nothing. `record-cash` adds a deposit or
+withdrawal by hand. The router then compares positions, open orders and cash with its record, and
+places nothing while they disagree.
 
 ## Local setup (Windows desktop, paper)
 
@@ -174,4 +211,16 @@ reach its API (paper 4004, live 4003).
   paper that a restart in the middle of a trade still finds the bracket legs.
 - Alpaca: confirm on paper that `get_order_by_client_id` returns a bracket's legs,
   and that a replaced stop leg shows up in the parent's legs.
-- SimBroker fills stops at the stop price (no gaps) and ignores settlement.
+- SimBroker keeps its state in memory only.
+- A reverse split that leaves a fraction of a share needs a person: the router stops at the mismatch.
+
+## To verify on a paper account
+
+Nothing below has run against a real broker. Do it before any funded trial.
+
+1. Entry, stop and target of one IBKR bracket are linked: one leg filling cancels the other.
+2. A restart in the middle of a trade still finds all three orders.
+3. A sale refused after the stop was cancelled gets a new stop (`failed`, not `emergency`).
+4. `modify_stop` answers with the new stop price, not the old one.
+5. The commissions reported match `costs.order_fee`, also for a partly filled order.
+6. A real Flex statement imports, and `check` reports no difference afterwards.

@@ -17,6 +17,12 @@ when the idea was chosen, so they can show a fault but never confirm an edge: th
 them apart and prints no verdict for them. From ``since`` on the rule is frozen. A changed rule
 is a new shadow with a new name and date.
 
+A verdict comes only from a registered ``Design``: which one or two shadows, on which tickers,
+from which session to which, how many changed dates it needs and which daily difference
+matters, all written down before the first of its sessions. It is read once, on its last
+session. Any other run of this file is exploratory and says so. A design is never edited: a
+change is a new one, and the old one stays in ``DESIGNS`` as the audit trail.
+
     python algolab/shadows.py --hist .local/replay-ab/hist/2026-12-27 SNXX SNDQ --from 2026-10-27
     python algolab/shadows.py SNXX SNDQ NBIZ              # fetches ~60 days per ticker
 
@@ -36,7 +42,7 @@ import sys
 import tempfile
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import NamedTuple
 
@@ -56,11 +62,11 @@ from stockanalyzer.analysis.daycard import build_day_card  # noqa: E402
 from stockanalyzer.analysis.indicators import relative_volume_at_clock  # noqa: E402
 from stockanalyzer.dailyreport import ACCOUNT_USD  # noqa: E402
 from stockanalyzer.data.market_session import last_bar_clock  # noqa: E402
+from stockanalyzer.data.schedule import calendar, session_end, settles  # noqa: E402
 from stockanalyzer.db import sandbox  # noqa: E402
 from stockanalyzer.explain.swing import SOFT_VETOES  # noqa: E402
 from stockanalyzer.setups import orb, reversal  # noqa: E402
 
-MIN_DATES = 30          # prospective dates on which the two sides differ, before any reading
 NEAR_MISS_SCORE = 70    # bot-70's own threshold, frozen until its score is calibrated
 
 
@@ -152,6 +158,61 @@ SHADOWS = (
            "takes a plan scored 70 or more that only soft gates stopped; bot-70's own rule can "
            "never be met by a built plan", "2026-12-29", _swing_near_miss),
 )
+
+
+# ── the registered evaluations ─────────────────────────────────────────────── #
+
+@dataclass(frozen=True)
+class Design:
+    version: str
+    shadows: tuple[str, ...]            # the family: Holm corrects over all of them
+    universe: tuple[str, ...]
+    links: tuple[tuple[str, str, float], ...]     # (fund, underlying, signed leverage)
+    start: str                          # first and last session, YYYY-MM-DD
+    end: str
+    min_changed: int                    # dates on which the two sides differ
+    effect_usd: float                   # smallest mean difference per session worth a change
+    status: str                         # "active" | why it never gave a verdict
+
+    @property
+    def id(self) -> str:
+        """Its content. ``tests/test_shadows.py`` pins the id of every design."""
+        fixed = {k: v for k, v in asdict(self).items() if k != "status"}
+        return hashlib.sha256(json.dumps(fixed, sort_keys=True).encode()).hexdigest()[:12]
+
+
+_FUNDS = (("NBIZ", "NBIS", -2.0), ("SNDQ", "SNDK", -2.0), ("SNXX", "SNDK", 2.0))
+_SIX = (*_FUNDS, ("ANTC", "ANT", 2.0), ("ANTQ", "ANT", -2.0), ("SOXL", "SOXX", 3.0))
+DESIGNS = (
+    Design("2026-12-29.1", tuple(s.name for s in SHADOWS), ("SNXX", "SNDQ", "NBIZ"), _FUNDS,
+           "2026-12-29", "unset", 30, 0.0,
+           "superseded before any verdict: it had no last session, and five comparisons at 5 to "
+           "11 changed dates in 37 sessions would have taken most of a year"),
+    # Chosen for how often they differ from their parent (6 and 9 of the 20 sessions before
+    # 2026-12-24), never for what they earned there: a comparison that rarely differs can't
+    # be decided in six months. With that spread it finds an edge of $8 and $5 a session at
+    # least 85% of the time.
+    Design("2026-12-30.1", ("shadow-gap-clock-volume", "shadow-rev-strong-volstop"),
+           ("SNXX", "SNDQ", "NBIZ", "ANTC", "ANTQ", "SOXL"), _SIX,
+           "2027-01-04", "2027-06-30", 30, 1.0, "active"),
+)
+
+
+def active_design() -> Design:
+    (design,) = (d for d in DESIGNS if d.status == "active")
+    return design
+
+
+def sessions_between(start: str, end: str) -> set[str]:
+    return {f"{d:%Y-%m-%d}" for d in calendar().sessions_in_range(start, end)}
+
+
+def off_design(design: Design, tickers: list[str], links: list) -> str:
+    """Why this run is not the registered one, or an empty string."""
+    if sorted(tickers) != sorted(design.universe):
+        return f"tickers differ from the design's {', '.join(design.universe)}"
+    mine = sorted((lk.etf, lk.underlying, float(lk.leverage)) for lk in links)
+    return "" if mine == sorted(design.links) else "fund links differ from the design's"
 
 
 # ── running both sides through the replay engine ───────────────────────────── #
@@ -297,63 +358,96 @@ def merge(days: list[dict], shadows=SHADOWS) -> dict:
 
 
 def _trade(row: dict, name: str, side: str) -> dict:
-    pnl = costs.booked_pnl(row)
-    opened = row.get("activated_ts") or row["opened_ts"]
-    stamp = pd.Timestamp(opened, unit="s", tz="UTC").tz_convert(asof.ET)
+    """A book row as an order with a life: placed, perhaps filled, perhaps closed.
+    ``status`` keeps the four ends apart: ``closed`` and ``open`` were filled; ``cancelled``
+    and ``pending`` never were, so they have no entry time, no size at risk and no result.
+    A pending order gives its cash back when its horizon ends."""
+    filled = row.get("activated_ts")
+    status = row["status"]
+    if status == "closed" and row.get("close_reason") == "cancelled":
+        status, filled = "cancelled", None
+    pnl = costs.booked_pnl(row) if status == "closed" else None
+    stamp = pd.Timestamp(filled or row["opened_ts"], unit="s", tz="UTC").tz_convert(asof.ET)
+    ended = row.get("closed_ts") if status == "cancelled" else (
+        session_end(row["opened_ts"], row.get("horizon_days") or 1) if status == "pending" else None)
     return {"shadow": name, "side": side, "ticker": row["ticker"], "day": f"{stamp:%Y-%m-%d}",
-            "in": f"{stamp:%H:%M}", "in_ts": opened, "out_ts": row.get("closed_ts"),
+            "in": f"{stamp:%H:%M}", "status": status, "placed_ts": row["opened_ts"],
+            "in_ts": filled, "out_ts": row.get("closed_ts") if filled else None, "end_ts": ended,
             "entry": row["entry"], "stop": row["init_stop"], "target": row["target"],
-            "exit": row.get("exit_price"), "why": row.get("close_reason") or row["status"],
-            "shares": row["shares"], "fee_usd": row["fee_usd"],
+            "exit": row.get("exit_price") if filled else None,
+            "why": row.get("close_reason") or row["status"],
+            "shares": row["shares"], "fee_usd": row["fee_usd"], "managed": bool(row.get("managed")),
             "drag_per_share": costs.drag_per_share(row),
-            "stake": row["entry"] * row["shares"], "net_usd": None if pnl is None else pnl.net_usd,
+            "stake": row["entry"] * row["shares"] if filled else row["stake"],
+            "net_usd": None if pnl is None else pnl.net_usd,
             "net_r": None if pnl is None else pnl.net_r}
+
+
+def _day_of(ts: float) -> str:
+    return f"{pd.Timestamp(ts, unit='s', tz='UTC').tz_convert(asof.ET):%Y-%m-%d}"
+
+
+def as_of(trades: list[dict], cutoff: str) -> list[dict]:
+    """The trades as they stood after the session ``cutoff``: later orders are gone, and a
+    fill, exit or cancellation that came later has not happened yet. A report built from
+    these can't change when the days after it do."""
+    out = []
+    for t in trades:
+        if _day_of(t["placed_ts"]) > cutoff:
+            continue
+        if t["in_ts"] is not None and _day_of(t["in_ts"]) > cutoff:
+            t = {**t, "status": "pending", "in_ts": None, "out_ts": None, "exit": None,
+                 "why": "pending", "net_usd": None, "net_r": None, "day": _day_of(t["placed_ts"])}
+        elif t["out_ts"] is not None and _day_of(t["out_ts"]) > cutoff:
+            t = {**t, "status": "open", "out_ts": None, "exit": None, "why": "open",
+                 "net_usd": None, "net_r": None}
+        elif t["status"] == "cancelled" and _day_of(t["end_ts"]) > cutoff:
+            t = {**t, "status": "pending", "why": "pending"}
+        if t["status"] == "pending" and t["end_ts"] is not None and _day_of(t["end_ts"]) > cutoff:
+            t = {**t, "end_ts": None}
+        out.append(dict(t))
+    return out
 
 
 # ── what one account could have held ───────────────────────────────────────── #
 
 def portfolio(trades: list[dict], links: list, cash: float = ACCOUNT_USD) -> None:
-    """Set ``refused`` on each trade of ONE side that a single account would not have taken:
-    another fund on the same underlying already held, or not enough cash. In entry order; a
-    trade whose exit is unknown holds its cash to the end."""
+    """Set ``refused`` on each order of ONE side that a single cash account would not have
+    taken (``scripts.algo_economics.allocate``): the symbol or its underlying already held,
+    or not enough settled cash. Walked in event order; an exit nobody knows holds its cash."""
     from scripts.algo_economics import allocate
-    allocate(trades, links, cash, etf_links.related_held)
+    allocate(trades, links, cash, etf_links.related_held, settles)
 
 
 # ── the report ─────────────────────────────────────────────────────────────── #
 
 def _side(trades: list[dict], rows: list[dict], days: list[str]) -> dict:
+    """One side over the sessions ``days``. ``trades`` are ``as_of`` the last of them."""
     kept = [t for t in trades if not t["refused"]]
+    filled = [t for t in kept if t["in_ts"] is not None]
     sample_rows = [r for r in rows if r["day"] in days]
-    done = []
-    unresolved = 0
+    done, unresolved = [], 0
     by_day = dict.fromkeys(days, 0.0)
     marks = {(r["ticker"], r["day"]): r.get("mark") for r in rows}
-    dates = sorted({r["day"] for r in rows})
+    dates = sorted({r["day"] for r in rows if r["day"] <= days[-1]})
     missing = any(not r["complete"] for r in sample_rows)
-    for t in kept:
-        closed = t["day"] if "shares" not in t else (
-            pd.Timestamp(t["out_ts"], unit="s", tz="UTC").tz_convert(asof.ET).date().isoformat()
-            if t["out_ts"] is not None else None)
+    for t in filled:
+        closed = None if t["out_ts"] is None else _day_of(t["out_ts"])
         if closed and closed < days[0]:
             continue
-        if closed and closed <= days[-1] and t["net_usd"] is not None:
+        if closed and t["net_usd"] is not None:
             done.append(t)
         else:
             unresolved += 1
-        if "shares" not in t:  # historical single-day summaries
-            if t["net_usd"] is not None and t["day"] in by_day:
-                by_day[t["day"]] += t["net_usd"]
-            missing |= t["net_usd"] is None
-            continue
         prior = 0.0
         for day in dates:
-            if day < t["day"] or day > days[-1] or (closed and day > closed):
+            if day < t["day"] or (closed and day > closed):
                 continue
-            if day == closed and t["net_usd"] is None:
-                missing = True
-            if day == closed and t["net_usd"] is not None:
+            if day == closed:
                 value = t["net_usd"]
+                if value is None:
+                    missing = True
+                    continue
             else:
                 mark = marks.get((t["ticker"], day))
                 if mark is None or not 0 < mark < float("inf"):
@@ -374,117 +468,153 @@ def _side(trades: list[dict], rows: list[dict], days: list[str]) -> dict:
             "drawdown": round(float((equity.cummax().clip(lower=0) - equity).max()), 2) if days else 0.0,
             "missing_marks": missing,
             "unresolved": unresolved,
+            "pending": sum(t["status"] == "pending" for t in kept),
+            "cancelled": sum(t["status"] == "cancelled" and t["day"] in days for t in kept),
             "ambiguous": sum(x["ambiguous"] for x in sample_rows),
             "refused_account": sum(bool(t["refused"]) for t in trades if t["day"] in days),
             "refused_entry": sum(bool(x["refused"]) for x in sample_rows),
             "by_day": {d: round(v, 2) for d, v in by_day.items()}}
 
 
-def _reading(known: bool, delta: list[float]) -> str:
-    changed = [d for d in delta if abs(d) > 1e-9]
-    if known:
-        return "known sample: shows faults, confirms nothing"
-    if len(changed) < MIN_DATES:
-        return f"collecting: {len(changed)} of {MIN_DATES} changed dates"
-    return "pending family comparison"
+def decide(delta: list[float], design: Design, tests: int = 0) -> dict:
+    """The reading of ONE registered comparison from its paired daily differences, before the
+    family correction. The whole procedure is measured in ``algolab/calibrate.py``.
+
+    ``ineligible`` until ``design.min_changed`` dates differ: a short comparison is
+    inconclusive, not a draw. ``p`` is None then."""
+    from scripts.algo_economics import paired_test
+    changed = sum(abs(d) > 1e-9 for d in delta)
+    out = {"daily_ci": None, "p": None, "holm_p": None,
+           "mean_daily_usd": statistics.mean(delta) if delta else 0.0,
+           "delta_no_best": sum(delta) - max(delta, default=0.0)}
+    if changed < design.min_changed:
+        return {**out, "reading": f"inconclusive: {changed} of the {design.min_changed} changed dates "
+                                  "the design asks for. Not eligible for promotion"}
+    found = paired_test(delta)
+    if found is None:
+        return {**out, "reading": "inconclusive: too few sessions, or no spread to measure. "
+                                  "Not eligible for promotion"}
+    return {**out, "daily_ci": found[0], "p": found[1], "reading": PENDING}
 
 
-def _paired_blocks(delta):
-    """Two-sided centered circular block bootstrap, including unchanged dates."""
-    import numpy as np
-    values = np.asarray(delta, dtype=float)
-    n = len(values)
-    if np.ptp(values) == 0:
-        return [float(values[0])] * 2, None
-    rng = np.random.default_rng(514)
-    starts = rng.integers(n, size=(10000, (n + 4) // 5, 1))
-    indices = ((starts + np.arange(5)) % n).reshape(10000, -1)[:, :n]
-    draws = values[indices].mean(axis=1)
-    mean = values.mean()
-    p = (1 + np.count_nonzero(abs(draws - mean) >= abs(mean))) / (len(draws) + 1)
-    return np.quantile(draws, [.025, .975]).tolist(), float(p)
+PENDING = "pending family comparison"
 
 
-def _adjust_family(results, count):
-    tests = sorted((r for r in results if r["p"] is not None), key=lambda r: r["p"])
-    running = 0.0
-    for i, row in enumerate(tests):
-        running = max(running, min(1.0, (count - i) * row["p"]))
-        row["holm_p"] = running
-        row["reading"] = "no measured difference after Holm correction"
-        if running < .05 and row["delta_usd"] * row["delta_no_best"] > 0:
-            direction = "better" if row["delta_usd"] > 0 else "worse"
-            row["reading"] = f"{direction} than parent after Holm correction: review, not a release"
-    for row in results:
-        if row["reading"] == "pending family comparison":
-            row["reading"] = "constant differences, no variance estimate"
+def judge_family(results: list[dict], design: Design) -> None:
+    """Holm's correction over every comparison the design registered, decided or not, and the
+    material effect it declared."""
+    from scripts.algo_economics import holm
+    tests = [r for r in results if r["reading"] == PENDING]
+    for row, adjusted in zip(tests, holm([r["p"] for r in tests], len(design.shadows))):
+        row["holm_p"], mean = adjusted, row["mean_daily_usd"]
+        if adjusted >= .05:
+            row["reading"] = "no measured difference after Holm correction. Not eligible for promotion"
+        elif mean < 0:
+            row["reading"] = "worse than parent after Holm correction: drop it"
+        elif mean < design.effect_usd:
+            row["reading"] = (f"better, but under the {design.effect_usd:g} $ a session the design "
+                              "calls material. Not eligible for promotion")
+        elif row["delta_no_best"] <= 0:
+            row["reading"] = "better only because of one date. Not eligible for promotion"
+        else:
+            row["reading"] = "better than parent after Holm correction: eligible for review, not a release"
 
 
-def summarize(results: list[dict], links: list, shadows=SHADOWS) -> list[dict]:
+def summarize(results: list[dict], links: list, shadows=SHADOWS, design: Design | None = None) -> list[dict]:
     """One entry per shadow and sample. The calendar holds every session that was run, so a
-    day without a trade counts as $0 on both sides."""
+    day without a trade counts as $0 on both sides. Each sample is built from the trades as
+    they stood at its last session.
+
+    ``known``: sessions before the rule, or the design that registers it, was frozen. They
+    show faults and confirm nothing. ``prospective``: the rest. Only the registered ``design``, run to its own last session,
+    gets a verdict; without it, or for a shadow outside it, the sample is exploratory."""
     rows = [r for x in results for r in x["rows"]]
     trades = [t for x in results for t in x["trades"]]
     days = sorted({r["day"] for r in rows})
     out = []
     for s in shadows:
-        mine = {side: [t for t in trades if (t["shadow"], t["side"]) == (s.name, side)]
-                for side in ("parent", "shadow")}
-        for side in mine.values():
-            portfolio(side, links)
-        for known in (True, False):
-            sample = [d for d in days if (d < s.since) == known]
+        registered = design is not None and s.name in design.shadows
+        first, last = (design.start, design.end) if registered else (s.since, "9999")
+        for name, sample in (("known", [d for d in days if d < first]),
+                             ("prospective", [d for d in days if first <= d <= last])):
             if not sample:
                 continue
-            a, b = (_side([t for t in mine[side] if t["day"] <= sample[-1]],
-                          [r for r in rows if (r["shadow"], r["side"]) == (s.name, side)],
+            mine = {side: as_of([t for t in trades if (t["shadow"], t["side"]) == (s.name, side)],
+                                sample[-1]) for side in ("parent", "shadow")}
+            for side in mine.values():
+                portfolio(side, links)
+            a, b = (_side(mine[side], [r for r in rows if (r["shadow"], r["side"]) == (s.name, side)],
                           sample) for side in ("parent", "shadow"))
             delta = [b["by_day"][d] - a["by_day"][d] for d in sample]
             took = {side: {(t["ticker"], t["day"]): t for t in mine[side]
-                           if t["day"] in sample and not t["refused"]} for side in mine}
-            out.append({
+                           if t["day"] in sample and not t["refused"] and t["in_ts"] is not None}
+                    for side in mine}
+            result = {
                 "shadow": s.name, "parent": s.parent, "change": s.change, "since": s.since,
-                "sample": "known" if known else "prospective",
-                "from": sample[0], "to": sample[-1], "dates": len(sample),
+                "sample": name, "from": sample[0], "to": sample[-1], "dates": len(sample),
                 "changed_dates": sum(abs(d) > 1e-9 for d in delta),
                 "parent_side": a, "shadow_side": b, "delta_usd": round(sum(delta), 2),
                 "delta_no_best": round(sum(delta) - max(delta), 2),
                 "skipped": [took["parent"][k] for k in sorted(took["parent"].keys() - took["shadow"].keys())],
                 "added": [took["shadow"][k] for k in sorted(took["shadow"].keys() - took["parent"].keys())],
-                "reading": _reading(known, delta),
-                "mean_daily_usd": statistics.mean(delta),
-                "daily_ci": None, "p": None, "holm_p": None})
-            result = out[-1]
-            if a["missing_marks"] or b["missing_marks"]:
-                result["reading"] += " · incomplete marks, ranking withheld"
-            elif not known and result["changed_dates"] >= MIN_DATES:
-                result["daily_ci"], result["p"] = _paired_blocks(delta)
-    _adjust_family(out, len(SHADOWS))
+                "mean_daily_usd": statistics.mean(delta), "daily_ci": None, "p": None, "holm_p": None}
+            out.append(result)
+            if name == "known":
+                result["reading"] = "known sample: shows faults, confirms nothing"
+            elif not registered:
+                result["reading"] = "exploratory: not in the registered design, no verdict"
+            elif days[-1] < design.end:
+                result["reading"] = (f"collecting: {result['changed_dates']} of {design.min_changed} changed "
+                                     f"dates. One verdict, on {design.end}")
+            elif gone := sessions_between(first, last) - set(sample):
+                result["reading"] = f"inconclusive: {len(gone)} sessions missing. Not eligible for promotion"
+            elif a["missing_marks"] or b["missing_marks"]:
+                result["reading"] = "inconclusive: incomplete marks. Not eligible for promotion"
+            else:
+                result |= decide(delta, design)
+    if design is not None:
+        judge_family(out, design)
     return out
 
 
+# A reversal bot buys inside a bar when live; both sides here wait for the bar to finish.
+NOT_LIVE = ("**Does not carry over to the live bot.** Live, the parent buys inside a 5-minute bar, and only "
+            "1 of 16 of its trades was the replay's (docs/replay-parity.md). This compares two bots "
+            "nobody runs.")
+
+
 def render(summary: list[dict], context: dict) -> str:
+    family = {s.name: s.family for s in SHADOWS}
+
     def side(x: dict) -> str:
         return (f"{x['trades']} trades, {x['wins']} won, {x['net_usd']:+.2f} $, {x['net_r']:+.2f} R, "
                 f"worst day {x['worst_day']:+.2f}, drawdown {x['drawdown']:.2f}")
 
     def money(trades: list[dict]) -> str:
         done = [t["net_usd"] for t in trades if t["net_usd"] is not None]
+        held = len(trades) - len(done)
         return (f"{len(done)} ({sum(x <= 0 for x in done)} losers, {sum(x > 0 for x in done)} "
-                f"winners, {sum(done):+.2f} $)")
+                f"winners, {sum(done):+.2f} $" + (f", {held} still open then)" if held else ")"))
     lines = ["# Shadow experiments", "",
              f"{', '.join(context['tickers'])} · {context['from']} to {context['to']} · "
-             f"engine `{context['engine']}`. Offline only: no bot trades these rules.", ""]
+             f"engine `{context['engine']}` · manifest `{context.get('manifest', '-')}`. "
+             "Offline only: no bot trades these rules.", ""]
+    if context.get("design"):
+        lines += [context["design"], ""]
+    lines += [f"- Left out: {line}" for line in context.get("input_problems", [])] + [""]
     for x in summary:
         a, b = x["parent_side"], x["shadow_side"]
         lines += [f"## {x['shadow']} ({x['sample']}, {x['dates']} sessions)", "",
                   f"Parent `{x['parent']}`. Only change: {x['change']}. Frozen {x['since']}.", "",
+                  *([NOT_LIVE, ""] if family.get(x["shadow"]) == "reversal" else []),
                   f"- Parent: {side(a)}", f"- Shadow: {side(b)}",
                   f"- Difference {x['delta_usd']:+.2f} $ over {x['changed_dates']} changed dates; "
                   f"{x['delta_no_best']:+.2f} $ without the best date",
                   f"- Parent trades it skipped: {money(x['skipped'])}. Trades it added: {money(x['added'])}",
                   f"- Refused at the entry (fee, room or time): {a['refused_entry']} → {b['refused_entry']}"
                   f" ticker-days. Refused by the account: {a['refused_account']} → {b['refused_account']}",
+                  f"- Orders never filled: {a['cancelled']} → {b['cancelled']} cancelled, "
+                  f"{a['pending']} → {b['pending']} still waiting. They have no result",
                   f"- Exit unknown: {a['unresolved']} → {b['unresolved']}. Stop and target in one bar "
                   f"(booked as the stop): {a['ambiguous']} → {b['ambiguous']}",
                   f"- Mean daily difference {x['mean_daily_usd']:+.2f} $, "
@@ -496,20 +626,22 @@ def render(summary: list[dict], context: dict) -> str:
 # ── driver ─────────────────────────────────────────────────────────────────── #
 
 @functools.lru_cache(maxsize=1)
-def _load(folder: str, ticker: str) -> dict:
-    return pickle.loads((Path(folder) / f"{ticker}.pkl").read_bytes())
+def _manifest(path: str) -> dict:
+    from scripts.algo_replay_ab import read_manifest
+    return read_manifest(Path(path))
+
+
+@functools.lru_cache(maxsize=4)
+def _frozen(folder: str, ticker: str, path: str) -> dict:
+    from scripts.algo_replay_ab import frozen_bars
+    return pickle.loads(frozen_bars(Path(folder), ticker, _manifest(path)))
 
 
 def _worker(job: tuple) -> dict:
-    from stockanalyzer.data.schema import Timeframe
-    folder, ticker, day, link = job
-    hist = dict(_load(folder, ticker), market_i5=_load(folder, "QQQ")["i5"])
-    if link:
-        source = _load(folder, link.underlying)
-        hist["market_sign"] = link.sign
-        hist["ref"] = dict(ticker=link.underlying, leverage=link.leverage,
-                           i5=source["i5"], daily=source["daily"][Timeframe.Y1],
-                           sector=source.get("sector"))
+    from scripts.algo_replay_ab import with_context
+    folder, path, ticker, day = job
+    hist = with_context(_frozen(folder, ticker, path), ticker, _manifest(path),
+                        lambda t: _frozen(folder, t, path))
     return run_day(hist, ticker, day)
 
 
@@ -522,8 +654,7 @@ def engine_id() -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("tickers", nargs="+")
-    ap.add_argument("--evaluation-date", help="predeclared last session for the family test")
+    ap.add_argument("tickers", nargs="*", help="default: the active design's")
     ap.add_argument("--owner", help="use the owner’s stored ETF links")
     ap.add_argument("--hist", help="folder of <TICKER>.pkl histories this project wrote")
     ap.add_argument("--from", dest="start", help="first ET day")
@@ -531,54 +662,47 @@ def main(argv=None) -> int:
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--out", default=str(ROOT / ".local" / "shadows"), help="report folder")
     a = ap.parse_args(argv)
-    tickers = [t.upper() for t in a.tickers]
-    from scripts.algo_replay_ab import freeze_links
-    from stockanalyzer.data.schema import Timeframe
-    from stockanalyzer.data.schedule import validate_window
+    from scripts import algo_replay_ab as ab
+    design = active_design()
+    tickers = [t.upper() for t in a.tickers] or list(design.universe)
     folder = a.hist
     if not folder:                                  # fetch once, then every process reads it
         folder = str(Path(a.out) / "hist" / f"{pd.Timestamp.now(asof.ET):%Y-%m-%d}")
         Path(folder).mkdir(parents=True, exist_ok=True)
-    manifest = freeze_links(tickers, Path(folder), a.owner)
-    links = [etf_links.EtfLink(**x["link"]) for x in manifest.values() if x["link"]]
-    needed = set(tickers) | {"QQQ"} | {lk.underlying for lk in links}
-    for t in sorted(needed):
+    found = ab.freeze_links(tickers, Path(folder), a.owner)
+    links = [etf_links.EtfLink(**x["link"]) for x in found.values() if x["link"]]
+    for t in sorted(set(tickers) | {ab.MARKET} | {lk.underlying for lk in links}):
         file = Path(folder) / f"{t}.pkl"
         if not file.exists():
             if a.hist:
                 ap.error(f"missing reference history for {t}")
             file.write_bytes(pickle.dumps(replay.load_history(t)))
-    market = _load(folder, "QQQ")
-    start = a.start or str(pd.Timestamp(market["days"][1]).date())
-    end = a.end or str(pd.Timestamp(market["days"][-1]).date())
-    jobs = []
-    for t in tickers:
-        hist = dict(_load(folder, t), market_i5=market["i5"])
-        link = next((lk for lk in links if lk.etf == t), None)
-        if link:
-            source = _load(folder, link.underlying)
-            hist["market_sign"] = link.sign
-            hist["ref"] = dict(ticker=link.underlying, leverage=link.leverage,
-                               i5=source["i5"], daily=source["daily"][Timeframe.Y1],
-                               sector=source.get("sector"))
-        days = validate_window(hist, start, end)
-        jobs.extend((folder, t, d, link) for d in days)
+    market = pickle.loads((Path(folder) / f"{ab.MARKET}.pkl").read_bytes())["days"]
+    manifest = {"version": 1, "market": ab.MARKET, "universe": tickers, "links": found,
+                "owner": a.owner and hashlib.sha256(a.owner.encode()).hexdigest()[:12],
+                "engine": engine_id(), "design": design.id, "cash": ACCOUNT_USD}
+    ab.freeze_inputs(manifest, Path(folder), a.start or str(pd.Timestamp(market[1]).date()),
+                     a.end or str(pd.Timestamp(market[-1]).date()))
+    out = Path(a.out)
+    path = ab.write_manifest(manifest, out)
+    jobs = [(folder, str(path), t, d) for t in tickers for d in ab.usable_days(manifest, t)]
+    if not jobs:
+        ap.error("no usable sessions in that range: " + " | ".join(ab.input_problems(manifest)))
     with ProcessPoolExecutor(max_workers=a.jobs) as pool:
         played = list(pool.map(_worker, jobs))
-    results = [merge([p for j, p in zip(jobs, played) if j[1] == t]) for t in tickers]
-    days = sorted({r["day"] for x in results for r in x["rows"]})
-    if not days:
-        ap.error("no sessions in that range")
-    context = {"fund_links": manifest, "tickers": tickers, "from": days[0], "to": days[-1], "engine": engine_id()}
-    summary = summarize(results, links)
-    context["evaluation_date"] = a.evaluation_date
-    if a.evaluation_date != days[-1]:
-        for row in summary:
-            if row["sample"] == "prospective" and row["changed_dates"] >= MIN_DATES:
-                row["reading"] = "exploratory only, awaiting the declared evaluation date"
-    out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
-    stem = f"{days[0]}_{days[-1]}_{context['engine']}"
+    results = [merge([p for j, p in zip(jobs, played) if j[2] == t]) for t in tickers]
+    days = manifest["sessions"]
+    why = off_design(design, tickers, links)
+    if not why and days[0] > design.start:
+        why = f"it starts after the design's first session {design.start}"
+    summary = summarize(results, links, design=None if why else design)
+    note = (f"Registered design {design.version} (`{design.id}`): {', '.join(design.shadows)} on "
+            f"{', '.join(design.universe)}, {design.start} to {design.end}, at least {design.min_changed} "
+            f"changed dates and {design.effect_usd:g} $ a session.")
+    context = {"fund_links": found, "tickers": tickers, "from": days[0], "to": days[-1],
+               "engine": manifest["engine"], "manifest": path.stem, "input_problems": ab.input_problems(manifest),
+               "design": note + (f" This run is exploratory: {why}." if why else "")}
+    stem = f"{design.version}_{days[0]}_{days[-1]}_{path.stem.removeprefix('manifest-')}"
     (out / f"{stem}.json").write_text(json.dumps({**context, "summary": summary}, default=str,
                                                  indent=1), encoding="utf-8")
     report = render(summary, context)

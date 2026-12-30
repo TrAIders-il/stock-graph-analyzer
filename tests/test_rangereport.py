@@ -125,11 +125,24 @@ def test_quality_is_judged_per_idea_and_small_samples_say_so(book):
     total = rr.measure(rng.rows, rng.ledger)
     assert (total["closed"], total["ideas"]) == (4, 3)          # DDD is one idea, two bots
     assert total["win_rate"] == 75 and total["early"]
-    assert total["win_low"] == 21 and total["win_high"] == 94
-    assert rr.likely_range(0, 0) is None
+    # AAA and DDD won, CCC lost: 2 of 3 ideas, on three days
+    assert total["idea_win_rate"] == 67 and total["win_low"] < 21 and total["win_high"] > 94
     assert total["profit_factor"] == pytest.approx(182 / 56, abs=.01)
     assert rr.worst_fall([10, -30, 5, -10, 50]) == -35
     assert rr.losing_streaks([True, False, False, True, False]) == (2, 1)
+
+
+def test_the_likely_range_counts_days_not_ideas():
+    assert rr.likely_range([], []) is None and rr.likely_range([True] * 9, ["d"] * 9) is None
+    days = [d for d in range(20) for _ in range(3)]
+    alike = rr.likely_range([d % 2 == 0 for d in days], days)              # a day wins or loses whole
+    mixed = rr.likely_range([i % 2 == 0 for i in range(60)], days)
+    assert alike[1] - alike[0] > 1.5 * (mixed[1] - mixed[0])
+    # whole days alone carry the information: the same range as one idea per day
+    single = rr.likely_range([d % 2 == 0 for d in range(20)], range(20))
+    assert alike == pytest.approx(single, abs=1)
+    low, high = rr.likely_range([True] * 12, [d // 3 for d in range(12)])   # 12 wins on 4 days
+    assert low < 50 and high == 100
 
 
 def test_filters(book):

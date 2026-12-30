@@ -223,6 +223,8 @@ def test_reference_reads_the_users_etf_link(owner, monkeypatch):
     provider = NS(fetch_cached=lambda t, tf, **k: f"{t}-{tf.name}")
     ref = setup_bots.reference("ANTZ", owner, provider, clock=lambda: 1.0)
     assert ref == {"ref_frame": "ANT-D1", "ref_daily": "ANT-Y1", "ref_leverage": -2.0}
+    assert setup_bots.reference("NVDA", owner, provider) == {"reference_required": True}
+    etf_links.ensure("NVDA", user_id=owner)                  # verified: its own reference
     assert setup_bots.reference("NVDA", owner, provider) == {}
 
 

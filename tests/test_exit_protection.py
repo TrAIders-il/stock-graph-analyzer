@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from stockanalyzer import radar_worker as worker, virtualbook
+from tests.conftest import looked_up
 
 ET = "America/New_York"
 
@@ -17,6 +18,7 @@ def _at(text):
 
 
 def _open(owner, ticker="AAA", when="2026-12-23 11:00", trader="bot-gap-mgd", **kw):
+    looked_up(owner, ticker)
     row = virtualbook.open_position(**{**dict(
         ticker=ticker, trader=trader, entry=100, stop=98, target=104, horizon_days=1,
         now=_at(when).timestamp(), user_id=owner), **kw})
@@ -161,3 +163,61 @@ def test_a_missing_plan_still_marks_the_position(owner, monkeypatch):
     result = NS(quote=NS(price=97.0, observed_ts=now.timestamp()))
     report = worker.process_analysis(owner, "AAA", result, now.to_pydatetime())
     assert report.changed == 1 and _row(owner)["close_reason"] == "stop_hit"
+
+
+# --------------------------------------------------------------------------- prices in order
+def _print(price, when):
+    from stockanalyzer.data.schema import Print
+    return Print(price, _at(when).timestamp())
+
+
+def test_an_older_print_never_acts_after_a_newer_one(owner):
+    now = _at("2026-12-23 11:04").timestamp()
+    _open(owner, quote_ts=_at("2026-12-23 10:59:50").timestamp())
+    assert virtualbook.mark("AAA", _print(97.0, "2026-12-23 10:59"), now=now, user_id=owner) == []
+    virtualbook.mark("AAA", _print(101.0, "2026-12-23 11:03"), now=now, user_id=owner)
+    # the app read this one before, and is only now ready to use it
+    assert virtualbook.mark("AAA", _print(97.0, "2026-12-23 11:02"), now=now, user_id=owner) == []
+    virtualbook.manage("AAA", _print(103.0, "2026-12-23 11:02"), now=now, user_id=owner)
+    row = _row(owner)
+    assert (row["status"], row["mfe_pct"], row["last_mark_ts"]) == (
+        "open", 0, _at("2026-12-23 11:03").timestamp())
+    (closed,) = virtualbook.mark("AAA", _print(97.0, "2026-12-23 11:03"), now=now, user_id=owner)
+    assert closed["close_reason"] == "stop_hit"                 # the same second counts
+
+
+def test_a_symbol_is_watched_only_while_its_last_print_is_recent(owner):
+    """The radar marked it inside this bar and then lost the symbol. The bar's own price can't
+    be shown to be newer, so after a while the position is reported, not assumed safe."""
+    _open(owner)
+    virtualbook.mark("AAA", _print(101.0, "2026-12-23 11:06"),
+                     now=_at("2026-12-23 11:06").timestamp(), user_id=owner)
+    soon, later, next_bar = (_at(f"2026-12-23 {t}") for t in ("11:07", "11:08", "11:10"))
+    assert worker.protection_pass(Provider(soon, AAA=97.0), soon) == []
+    assert _row(owner)["status"] == "open"
+    assert worker.protection_pass(Provider(later, AAA=97.0), later) == ["AAA"]
+    assert worker.protection_pass(Provider(next_bar, AAA=97.0), next_bar) == []
+    assert _row(owner)["close_reason"] == "stop_hit"
+
+
+def test_a_live_worker_still_names_the_symbols_it_cannot_price(owner, monkeypatch):
+    from stockanalyzer import workerstatus
+    from stockanalyzer.ui import info
+    monkeypatch.setattr(workerstatus, "_started", False)
+    workerstatus.beat()
+    stop = threading.Event()
+    monkeypatch.setattr(worker, "protection_pass", lambda: stop.set() or ["CCC", "AAA"])
+    worker.protect_positions(stop, 0.01)
+    status = {**workerstatus.current(), "phase": "regular"}
+    summary = info.worker_summary(status)
+    assert summary["state"] == "running" and status["unwatched"] == ["AAA", "CCC"]
+    assert any("No fresh price for AAA, CCC" in line for line in summary["lines"])
+
+
+def test_a_price_keeps_its_time_through_a_copy():
+    import copy
+    import pickle
+    price = _print(97.0, "2026-12-23 11:02")
+    for same in (copy.deepcopy(price), pickle.loads(pickle.dumps(price))):
+        assert same == 97.0 and same.observed_ts == price.observed_ts
+    assert type(price + 1) is float

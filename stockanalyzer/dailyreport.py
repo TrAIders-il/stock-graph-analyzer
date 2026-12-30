@@ -119,7 +119,7 @@ def _row(trade: dict, start: float, end: float, close: float | None,
     return {
         "id": trade["id"], "ticker": trade["ticker"], "bot": trade["trader"],
         "category": traders.category_of(trade["trader"]), "setup": trade["setup"] or "?",
-        "idea": trade["cohort_id"] or trade["id"],
+        "idea": trade["idea_id"] or trade["id"],
         "opened": filled.strftime("%Y-%m-%d %H:%M"),
         "closed": until.strftime("%Y-%m-%d %H:%M") if closed else None,
         "days_held": (until.date() - filled.date()).days,

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import time
 import warnings
 from typing import Any
 
@@ -26,6 +27,8 @@ from .base import (
 
 _OPEN = {"PendingSubmit", "ApiPending", "PreSubmitted", "Submitted", "PendingCancel"}
 _CANCELLED = {"Cancelled", "ApiCancelled"}
+_UNSEEN = {"PendingSubmit", "ApiPending"}         # sent, the exchange or IBKR has not answered
+_CONFIRM_S = 5.0                                  # how long to wait for that answer
 _TYPES = {"MKT": "market", "LMT": "limit", "STP": "stop"}
 
 
@@ -109,23 +112,32 @@ class IBKRBroker:
         acct = self.account_id or accounts[0]
         usd: dict[str, float] = {}
         for v in ib.accountValues(acct):
-            bucket = usd if v.currency == "USD" else None
-            if bucket is None:
-                continue
-            try:
-                bucket[v.tag] = float(v.value)
-            except (TypeError, ValueError):
-                continue
-        values = usd  # BASE may be ILS. Never treat it as USD buying power.
-        return Account(account_id=acct, currency="USD",
-                       cash=values.get("TotalCashValue", 0.0),
-                       settled_cash=values.get("SettledCash"),
-                       buying_power=values.get("BuyingPower", 0.0),
-                       equity=values.get("NetLiquidation", 0.0), mode=self.mode)
+            if v.currency == "USD":        # BASE may be ILS. Never treat it as USD buying power.
+                try:
+                    usd[v.tag] = float(v.value)
+                except (TypeError, ValueError):
+                    continue
+
+        def value(*tags):
+            """The first tag IBKR reports in USD. The totals come in the account's base
+            currency, so an account kept in another one has only the per-currency tags."""
+            found = next((usd[t] for t in tags if t in usd), None)
+            if found is None:
+                raise BrokerUnavailable(f"IBKR reports no USD value for {' or '.join(tags)}")
+            return found
+
+        cash = value("TotalCashValue", "TotalCashBalance", "CashBalance")
+        return Account(account_id=acct, currency="USD", cash=cash,
+                       settled_cash=usd.get("SettledCash"),
+                       buying_power=usd.get("BuyingPower", 0.0),
+                       equity=value("NetLiquidation", "NetLiquidationByCurrency"), mode=self.mode)
 
     def positions(self) -> list[Position]:
         ib = self._client()
-        return [Position(symbol=p.contract.symbol, qty=_whole(p.position), avg_cost=float(p.avgCost))
+        items = ib.portfolio(self.account_id) if hasattr(ib, "portfolio") else ()
+        marks = {i.contract.symbol: float(i.marketPrice) for i in items if i.marketPrice}
+        return [Position(symbol=p.contract.symbol, qty=_whole(p.position), avg_cost=float(p.avgCost),
+                         mark=marks.get(p.contract.symbol))
                 for p in ib.positions() if p.position
                 and (not self.account_id or p.account == self.account_id)]
 
@@ -192,6 +204,7 @@ class IBKRBroker:
             return self._status(existing)
         ib, contract = self._client(), self._contract(req.symbol)
         trade = ib.placeOrder(contract, self._order(req))
+        self._wait(lambda: trade.orderStatus.status not in _UNSEEN)
         return self._checked(trade)
 
     def place_bracket(self, req: BracketRequest) -> list[OrderStatus]:
@@ -219,6 +232,7 @@ class IBKRBroker:
         entry_trade = ib.placeOrder(contract, parent)
         target_trade = ib.placeOrder(contract, target)
         stop_trade = ib.placeOrder(contract, stop)
+        self._wait(lambda: stop_trade.orderStatus.status not in _UNSEEN)
         return [self._checked(t) for t in (entry_trade, stop_trade, target_trade)]
 
     def modify_stop(self, client_order_id: str, new_stop: float) -> OrderStatus:
@@ -228,9 +242,11 @@ class IBKRBroker:
         if t.order.orderType != "STP" or t.orderStatus.status not in ("Submitted", "PreSubmitted"):
             raise OrderRejected(f"{client_order_id} is not an open stop order")
         from copy import copy
-        order = copy(t.order)
-        order.auxPrice = round_price(new_stop)
-        return self._checked(self._client().placeOrder(t.contract, order))
+        order = copy(t.order)               # ib_async writes the new price into its own order
+        order.auxPrice = round_price(new_stop)              # only when IBKR has confirmed it
+        trade = self._client().placeOrder(t.contract, order)
+        self._wait(lambda: trade.order.auxPrice == order.auxPrice)
+        return self._checked(trade)
 
     def cancel(self, client_order_id: str) -> None:
         t = self._find(client_order_id)
@@ -238,8 +254,17 @@ class IBKRBroker:
             raise OrderNotFound(client_order_id)
         if t.orderStatus.status in _OPEN:
             self._client().cancelOrder(t.order)
+            self._wait(lambda: t.orderStatus.status not in _OPEN)
 
     # ---- helpers ---------------------------------------------------------
+    def _wait(self, done) -> None:
+        """ib_async applies IBKR's answers only while its loop runs, so let it run until
+        ``done()`` or ``_CONFIRM_S``. The caller still checks the state it gets."""
+        listen = getattr(self._client(), "waitOnUpdate", None)
+        end = time.monotonic() + _CONFIRM_S
+        while listen and not done() and time.monotonic() < end:
+            listen(timeout=0.25)
+
     def _contract(self, symbol: str):
         ib = self._client()
         contract = self._mod().Stock(symbol.upper(), "SMART", "USD")

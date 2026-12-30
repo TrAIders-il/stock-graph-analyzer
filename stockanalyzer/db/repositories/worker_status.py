@@ -17,7 +17,8 @@ def _row(row: WorkerStatus) -> dict:
     return {
         "name": row.name, "release": row.release, "build": row.build,
         "started_at": _utc(row.started_at), "heartbeat_at": _utc(row.heartbeat_at),
-        "phase": row.phase,
+        "phase": row.phase, "unwatched": row.unwatched or [],
+        "watched_at": _utc(row.watched_at),
     }
 
 
@@ -48,3 +49,9 @@ class WorkerStatusRepository:
                 return False
             row.heartbeat_at, row.phase = now, phase
             return True
+
+    def coverage(self, name: str, unwatched: list[str], now: datetime) -> None:
+        with session_scope() as s:
+            row = s.get(WorkerStatus, name)
+            if row is not None:
+                row.unwatched, row.watched_at = unwatched, now

@@ -2,7 +2,7 @@
 
 Prices come from :meth:`SimBroker.set_price`; resting orders are checked on each
 price update. Stops fill at the triggering quote. Limits respect price improvement.
-Settlement is not modelled: ``settled_cash`` equals ``cash``.
+It does not track settlement: ``settled_cash`` is None and the router works it out.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ class _Order:
         return OrderStatus(client_order_id=r.client_order_id, broker_order_id=self.broker_order_id,
                            symbol=r.symbol, side=r.side, qty=r.qty, filled_qty=self.filled_qty,
                            avg_fill_price=self.avg_fill_price, state=self.state, type=r.type,
-                           limit_price=r.limit_price, stop_price=r.stop_price)
+                           limit_price=r.limit_price, stop_price=r.stop_price, active=self.active)
 
 
 @dataclass
@@ -71,11 +71,11 @@ class SimBroker:
     def account(self) -> Account:
         equity = self.cash + sum(q * self._prices.get(s, c) for s, (q, c) in self._positions.items())
         return Account(account_id="SIM", currency="USD", cash=round(self.cash, 2),
-                       settled_cash=round(self.cash, 2), buying_power=round(self.cash, 2),
+                       settled_cash=None, buying_power=round(self.cash, 2),
                        equity=round(equity, 2), mode=self.mode)
 
     def positions(self) -> list[Position]:
-        return [Position(symbol=s, qty=q, avg_cost=round(c, 4))
+        return [Position(symbol=s, qty=q, avg_cost=round(c, 4), mark=self._prices.get(s))
                 for s, (q, c) in sorted(self._positions.items()) if q]
 
     def open_orders(self) -> list[OrderStatus]:

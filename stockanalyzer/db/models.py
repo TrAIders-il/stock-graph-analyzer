@@ -139,6 +139,10 @@ class WorkerStatus(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     phase: Mapped[str | None] = mapped_column(String(16))
+    # Held symbols whose stops the last protection pass could not check, and when it ran. A
+    # live process can still have no price for a position.
+    unwatched: Mapped[list | None] = mapped_column(JSON)
+    watched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class BrokerAccount(Base):
@@ -322,11 +326,16 @@ class BrokerLedger(Base):
     revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     pending_order: Mapped[str | None] = mapped_column(String(128))
     pending_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Cash before the first recorded execution: account cash must stay this plus every flow.
+    opening_cash: Mapped[float | None] = mapped_column(Float)
 
 
 class BrokerExecution(Base):
     """A fill exactly as the broker reported it. Never changed, except that a commission
-    the broker reports later is filled in."""
+    the broker reports later is filled in and a correction marks the report it replaces.
+
+    ``commission_source``: ``reported`` (also a confirmed zero), ``pending``, or
+    ``legacy_zero``: stored as 0 before the two could be told apart, so unknown."""
     __tablename__ = "broker_executions"
     account: Mapped[str] = mapped_column(
         ForeignKey("broker_ledgers.account", ondelete="CASCADE"), primary_key=True)
@@ -337,7 +346,45 @@ class BrokerExecution(Base):
     qty: Mapped[int] = mapped_column(Integer, nullable=False)
     price: Mapped[float] = mapped_column(Float, nullable=False)
     commission: Mapped[float | None] = mapped_column(Float, nullable=True)
+    commission_source: Mapped[str] = mapped_column(
+        String(16), default="reported", server_default="reported", nullable=False)
     ts: Mapped[float] = mapped_column(Float, nullable=False)
+    superseded_by: Mapped[str | None] = mapped_column(String(128))
+
+
+class BrokerExit(Base):
+    """An exit or stop move that was started at the broker: written before anything is
+    cancelled, so a crash or a lost connection never leaves shares nobody is watching.
+
+    ``kind``: ``exit`` (sell what is left) | ``stop`` (move the stop).
+    ``state``: ``started``, ``protected`` (it failed, but a confirmed stop works; still owed),
+    ``emergency`` (no confirmed protection), ``done``."""
+    __tablename__ = "broker_exits"
+    account: Mapped[str] = mapped_column(
+        ForeignKey("broker_ledgers.account", ondelete="CASCADE"), primary_key=True)
+    trade_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    stop_price: Mapped[float] = mapped_column(Float, nullable=False)
+    attempt: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    detail: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class BrokerEvent(Base):
+    """What changed shares or cash without an execution: a split, a deposit, a fee, interest.
+    Recorded by a person or from a broker statement, never inferred."""
+    __tablename__ = "broker_events"
+    account: Mapped[str] = mapped_column(
+        ForeignKey("broker_ledgers.account", ondelete="CASCADE"), primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)            # split | cash
+    symbol: Mapped[str | None] = mapped_column(String(32))
+    ts: Mapped[float] = mapped_column(Float, nullable=False)
+    ratio: Mapped[float | None] = mapped_column(Float)                       # new shares per old
+    cash: Mapped[float] = mapped_column(Float, default=0, server_default="0", nullable=False)
+    note: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
 
 
 class Trade(Base):
@@ -376,7 +423,8 @@ class Trade(Base):
     pnl_pct: Mapped[float] = mapped_column(Float, default=0, nullable=False)
     pnl_usd: Mapped[float] = mapped_column(Float, default=0, nullable=False)
     snapshot: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
-    cohort_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    cohort_id: Mapped[str | None] = mapped_column(String(64), index=True)     # one exact plan
+    idea_id: Mapped[str | None] = mapped_column(String(64), index=True)       # one opportunity
     init_stop: Mapped[float] = mapped_column(Float, nullable=False)
     mfe_pct: Mapped[float] = mapped_column(Float, default=0, nullable=False)
     mae_pct: Mapped[float] = mapped_column(Float, default=0, nullable=False)
@@ -388,6 +436,8 @@ class Trade(Base):
     fee_usd: Mapped[float] = mapped_column(Float, default=0, server_default="0", nullable=False)
     # App version that opened the trade; NULL = opened before versions were recorded.
     release: Mapped[str | None] = mapped_column(String(32))
+    # Source time of the newest print this position was marked with; an older one is ignored.
+    last_mark_ts: Mapped[float | None] = mapped_column(Float)
 
 
 class TradeOutcome(Base):

@@ -338,7 +338,7 @@ import plotly.graph_objects as go
 
 import replay_page
 import ui_common
-from stockanalyzer import (bot_switches, costs, papertrade, replay, scored_bots, session,
+from stockanalyzer import (bot_switches, costs, etf_links, papertrade, replay, scored_bots, session,
                            setup_bots, swingwatch, traders, virtualbook, watchlist)
 from stockanalyzer.user_management import UserManagementService
 from stockanalyzer.db.repositories.analysis_history import AnalysisHistoryRepository
@@ -352,7 +352,7 @@ from stockanalyzer.analysis.signals import Direction
 from stockanalyzer.charting import candlestick_figure
 from stockanalyzer.data.realtime import RealtimeStream, summarize, ticks_to_candles
 from stockanalyzer.data.resample import available_intervals, resample_ohlcv
-from stockanalyzer.data.schema import Timeframe
+from stockanalyzer.data.schema import Print, Timeframe
 from stockanalyzer.explain import UseCase, build_recommendation, timeframe_caption
 from stockanalyzer.explain import snapshot
 from stockanalyzer.explain.glossary import explain_signal
@@ -1054,7 +1054,7 @@ def _run_gap_bots(tk: str, reports, orange: dict | None, price: float | None) ->
         return
     entry, init_stop, target, rvol = dec.entry, dec.stop, dec.target, dec.rvol
     snap = _gap_snapshot(orange, rvol, entry, init_stop, target)
-    uid = st.session_state.auth_user_id
+    uid, quote_ts = st.session_state.auth_user_id, getattr(price, "observed_ts", None)
     for trader, managed in (("bot-gap-mgd", True),):
         try:
             if not virtualbook.has_open(
@@ -1063,7 +1063,7 @@ def _run_gap_bots(tk: str, reports, orange: dict | None, price: float | None) ->
                     ticker=tk, trader=trader, entry=entry, stop=init_stop,
                     target=target, kind="immediate", horizon_days=1,
                     managed=managed, entry_rvol=rvol, init_stop=init_stop,
-                    snapshot=snap, user_id=st.session_state.auth_user_id)
+                    snapshot=snap, quote_ts=quote_ts, user_id=st.session_state.auth_user_id)
                 if row is None:            # the target doesn't pay for the fee
                     continue
                 st.toast(f"{trader} opened Gap-and-Go {tk} at \\${entry:.2f} "
@@ -1075,7 +1075,8 @@ def _run_gap_bots(tk: str, reports, orange: dict | None, price: float | None) ->
                         ticker=tk, trader=twin.bot.name, entry=entry, stop=init_stop,
                         target=target, kind="immediate", horizon_days=1,
                         stake=twin.stake, managed=managed, entry_rvol=rvol,
-                        init_stop=init_stop, snapshot=twin.snapshot(snap), user_id=uid)
+                        init_stop=init_stop, snapshot=twin.snapshot(snap), quote_ts=quote_ts,
+                        user_id=uid)
                     st.toast(f"{twin.bot.name} opened Gap-and-Go {tk} at \\${entry:.2f} "
                              f"({twin.tier} score, \\${twin.stake:,.0f})",
                              icon=":material/rocket_launch:")
@@ -1120,6 +1121,7 @@ def _run_bots(ticker: str, plan, reports=None, verdict=None, rec=None,
                     target=plan.target1, kind=plan.kind, trigger=plan.trigger,
                     horizon_days=3,
                     snapshot=_plan_snapshot(plan, reports, verdict, rec),
+                    quote_ts=getattr(price, "observed_ts", None),
                     user_id=st.session_state.auth_user_id)
                 if row is None:            # the target doesn't pay for the fee
                     continue
@@ -1164,6 +1166,7 @@ def _run_reversal_bots(tk: str, res, price: float | None, phase=None) -> None:
                             ticker=tk, trader=dec.variant, entry=dec.entry,
                             stop=dec.stop, target=dec.target, kind="immediate",
                             horizon_days=1, snapshot=_reversal_snapshot(dec),
+                            quote_ts=getattr(price, "observed_ts", None),
                             user_id=st.session_state.auth_user_id)
                         if row is None:    # the target doesn't pay for the fee
                             continue
@@ -1185,7 +1188,8 @@ def _radar_prewarm(tracked: list[str]) -> None:
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:      # both are network waits
             jobs = [pool.submit(prefetch, tracked),
-                    pool.submit(setup_bots.prewarm_signs, tracked)]
+                    pool.submit(etf_links.prewarm,
+                                [(st.session_state.auth_user_id, tk) for tk in tracked])]
             for job in jobs:
                 job.result()
     except Exception:
@@ -1209,7 +1213,7 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
         ctx = setup_bots.live_context(
             d1.df, y1.df if y1 is not None else None,
             prev_close, session.now_et(), market=setup_bots.market_frame(),
-            market_sign=setup_bots.market_sign(tk), **setup_bots.reference(tk, uid))
+            **setup_bots.reference(tk, uid))
     except Exception:
         return
     for signal in setup_bots.decisions(ctx, opening_range=phase == "opening_range"):
@@ -1223,7 +1227,8 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
                 ticker=tk, trader=dec.variant, entry=dec.entry, stop=dec.stop,
                 target=dec.target, kind="immediate", horizon_days=1,
                 managed=setup_bots.is_managed(dec),
-                snapshot=setup_bots.snapshot(dec, ctx.asof + setup_bots.BAR), user_id=uid)
+                snapshot=setup_bots.snapshot(dec, ctx.asof + setup_bots.BAR),
+                quote_ts=getattr(res.quote, "observed_ts", None), user_id=uid)
             if row is None:                # the target doesn't pay for the fee
                 continue
             st.toast(f"{dec.variant} opened {dec.setup} {tk} at \\${dec.entry:.2f} "
@@ -1236,7 +1241,8 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
                     ticker=tk, trader=twin.bot.name, entry=dec.entry, stop=dec.stop,
                     target=dec.target, kind="immediate", horizon_days=1,
                     stake=twin.stake, managed=setup_bots.is_managed(dec),
-                    snapshot=twin.snapshot(setup_bots.snapshot(dec, ctx.asof + setup_bots.BAR)), user_id=uid)
+                    snapshot=twin.snapshot(setup_bots.snapshot(dec, ctx.asof + setup_bots.BAR)),
+                    quote_ts=getattr(res.quote, "observed_ts", None), user_id=uid)
                 if not row:
                     continue
                 st.toast(f"{twin.bot.name} opened {dec.setup} {tk} at \\${dec.entry:.2f} "
@@ -1250,8 +1256,9 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
 # --------------------------------------------------------------------------- #
 @st.cache_data(show_spinner=False, ttl=10)
 def _run_quiet(ticker: str):
-    """Lightweight scan for the radar: technicals only, served from cache."""
-    return analyze_ticker(ticker, include_fundamentals=False)
+    """Lightweight scan for the radar: technicals only, served from cache. The bots decide on
+    it, so it reads the charts as the radar worker does (``live_mode``)."""
+    return analyze_ticker(ticker, include_fundamentals=False, live_mode=True)
 
 
 @st.cache_data(show_spinner=False, ttl=900)
@@ -1978,19 +1985,27 @@ def _journal_panel() -> None:
             for tk in {r.get("ticker", "") for r in recs if r.get("ticker")}:
                 try:
                     res = _run_quiet(tk)
-                    rep = (res.reports.get(Timeframe.M1) or res.reports.get(Timeframe.M6)
-                           or res.reports.get(Timeframe.Y1))
+                    rep = (res.reports.get(Timeframe.Y1) or res.reports.get(Timeframe.M6)
+                           or res.reports.get(Timeframe.M1))     # the longest reaches the alert
                     if rep is not None:
                         frames[tk] = rep.df
                 except Exception:
                     continue
             recs = papertrade.evaluate_all(frames, user_id=st.session_state.auth_user_id)
             st.success("Outcomes updated.")
+            waiting = sorted({f"{r['ticker']} {r['missing_day']}" for r in recs if r.get("missing_day")})
+            if waiting:
+                st.warning("No daily bar yet, so these alerts wait: " + ", ".join(waiting))
+            touched = sum(bool(r.get("alert_day_touched")) for r in recs)
+            if touched:
+                st.caption(f"{touched} alerts reached their stop or target on the alert's own day. A "
+                           "daily bar can't say if that was before or after the alert, so the "
+                           "judging starts the next day.")
 
         # Report card per alert level — the calibration loop.
         stats = papertrade.summarize(recs)
-        st.markdown("**Algorithm report card** _(win = target hit; expired counts by sign; "
-                    "open/not-triggered excluded from win rate)_")
+        st.markdown("**Alert report card** _(a win is a result above zero; open, not-triggered and "
+                    "invalid fills are left out. Price moves of the alerts, not account profit)_")
         cols = st.columns(4)
         for col, key in zip(cols, (60, 70, 80, "all")):
             s = stats[key]
@@ -2002,7 +2017,8 @@ def _journal_panel() -> None:
         # The journal itself, newest first.
         import pandas as pd
         emoji = {"target_hit": "target", "stop_hit": "stop", "expired": "expired",
-                 "not_triggered": "no trigger", "open": "open"}
+                 "not_triggered": "no trigger", "open": "open",
+                 "invalid_fill": "filled past its own level"}
         rows = [{
             "when": r.get("date", ""), "ticker": r.get("ticker", ""),
             "level": f"≥{r.get('level', '')}%", "score": f"{r.get('score', '')}%",
@@ -2650,15 +2666,21 @@ def _live_pulse(ctx: dict) -> dict:
 
     snap = stream.snapshot() if stream is not None else None
     shared = ss.get("live_shared") or {}
-    live_price = None
+    live_price = fresh_price = None
     if snap and snap.ticks:
-        live_price = snap.ticks[-1].price
+        tick = snap.ticks[-1]
+        live_price = tick.price
+        if -1 <= now - tick.ts < 60:
+            fresh_price = Print(tick.price, tick.ts)
+    if fresh_price is None:
+        fresh_price = setup_bots.current_price(ctx["result"].quote, session.now_et())
     if live_price is None and ctx["result"].quote:
         live_price = ctx["result"].quote.price
     if live_price is None and shared.get("d1") is not None:
         live_price = shared["d1"].meta.get("last_close")
-    return {"snap": snap, "live_price": live_price, "elapsed": elapsed,
-            "ended": ended, "now": now}
+    # live_price is what the page shows. Only fresh_price, with its own time, may trade.
+    return {"snap": snap, "live_price": live_price, "fresh_price": fresh_price,
+            "elapsed": elapsed, "ended": ended, "now": now}
 
 
 def _refresh_live_shared(ctx: dict, pulse: dict | None = None) -> dict:
@@ -2676,16 +2698,16 @@ def _refresh_live_shared(ctx: dict, pulse: dict | None = None) -> dict:
     live_price = pulse.get("live_price")
 
     eng = ss.get("live_engine")
-    if eng is None:
-        ss.live_engine = eng = {"reports": dict(ctx["result"].reports), "ts": now}
-    elif now - eng["ts"] > _ENGINE_REFRESH_S and not pulse.get("ended"):
+    if eng is None:                  # the page's own charts may be 20 minutes old
+        ss.live_engine = eng = {"reports": dict(ctx["result"].reports), "ts": 0.0}
+    if now - eng["ts"] > _ENGINE_REFRESH_S and not pulse.get("ended"):
         try:
-            res = analyze_ticker(ticker, timeframes=[Timeframe.D1],
+            # Every chart, not only the 1-day one: the bots of this page read them all. The
+            # longer ones come from the cache; only today's part is rebuilt.
+            res = analyze_ticker(ticker,
                                  prefer=None if ctx["prefer"] == "auto" else ctx["prefer"],
                                  include_fundamentals=False, live_mode=True)
-            d1 = res.reports.get(Timeframe.D1)
-            if d1 is not None:
-                eng["reports"] = {**ctx["result"].reports, Timeframe.D1: d1}
+            eng["reports"] = {**eng["reports"], **res.reports}
         except Exception:
             pass
         eng["ts"] = now
@@ -2760,12 +2782,13 @@ def _live_mid_frame(ctx: dict) -> None:
     # BEFORE mark so a freshly-tightened stop can close on the same tick.
     mark_gap = 2 if virtualbook.has_any_open(
         ticker, user_id=st.session_state.auth_user_id) else 10
-    if live_price and now - ss.get("vb_last_mark", 0) > mark_gap:
+    fresh_price = p["fresh_price"]
+    if fresh_price and now - ss.get("vb_last_mark", 0) > mark_gap:
         ss.vb_last_mark = now
         phase = session.market_phase()
         orange = _opening_range(ticker, ctx["result"])
         for chg in virtualbook.mark(
-                ticker, live_price, user_id=st.session_state.auth_user_id):
+                ticker, fresh_price, user_id=st.session_state.auth_user_id):
             if chg["status"] == "closed":
                 st.toast(f"{chg['trader']} closed {ticker}: {chg['close_reason']} "
                          f"({chg['pnl_pct']:+.1f}%)", icon=":material/sell:")
@@ -2774,11 +2797,11 @@ def _live_mid_frame(ctx: dict) -> None:
                          icon=":material/bolt:")
 
         tc = d1.trend_change if d1 is not None else None
-        virtualbook.manage(ticker, live_price, shared["reports"], tc,
+        virtualbook.manage(ticker, fresh_price, shared["reports"], tc,
                            user_id=st.session_state.auth_user_id)
         if plan is not None:
             _run_bots(ticker, plan, reports=shared["reports"], verdict=shared["swing_verdict"],
-                      rec=shared["swing_rec"], orange=orange, price=live_price, phase=phase)
+                      rec=shared["swing_rec"], orange=orange, price=fresh_price, phase=phase)
 
     if ctx["buy_price"] and plan is not None and live_price:
         _cost_basis_block(ctx["buy_price"], live_price, plan.stop, plan.target1)

@@ -31,12 +31,14 @@ def trade(id="t1", ticker="AAA", quote_age=5, **kw):
 
 def account(cash=1000.0, price=30.0, commission=2.5, cls=SimBroker, **kw):
     broker = cls(cash=cash, clock=lambda: NOW, name="ibkr", commission_per_order=commission, **kw)
-    for ticker in ("AAA", "BBB", "INV"):
+    for ticker in ("AAA", "BBB", "INV", "NEW"):
         broker.set_price(ticker, price)
     return broker
 
 
 def client(broker, user_id=None, **limits):
+    for ticker in ("AAA", "BBB", "INV") if user_id else ():
+        etf_links.ensure(ticker, user_id=user_id)       # verified, as tracking them does
     limits = {"max_order_usd": 300.0, "daily_loss_limit_usd": 100.0, **limits}
     return Router(broker, RouterSettings(enabled=True, traders=frozenset({"bot"}), **limits),
                   clock=lambda: NOW, user_id=user_id)
@@ -218,6 +220,7 @@ def test_a_held_position_needs_the_owner_and_an_unrelated_ticker(book_db, owner)
     blocked = "unverified or overlapping underlying exposure"
     assert client(broker, owner).on_open(trade("t2", "INV")).reason == blocked
     assert client(broker).on_open(trade("t3", "BBB")).reason == blocked       # whose links?
+    assert client(broker, owner).on_open(trade("t3", "NEW")).reason == blocked  # never looked up
     assert client(broker, owner).on_open(trade("t3", "BBB")).action == "placed"
 
 
@@ -265,6 +268,8 @@ def test_two_orders_cannot_spend_the_same_loss_budget(book_db, owner, monkeypatc
 def test_the_worker_writes_the_quote_time_into_the_trade(owner, monkeypatch):
     from stockanalyzer import radar_worker, virtualbook
     monkeypatch.setattr(radar_worker.swingwatch, "assignment_is_active", lambda *a, **k: True)
+    from tests.conftest import looked_up
+    looked_up(owner, "ABC", "DEF")
     kw = dict(entry=100.0, stop=95.0, target=110.0, trader="bot-GO", now=NOW)
     quote = NS(price=100.0, observed_ts=NOW - 7, source="finnhub")
     assert radar_worker._open_position(owner, quote=quote, ticker="ABC", snapshot={"rr": 2}, **kw)

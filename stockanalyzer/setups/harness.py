@@ -29,7 +29,7 @@ from stockanalyzer.data.market_session import regular_bars, regular_slots
 from stockanalyzer.data.schema import Timeframe
 
 from . import SETUPS
-from .base import SetupContext, SetupDecision, executable, in_opening_freeze
+from .base import SetupContext, SetupDecision, after_fill, fill_in_bar, in_opening_freeze
 
 SPREAD_PER_SHARE = 0.02     # round trip, the flat cost the book charges (store/manage)
 MIN_SESSION_BARS = 60       # of 78; fewer = an illiquid tape, skipped
@@ -40,12 +40,11 @@ _PRE_START = "04:00"
 
 
 def load(ticker: str, provider=None) -> dict:
-    """60 sessions of 5-min bars (with pre/post) + a year of daily bars."""
-    if provider is None:
-        from stockanalyzer.data.providers import get_provider
-        provider = get_provider("yfinance")
+    """60 sessions of 5-min bars (with pre/post) + two years of daily bars, so the oldest
+    session still has a full year before it. ``provider`` (tests) gives the daily bars."""
     i5 = replay.yf_intraday(ticker, "5m", replay.INTRADAY_PERIOD)
-    daily = provider.fetch_cached(ticker, Timeframe.Y1).copy()
+    daily = (replay.yf_daily(ticker) if provider is None
+             else provider.fetch_cached(ticker, Timeframe.Y1).copy())
     if isinstance(daily.index, pd.DatetimeIndex) and daily.index.tz is not None:
         daily.index = daily.index.tz_localize(None)
     return {"i5": i5, "daily": daily, "days": asof.trading_days(i5)}
@@ -102,15 +101,18 @@ def load_ref(ticker: str, manual: dict | None = None) -> dict | None:
     """The underlying of a leveraged / inverse single-stock ETF:
     ``{"ticker", "i5", "daily", "leverage"}``, from ``manual`` (``{etf: (underlying,
     leverage)}``, the CLI's ``--link``, like a user link in the app) or the fund name
-    (``etf_links.detect``). None for a plain stock (its own reference) or on failure."""
+    (``etf_links.lookup``). None for a verified ordinary ticker (its own reference);
+    ``missing`` when the underlying or its bars can't be had, so level setups stand aside,
+    as they do live."""
     try:
         if manual and ticker in manual:
             underlying, lev = manual[ticker]
         else:
-            from stockanalyzer.etf_links import detect
-            link = detect(ticker)
-            if link is None:
-                return None
+            from stockanalyzer.etf_links import lookup
+            link = lookup(ticker)
+            if link is None or not link.follows:
+                return (None if link and link.source == "plain"
+                        else {"ticker": None, "missing": True})
             underlying, lev = link.underlying, link.leverage
         hist = load(underlying)
         return {"ticker": underlying, "i5": hist["i5"], "daily": hist["daily"],
@@ -128,7 +130,7 @@ def ref_day(ref: dict | None, day):
     bars = _regular(asof.day_bars(ref["i5"], day))
     if not len(bars):
         return None
-    daily = ref["daily"][asof.naive_dates(ref["daily"].index) < day]
+    daily = asof.year_before(ref["daily"], day)
     return bars, daily, float(ref["leverage"])
 
 
@@ -168,10 +170,12 @@ def _exit_time(rest: pd.DataFrame, stop: float, target: float) -> str | None:
 
 
 def run_day(hist: dict, i: int, variants: list[tuple], spread: float | None = None,
-            ticker: str = "", cost_gate: bool = True) -> list[dict]:
+            ticker: str = "", cost_gate: bool = True, every=frozenset()) -> list[dict]:
     """Step one session bar by bar; the first fire per (setup, variant) that is worth
     its broker fee on the book's stake (``costs.entry_check``, as live) is a trade.
-    ``cost_gate=False`` takes every first fire: the setup's raw edge."""
+    ``cost_gate=False`` takes every first fire: the setup's raw edge. ``every`` names the
+    variants whose later fires are listed too, marked ``later``: what the bot could still
+    have taken had one account refused the first."""
     i5, days = hist["i5"], hist["days"]
     day = days[i]
     allbars = asof.day_bars(i5, day)
@@ -180,14 +184,14 @@ def run_day(hist: dict, i: int, variants: list[tuple], spread: float | None = No
         return []
     pre = allbars.between_time(_PRE_START, asof.REG_START, inclusive="left")
     prev = _regular(asof.day_bars(i5, days[i - 1])) if i > 0 else None
-    daily = hist["daily"][asof.naive_dates(hist["daily"].index) < day]
+    daily = asof.year_before(hist["daily"], day)
     prev_close = float(daily["close"].iloc[-1]) if len(daily) else None
     history = history_before(i5, days, i)
     mkt = market_day(hist.get("market_i5"), day)
     sign = int(hist.get("market_sign", 1))
     ref = ref_day(hist.get("ref"), day)
 
-    pending = list(variants)
+    pending, taken = list(variants), set()
     trades = []
     for j in range(len(sess)):
         if not pending:
@@ -213,13 +217,15 @@ def run_day(hist: dict, i: int, variants: list[tuple], spread: float | None = No
                 continue
             if sess.index[k] != now + pd.Timedelta(minutes=5):
                 continue
-            dec = executable(dec, sess.open.iloc[k], sess.index[k])
-            if dec and (not cost_gate or costs.entry_check(dec.entry, dec.stop, dec.target).ok):
-                # Judge from the execution open, including its full high/low.
+            dec = fill_in_bar(dec, sess.iloc[k], sess.index[k], cost_gate)
+            if dec:
+                # Judge from the fill on: the whole bar after an entry at its open, only what
+                # surely came later after an entry inside it.
                 def outcome_of(target_first=False):
+                    seen = after_fill(dec, sess, k, target_first)
                     if hasattr(mod, "judge_trade"):
-                        return mod.judge_trade(dec, sess, k, cfg, spread, target_first)
-                    return judge(dec, sess, k - 1, spread, target_first)
+                        return mod.judge_trade(dec, seen, k, cfg, spread, target_first)
+                    return judge(dec, seen, k - 1, spread, target_first)
 
                 outcome = outcome_of()
                 # A trade is booked stop-first. ``best_r`` is the same trade target-first.
@@ -233,8 +239,10 @@ def run_day(hist: dict, i: int, variants: list[tuple], spread: float | None = No
                                "signal_t": now.strftime("%H:%M"),
                                "setup": mod.NAME, "variant": cfg.name, "entry": dec.entry,
                                "stop": dec.stop, "target": dec.target, "rr": dec.rr,
-                               **outcome})
-                pending.remove((mod, cfg))
+                               "later": cfg.name in taken, **outcome})
+                taken.add(cfg.name)
+                if cfg.name not in every:
+                    pending.remove((mod, cfg))
     return trades
 
 

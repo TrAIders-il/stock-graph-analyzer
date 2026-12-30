@@ -157,8 +157,9 @@ def test_a_market_part_finishes_its_reset_when_the_last_sale_is_possible():
     assert step("2026-12-02", OUT=None, KEEP=flat, IN=flat) == [("unpriced", "OUT")]   # no daily reset
     assert step("2026-12-03", OUT=flat, KEEP=flat, IN=flat)[0] == ("sell", "OUT")
     assert part["mom_plan"] is None and st["cash"] >= 0
-    # The sale and replacement of roughly 2,000 shares each cost about $20.
-    assert rules.part_value(part) == pytest.approx(29_960.04, abs=0.01)
+    # The sale and replacement of roughly 2,000 shares each cost about $20. A fraction of a
+    # share is charged as a whole one.
+    assert rules.part_value(part) == pytest.approx(29_960.03, abs=0.005)
 
 
 def test_a_split_on_a_day_without_a_bar_is_still_found():

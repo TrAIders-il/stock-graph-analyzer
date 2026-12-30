@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from stockanalyzer import costs, virtualbook as vb
+from tests.conftest import looked_up
 
 # What a $1,000 trade at $14 pays, in % of the stake: the $5 round-trip fee, and $0.02 a
 # share of spread and slippage (more than 0.10% of $14).
@@ -142,6 +143,7 @@ def test_bot_report_covers_every_trader_with_live_and_unrealized(owner):
         pos = _open(owner, trader=t, ticker=f"T{i}")
         vb.close_position(pos["id"], 14.7 if i % 2 else 13.5, now=1_000_100.0,
                           user_id=owner)
+    looked_up(owner, "LIVE", "NOPX")
     _open(owner, trader="rev-trend-confirm", ticker="LIVE")         # open, priced
     _open(owner, trader="rev-trend-confirm", ticker="NOPX")         # open, unpriced
     _open(owner, trader="bot-BRK", ticker="ARM", kind="breakout_wait", trigger=14.2)

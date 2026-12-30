@@ -211,8 +211,27 @@ def yf_intraday(ticker: str, interval: str, period: str = "1mo") -> pd.DataFrame
     return validate_ohlcv(df[["open", "high", "low", "close", "volume"]])
 
 
+def yf_daily(ticker: str, period: str = "2y") -> pd.DataFrame:
+    """Raw daily OHLCV from yfinance on tz-naive dates. Two years, so that a session of
+    three months ago still gets the full year of bars the radar had that morning."""
+    import yfinance as yf
+
+    df = yf.download(ticker, period=period, interval="1d", auto_adjust=False,
+                     progress=False, threads=False)
+    if df is None or len(df) == 0:
+        raise RuntimeError(f"no daily data for {ticker}")
+    if isinstance(df.columns, pd.MultiIndex):
+        df.columns = df.columns.get_level_values(0)
+    out = validate_ohlcv(df.rename(columns=str.lower)[["open", "high", "low", "close", "volume"]])
+    out.index = asof.naive_dates(pd.DatetimeIndex(out.index))
+    return out
+
+
 # yfinance serves 5- and 30-minute bars for the trailing 60 days, no further back.
 INTRADAY_PERIOD = "60d"
+# Key of the two-year daily frame in ``history["daily"]``. The live radar never reads that
+# frame; ``daily_for_day`` cuts the ones it does read out of it.
+LONG = "2Y"
 
 
 def load_history(ticker: str, provider=None, period: str = INTRADAY_PERIOD) -> dict:
@@ -228,7 +247,8 @@ def load_history(ticker: str, provider=None, period: str = INTRADAY_PERIOD) -> d
     i5 = yf_intraday(ticker, "5m", period)
     i30 = yf_intraday(ticker, "30m", period)
     daily = {tf: provider.fetch_cached(ticker, tf) for tf in
-             (Timeframe.M1, Timeframe.M6, Timeframe.Y1)}
+             (Timeframe.M1, Timeframe.M6, Timeframe.Y1, Timeframe.Y5)}
+    daily[LONG] = yf_daily(ticker)
     for tf, df in daily.items():                     # normalize to tz-naive dates
         if isinstance(df.index, pd.DatetimeIndex) and df.index.tz is not None:
             df.index = df.index.tz_localize(None)
@@ -246,14 +266,16 @@ def load_history(ticker: str, provider=None, period: str = INTRADAY_PERIOD) -> d
 
 def with_references(hist, ticker, link=None):
     """Attach synchronized inputs to a replay without mutating cached raw histories."""
-    from .etf_links import detect
+    from .etf_links import lookup
     from .setups import harness
     from .data.providers import get_provider
     h = dict(hist)
     h["market_i5"] = hist["i5"] if ticker == "QQQ" else yf_intraday("QQQ", "5m", INTRADAY_PERIOD)
-    link = link or detect(ticker)
+    link = link or lookup(ticker)
     h["market_sign"] = link.sign if link else harness.fund_sign(ticker)
-    if link:
+    if link is None or (not link.follows and link.source != "plain"):
+        h["ref"] = {"ticker": None, "missing": True, "sector": {}}      # as live: stand aside
+    elif link.follows:
         h["ref"] = harness.load_ref(ticker, {ticker: (link.underlying, link.leverage)})
         if h["ref"].get("missing"):
             raise ValueError(f"missing reference for {ticker}")
@@ -277,19 +299,25 @@ def _sector_legs(ticker: str, provider, period: str) -> dict:
 def daily_for_day(daily: dict, day) -> dict:
     """The daily frames as the live radar would have fetched them ON ``day``.
 
-    The 1-month frame is fetched once, today — so for a session three weeks back
-    it holds only a week of prior bars, while the live radar that morning held a
-    full trailing month. Rebuild it from the 6-month frame as ``[day − 1 month,
-    day)``; ``asof_reports`` then appends the day's partial bar exactly as before.
-    A no-op when there is no 6-month frame to rebuild from.
+    Each frame is fetched once, today. For a session two months back the 1-month frame then
+    holds nothing before that day and the 6-month frame only four months, while the radar
+    that morning held a full month and a full six. So every daily frame is cut again out of
+    the longest one, up to the day before; ``asof_reports`` appends the day's partial bar.
+    The weekly frame passes through. A no-op when nothing longer than a month is there.
     """
-    m6 = daily.get(Timeframe.M6)
-    if m6 is None or not len(m6):
+    source = next((k for k in (LONG, Timeframe.Y1, Timeframe.M6)
+                   if daily.get(k) is not None and len(daily[k])), None)
+    if source is None:
         return daily
+    longest = daily[source]
     day = pd.Timestamp(day).normalize()
-    dates = asof.naive_dates(m6.index)
-    out = dict(daily)
-    out[Timeframe.M1] = m6[(dates >= day - pd.DateOffset(months=1)) & (dates < day)]
+    dates = asof.naive_dates(longest.index)
+    since = {Timeframe.M1: day - pd.DateOffset(months=1), Timeframe.M6: day - pd.DateOffset(months=6),
+             Timeframe.YTD: pd.Timestamp(day.year, 1, 1), Timeframe.Y1: day - pd.DateOffset(years=1)}
+    out = {k: f for k, f in daily.items() if k != LONG}
+    for tf, start in since.items():
+        if source != Timeframe.M6 or tf in (Timeframe.M1, Timeframe.M6):
+            out[tf] = longest[(dates >= start) & (dates < day)]
     return out
 
 
@@ -690,17 +718,21 @@ def _place_previous(sess, i, bots, db):
 
 
 def apply_setups(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict]:
-    """Process signals after the completed bar. No retroactive midpoint fills."""
+    """Process signals after the completed bar. No retroactive midpoint fills: the entry is
+    the price a bot that looks all through this bar would have accepted (``fill_in_bar``)."""
     from . import setup_bots
-    from .setups.base import executable
+    from .setups.base import after_fill, fill_in_bar
     bar, events = sess.bars[i], []
     if not bots.get("setups") or not i or bar.epoch - sess.bars[i-1].epoch != 300:
         return events
     prior = sess.bars[i-1]
     for signal in prior.bots.fired_setups:
-        dec = executable(signal, bar.open, bar.t)
+        frame = pd.DataFrame({k: [getattr(bar, k)] for k in ("open", "high", "low", "close")},
+                             index=[bar.t])
+        dec = fill_in_bar(signal, frame.iloc[0], bar.t)
         if dec is None:
             continue
+        lived = after_fill(dec, frame, 0).iloc[0]
         snap = {"setup": dec.setup, "reason": dec.reason, "fill_bar": bar.t.isoformat(),
                 "signal_bar": prior.t.isoformat(), "planned_entry": signal.entry}
         kw = dict(entry=dec.entry, stop=dec.stop, target=dec.target,
@@ -713,8 +745,8 @@ def apply_setups(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict
                                     snap=twin.snapshot(snap), **kw)]
         for row in filter(None, rows):
             events.append({"bar": i, "t": bar.clock, "kind": "open", "row": row})
-            if bar.low <= dec.stop or bar.high >= dec.target:
-                stopped = bar.low <= dec.stop
+            if lived.low <= dec.stop or lived.high >= dec.target:
+                stopped = lived.low <= dec.stop
                 with book(db) as owner:
                     closed = virtualbook.close_position(row["id"], dec.stop if stopped else dec.target,
                                                         "stop_hit" if stopped else "target_hit",

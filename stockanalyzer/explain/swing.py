@@ -665,7 +665,7 @@ def _swing_score(bias: Direction, setup: str | None, setup_present: bool,
     if rsi_dec is not None:
         ok = (rsi_dec <= 70 and (rsi_m1 is None or rsi_m1 <= 75)) if bull else \
              (rsi_dec >= 30 and (rsi_m1 is None or rsi_m1 >= 25))
-        detail = f"decision RSI {rsi_dec:.0f}" + (f" · 1M RSI {rsi_m1:.0f}" if rsi_m1 else "")
+        detail = f"decision RSI {rsi_dec:.0f}" + (f" · 1M RSI {rsi_m1:.0f}" if rsi_m1 is not None else "")
         checks.append(SwingCheck("RSI not at an extreme", ok, detail, 4))
 
     # No chase: a ≥5% daily move in the last 3 daily bars = post-news spike risk.
@@ -903,7 +903,7 @@ def _detect_long_setup(report, price, df, names, atr_abs, ind_df=None) -> str | 
     sma50 = _last(ind, "sma50")
     sma200 = _last(ind, "sma200")
     ema20 = _last(ind, "ema20")
-    rsi = _last(df, "rsi") or _last(ind, "rsi") or 50.0
+    rsi = _last(df, "rsi", _last(ind, "rsi", 50.0))          # 0 is a reading, not a gap
     supports = sorted((lv.price for lv in report.levels if lv.price < price), reverse=True)
     resistances = sorted(lv.price for lv in report.levels if lv.price > price)
     s1 = supports[0] if supports else None
@@ -932,7 +932,7 @@ def _detect_long_setup(report, price, df, names, atr_abs, ind_df=None) -> str | 
 def _detect_short_setup(report, price, df, names, atr_abs, ind_df=None) -> str | None:
     ind = ind_df if ind_df is not None else df
     sma50 = _last(ind, "sma50")
-    rsi = _last(df, "rsi") or _last(ind, "rsi") or 50.0
+    rsi = _last(df, "rsi", _last(ind, "rsi", 50.0))
     resistances = sorted(lv.price for lv in report.levels if lv.price > price)
     r1 = resistances[0] if resistances else None
     downtrend = sma50 is not None and price <= sma50
