@@ -157,7 +157,7 @@ def render_day(user_id: str) -> None:
     notes = [f"Day result: each bot is a {money(dailyreport.ACCOUNT_USD)} portfolio, and the "
              f"total is out of the {len(report['bots'])} that held or traded that day. A "
              "position held overnight counts from the previous close.",
-             f"P&L is after fees: {money(costs.ORDER_FEE)} per buy and "
+             f"P&L includes commission from {money(costs.ORDER_FEE)} per buy and "
              f"{money(costs.ORDER_FEE)} per sell, {money(t['fees_usd'])} paid this day."]
     if t.get("drag_usd"):
         notes.append("It is also after the modeled spread and slippage of each order: "

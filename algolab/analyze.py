@@ -180,7 +180,7 @@ def cost_view(user_id: str) -> None:
         return
     print("Booked $ is what the book holds. Everything after it is a NORMALIZED COMPARISON: "
           "all trades repriced\nfrom their raw fills with the same costs, "
-          f"${costs.ACCOUNT_FEE:.0f} fee and max(${costs.PER_SHARE:.2f}/share, {costs.BPS:g} bps) "
+          f"${costs.ACCOUNT_FEE:.0f} minimum round-trip fee and max(${costs.PER_SHARE:.2f}/share, {costs.BPS:g} bps) "
           "drag per round trip. 'older' trades were\nbooked with fewer costs, so their booked $ "
           "is higher than their normalized net $.")
     stakes = costs.ACCOUNT_STAKES

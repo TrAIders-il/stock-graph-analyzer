@@ -108,8 +108,18 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
             stamp = pd.Timestamp(now, unit="s", tz="UTC")
             if stamp >= session.entry_cutoff(stamp):
                 return None
-    snapshot = {**(snapshot or {}), "execution_version": 2,
+    from .traders import BASED_ON
+    # Everything a later reader needs to price this trade again without guessing. The
+    # notional is entry x shares, the strategy version is the row's ``release`` and the
+    # economic idea its ``cohort_id``.
+    qty = round(stake / entry, 4) if entry else 0.0
+    if not math.isfinite(qty) or qty <= 0:
+        return None
+    fee = costs.round_trip_fee(qty)
+    snapshot = {**(snapshot or {}), "execution_version": 2, "fee_model": "interactive-israel-usd", "side": "long",
                 "drag_per_share": costs.round_trip_cost(entry),
+                "fee_schedule": {"per_order": fee / 2, "round_trip": fee},
+                "costs_in_fill": False, "based_on": BASED_ON.get(trader),
                 "initial_stop": stop, "intent_ts": (snapshot or {}).get("intent_ts", now)}
     if (trader not in HUMAN_TRADERS
             and not costs.entry_check(entry, stop, target, stake).ok):
@@ -122,14 +132,14 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
         entry=round(entry, 4), stop=round(stop, 4), target=round(target, 4),
         trigger=(round(trigger, 4) if trigger else None),
         stake=round(stake, 2),
-        shares=round(stake / entry, 4) if entry else 0.0,
+        shares=qty,
         horizon_days=int(horizon_days),
         managed=bool(managed), hold_weekend=bool(hold_weekend),
         entry_rvol=(round(float(entry_rvol), 3) if entry_rvol is not None else None),
         init_stop=round(float(init_stop if init_stop is not None else stop), 4),
         snapshot=snapshot or {},
         exit_price=None, close_reason=None, closed=None,
-        pnl_pct=0.0, pnl_usd=0.0, fee_usd=costs.ACCOUNT_FEE,
+        pnl_pct=0.0, pnl_usd=0.0, fee_usd=fee,
     )
     return _REPOSITORY.insert(_owner(user_id), trade, context=snapshot,
                               reserve_since=None if trader in HUMAN_TRADERS else _et_day_start(now))

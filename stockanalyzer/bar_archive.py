@@ -229,16 +229,34 @@ def update(ticker: str, client: TwelveDataHistory, repo: BarArchiveRepository,
     return Result(ticker, "saved", client.used - used, stored, covered)
 
 
+WARM_UP = 3        # prints of a session before a volume can be judged at all
+
+
+def volume_flags(bars: pd.DataFrame) -> pd.Series:
+    """What ``repaired_volume`` did with each print: ``"warm-up"`` (one of the session's
+    first prints, too early to judge, left as it is), ``"suspicious"`` (replaced by the
+    recent median) or ``""``. The raw volumes stay in the archive (``load(raw=True)``), so a
+    volume study can drop the flagged prints or run on both."""
+    flags = pd.Series("", index=bars.index, dtype=object)
+    if bars.empty:
+        return flags
+    early = bars.groupby(bars.index.tz_convert(ET).date).cumcount() < WARM_UP
+    flags[repaired_volume(bars) != bars["volume"].astype(float)] = "suspicious"
+    flags[early] = "warm-up"
+    return flags
+
+
 def repaired_volume(bars: pd.DataFrame) -> pd.Series:
-    """Causal glitch repair using up to twelve preceding prints within the session."""
+    """Causal glitch repair using up to twelve preceding prints within the session.
+    See ``volume_flags`` for which prints it could not judge and which it replaced."""
     fixed = bars["volume"].astype(float).copy()
     if bars.empty:
         return fixed
     for _, vol in fixed.groupby(bars.index.tz_convert(ET).date):
-        around = vol.shift(1).rolling(12, min_periods=3).median().to_numpy()
+        around = vol.shift(1).rolling(12, min_periods=WARM_UP).median().to_numpy()
         so_far = 0.0
         for i, (x, typical) in enumerate(zip(vol.to_numpy(), around)):
-            if i >= 3 and x > 5 * typical and x >= 0.5 * so_far:
+            if i >= WARM_UP and x > 5 * typical and x >= 0.5 * so_far:
                 x = typical                     # keeps the running total honest
                 fixed[vol.index[i]] = x
             so_far += x

@@ -1135,7 +1135,7 @@ def _run_reversal_bots(tk: str, res, price: float | None, phase=None) -> None:
     re-weighted here. Shares the ORB freeze: no entries in the first 15 min. The
     fired decisions are stashed for the radar card to surface."""
     fired: list = []
-    if phase != "opening_range" and res is not None and price:
+    if phase not in ("opening_range", "closed", "premarket") and res is not None and price:
         reports = res.reports
         card = build_day_card(reports, price)
         if card is not None:

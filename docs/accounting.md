@@ -8,7 +8,7 @@ net = gross - commission - execution drag
 ```
 
 - **Gross** is the move between the raw fills times the shares. The fill price is never adjusted.
-- **Commission** is the broker fee: $2.50 per order, $5 per round trip.
+- **Commission** for USD shares and ETFs is $0.01 per unit with a $2.50 minimum per order. A round trip of 500 shares costs $10.
 - **Execution drag** is the modeled spread and slippage: $0.02 a share or 0.10% of the entry
   price, whichever is more, for the buy and the sell together.
 - **Net R** is net dollars divided by the original risk, `(entry - first stop) x shares`. A stop
@@ -62,10 +62,11 @@ raw fills under today's costs. It is shown only under that name: the cost table 
 
 A daily report saved before this contract is not rewritten.
 
-## Not covered
+## Entry and reporting
 
-- The entry gate (`costs.entry_check`) still looks at the fee alone. Adding drag would change which
-  trades bots take, so it is an `[ALGO]` decision.
+- The entry gate deducts commission and modeled drag from the target and adds both to stop risk. The required net target is twice the commission.
+- A broker execution with missing commission carries a provisional estimate until its report arrives. Actual fill prices include spread and slippage.
+- The modeled tariff assumes the minimum takes precedence for small orders. The US stock cap and regulatory charge pass-through need confirmation against the account statement.
 - The long-term portfolio bots pay the order fee but no drag, and say so on the Reports page. Their
   cash depends on it, so this is an `[ALGO]` decision too.
 - Journal results (`result_pct`) are the price move of an alert, before any cost.

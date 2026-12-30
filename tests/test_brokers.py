@@ -72,7 +72,7 @@ def test_sim_market_order_fills_and_is_idempotent():
     first = b.place(OrderRequest("a1", "snxx", "buy", 10))
     again = b.place(OrderRequest("a1", "SNXX", "buy", 10))
     assert first.state is OrderState.FILLED and again == first
-    assert b.account().cash == 700 and [p.qty for p in b.positions()] == [10]
+    assert b.account().cash == 697.5 and [p.qty for p in b.positions()] == [10]
 
 
 def test_sim_rejects_without_cash():
@@ -90,7 +90,7 @@ def test_sim_bracket_stop_hit_cancels_target():
     b.set_price("SNXX", 28.9)
     assert b.get_order("t1-stop").state is OrderState.FILLED
     assert b.get_order("t1-target").state is OrderState.CANCELLED
-    assert b.positions() == [] and b.account().cash == pytest.approx(989)
+    assert b.positions() == [] and b.account().cash == pytest.approx(984)
 
 
 def test_sim_limit_entry_arms_legs_only_after_fill():
@@ -184,7 +184,7 @@ def test_router_daily_loss_limit():
     r, b = _router(daily_loss_limit_usd=16)
     r.on_open(_trade(id="t1"))
     b.set_price("SNXX", 28.0)  # gap through 29 costs $20
-    assert realized_today(b.fills(0)) == pytest.approx(-20)
+    assert realized_today(b.fills(0)) == pytest.approx(-25)
     b.set_price("SNXX", 30)
     assert "daily loss limit" in r.on_open(_trade(id="t2")).reason
 

@@ -52,7 +52,14 @@ class SetupContext:
 
     @property
     def asof(self) -> pd.Timestamp:
+        """The printed START of the last completed bar."""
         return self.session.index[-1]
+
+    @property
+    def decision_at(self) -> pd.Timestamp:
+        """The instant this context may be acted on: the end of that bar."""
+        from ..analysis.asof import decision_at
+        return decision_at(self.asof)
 
 
 @dataclass(frozen=True)
@@ -84,6 +91,13 @@ def executable(dec: SetupDecision, price: float, when) -> SetupDecision | None:
         return None
     return replace(dec, entry=price, rr=(dec.target - price) / (price - dec.stop),
                    filled_intrabar=False)
+
+
+def in_opening_freeze(mod, when) -> bool:
+    """May this setup not decide yet? Before 09:45 only the ones marked
+    ``OPENING_RANGE_OK`` may. One rule for the harness, the replay and the live bots."""
+    from ..session import market_phase
+    return market_phase(when) == "opening_range" and not getattr(mod, "OPENING_RANGE_OK", False)
 
 
 def no(cfg, setup: str, reason: str) -> SetupDecision:

@@ -1,8 +1,8 @@
-# Checkpoint status, 2026-12-29
+# Branch status, 2026-12-29
 
-**This is a checkpoint, not a release approval.** Nothing here has been pushed, deployed or
-connected to a broker. It covers everything on `review/gate-math-64ef514` since `64ef514`: the
-earlier execution and gate review, and the accounting work (`docs/accounting.md`).
+**This is not a release approval.** Nothing here has been pushed, deployed or connected to a broker.
+It covers everything on `review/gate-math-64ef514` since `64ef514`: the execution and gate review, the
+accounting work (`docs/accounting.md`), and the rest of the [fix plan](fix-plan.md).
 
 The other documents in this folder describe the original commit `64ef514` and the first gate
 candidate. `gate-math.patch` is that candidate. The code on this branch replaces it.
@@ -26,22 +26,22 @@ Entry scores and the R:R thresholds did not change. These rules did, so trades w
 | Double bottom neckline | Could buy on the bar that confirms the second low | Earliest on the bar after it |
 | Level fade | Entry mapped from the stock; used the fund itself when the stock was missing | The fund's own price; stands aside |
 | Silver Bullet, market filter | Read QQQ on the fill bar | Read it on the bar before |
-| Portfolio bots | Missing bars filled forward; fixed USD/ILS rate; splits guessed from the price | Missing bars refused; previous day's rate; published splits only |
+| Portfolio bots | Missing bars filled forward; fixed USD/ILS rate; splits guessed from the price | One missing bar keeps the last price and holds only that stock's orders; previous day's rate; published splits only; an account whose money does not add up stops |
+| Reversal entries in the app | Possible before the open and after the close | Only in the session, like the worker |
+| Quotes without a time | Accepted from some sources | Always refused |
 
 The seven pinned functions are in [pinned-functions.md](pinned-functions.md).
 
 ## Tests
 
-No broad backtest or history replay was run on this code, so its effect on profit is **unknown**.
+| Run | Result |
+|---|---|
+| Whole suite, once, all 83 files | 1,152 passed, 9 failed, 17 skipped |
+| Ruff `E9,F`, as in CI | Passed |
+| Before and after on three funds, October 27 to December 23 | [attribution.md](attribution.md). Too few dates to judge a bot |
+| Migration `20261229_01`: up, down, up, `alembic check` | Passed on SQLite only |
 
-| Run | Result | Code it covers |
-|---|---|---|
-| Reporting, book, replay, gate, broker and setup tests (42 of 76 files) | 654 passed, 8 failed, 12 skipped | This code |
-| `test_session`, `test_orb`, `test_reversal`, `test_database_features` | 46 passed | This code |
-| Whole suite, once | 932 passed, 31 failed, 14 skipped | Before the accounting work. 22 of the failures were the reporting tests, now fixed |
-| Ruff `E9,F`, as in CI | Passed | This code |
-
-The other 30 test files have not been run since the accounting work.
+The skipped tests include every PostgreSQL test. There is no PostgreSQL on this computer.
 
 ### Known failing checks
 
@@ -53,11 +53,11 @@ The other 30 test files have not been run since the accounting work.
 | `test_render_cli_writes_a_private_file` | Checks Unix file permissions; also fails on `64ef514` on Windows |
 
 `test_the_loop_keeps_its_container_healthy` depends on timing. It failed once here and once on
-`64ef514`, and passed in the last run. The PostgreSQL tests are skipped without `POSTGRES_TEST_URL`.
+`64ef514`, and passed in the last run.
 
 ## Before release
 
 1. `[ALGO]` review of the table above and the pinned functions, then update the pins.
-2. A full history comparison (`algo_gate.py --history full --all-days`).
-3. The whole test suite and the PostgreSQL tests, in CI.
-4. The open items in [follow-ups.md](follow-ups.md). Item 5 can stop a portfolio bot until its data is repaired.
+2. A full history comparison (`algo_gate.py --history full --all-days`). The one above covers three funds.
+3. The whole test suite with the PostgreSQL tests, in CI.
+4. The open points in [follow-ups.md](follow-ups.md).

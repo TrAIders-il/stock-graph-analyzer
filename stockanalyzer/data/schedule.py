@@ -39,6 +39,8 @@ def validate_window(hist, start=None, end=None):
                                   inclusive="left", freq="5min")
             observed = frame.reindex(slots)
             prices = observed[["open", "high", "low", "close"]]
+            if name == "instrument" and (observed.volume == 0).any():
+                raise ValueError(f"no executable liquidity on {day.date()}")
             if (not ((prices > 0) & (prices < float("inf"))).all().all()
                     or not ((prices.high >= prices.max(axis=1)) &
                             (prices.low <= prices.min(axis=1))).all()

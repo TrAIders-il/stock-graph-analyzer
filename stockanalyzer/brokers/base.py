@@ -143,6 +143,7 @@ class OrderStatus:
     type: OrderType
     limit_price: float | None = None
     stop_price: float | None = None
+    active: bool = True
 
 
 @dataclass(frozen=True)
@@ -152,7 +153,7 @@ class Fill:
     side: Side
     qty: int
     price: float
-    commission: float
+    commission: float | None
     ts: float
     execution_id: str = ""
 

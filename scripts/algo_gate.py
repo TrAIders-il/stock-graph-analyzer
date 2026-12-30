@@ -49,11 +49,16 @@ CORE = ("stockanalyzer/costs.py", "stockanalyzer/scored_bots.py", "stockanalyzer
         "stockanalyzer/db/repositories/trades.py", "stockanalyzer/portfoliobots/",
         "stockanalyzer/brokers/", "stockanalyzer/etf_links.py", "stockanalyzer/bot_switches.py",
         "stockanalyzer/data/schedule.py", "stockanalyzer/bar_archive.py", "stockanalyzer/replay_scan.py",
+        # which bots exist, and the stored switches, links, positions and fills they act on
+        "stockanalyzer/traders.py", "stockanalyzer/db/repositories/bot_switches.py",
+        "stockanalyzer/db/repositories/etf_links.py", "stockanalyzer/db/repositories/portfolio_bots.py",
+        "stockanalyzer/db/repositories/broker_ledger.py",
         "scripts/algo_economics.py", "scripts/algo_replay_ab.py", "scripts/algo_gate.py",
         "scripts/algo_probe.py",
         "stockanalyzer/analysis/", "stockanalyzer/explain/", "stockanalyzer/verdict/",
         "stockanalyzer/sentiment/", "stockanalyzer/strategy.py", SETUPS_DIR)
-INPUTS = ("stockanalyzer/data/", "stockanalyzer/pipeline.py", "stockanalyzer/session.py")
+INPUTS = ("stockanalyzer/data/", "stockanalyzer/pipeline.py", "stockanalyzer/session.py",
+          "stockanalyzer/db/repositories/ohlcv.py", "stockanalyzer/db/repositories/api_cache.py")
 EXECUTION = ("app.py", "stockanalyzer/radar_worker.py", "stockanalyzer/setup_bots.py",
              "stockanalyzer/virtualbook.py",
              "stockanalyzer/papertrade.py", "stockanalyzer/swingwatch.py",
@@ -439,12 +444,14 @@ def render(ctx: dict) -> str:
 # --------------------------------------------------------------------------- #
 # Layer 4 — real-history A/B (non-swing bots + every setup).
 # --------------------------------------------------------------------------- #
-def run_history(root: Path, merge_base: str, mode: str, scratch: Path, all_days=False) -> dict:
+def run_history(root: Path, merge_base: str, mode: str, scratch: Path, all_days=False, owner=None, monthly_data=None) -> dict:
     """Run ``algo_replay_ab.py`` (base = merge-base, change = this working tree)."""
     out = scratch / "history.json"
     script = Path(__file__).resolve().with_name("algo_replay_ab.py")
     proc = subprocess.run([sys.executable, str(script), "--base", merge_base, "--mode", mode,
-                           "--json", str(out)] + (["--all-days"] if all_days else []),
+                           "--json", str(out)] + (["--all-days"] if all_days else [])
+                          + (["--owner", owner] if owner else [])
+                          + (["--monthly-data-usd", str(monthly_data)] if monthly_data is not None else []),
                           cwd=root, capture_output=True, text=True,
                           encoding="utf-8")
     if proc.returncode not in (0, 1, 3) or not out.exists():
@@ -454,6 +461,25 @@ def run_history(root: Path, merge_base: str, mode: str, scratch: Path, all_days=
     if result.get("errors") != 0 or result.get("verdict") != proc.returncode:
         raise RuntimeError("history errors or inconsistent verdict")
     return result
+
+
+def affected_bots(static, history, root):
+    """Scope a setup edit to its variants. Shared execution changes affect the roster."""
+    roster = set(history.get("unobserved", [])) | set(history["economics"])
+    affected = set()
+    for item in static:
+        path = item["path"]
+        if not item["functions"] and not item["sensitive"]:
+            continue
+        if path.startswith("scripts/"):
+            continue
+        if _is_setup(path) and (root / path).exists():
+            variants = set(_variants((root / path).read_text(encoding="utf8")))
+            if variants:
+                affected.update(variants)
+                continue
+        affected.update(roster)
+    return affected
 
 
 def history_moves(history: dict) -> list[str]:
@@ -482,6 +508,8 @@ def main() -> int:
                     help="also run the full pytest suite on base and change (implied by "
                          "--confirmed-algo-change; does NOT confirm anything)")
     ap.add_argument("--report", help="also write the markdown report here")
+    ap.add_argument("--monthly-data-usd", type=float, help="subscription per calendar month touched")
+    ap.add_argument("--owner", help="use stored ETF links for this owner")
     ap.add_argument("--keep-json", help="directory to keep both probe JSON files")
     ap.add_argument("--all-days", action="store_true", help="replay every available day in history")
     ap.add_argument("--history", choices=("fast", "full"),
@@ -540,7 +568,7 @@ def main() -> int:
         history = None
         if history_mode:
             print(f"[algo-gate] real-history A/B ({history_mode}) …", file=sys.stderr)
-            history = run_history(root, merge_base, history_mode, scratch, args.all_days)
+            history = run_history(root, merge_base, history_mode, scratch, args.all_days, args.owner, args.monthly_data_usd)
             moved = history_moves(history)
             if history.get("signal_only") or history.get("added"):
                 algo_change = True
@@ -611,17 +639,37 @@ def main() -> int:
                     problems.append("No changed fills observed. Inspect dormant and signal-only paths.")
                 if history.get("signal_only"):
                     problems.append("Changed signals without matched execution require review.")
+                affected = affected_bots(static, history, root) | set(history["changed_bots"])
+                missing = sorted(name for name in affected if not history["economics"].get(name, {}).get("trades"))
+                if missing:
+                    problems.append("No fills for affected strategies " + ", ".join(missing))
+                account = history.get("account")
+                if algo_change and not account:
+                    problems.append("Missing shared account results.")
+                elif account and account["change"]["net_usd"] < account["base"]["net_usd"] - .005:
+                    problems.append("Shared account net result deteriorated.")
+                if account and account["change"]["drawdown"] > account["base"]["drawdown"] + .005:
+                    problems.append("Shared account drawdown increased.")
+                outside = [f["path"] for f in static if f["path"].startswith(
+                    ("stockanalyzer/portfoliobots/", "stockanalyzer/brokers/"))
+                    and (f["functions"] or f["sensitive"])]
+                if outside:
+                    problems.append("Execution and portfolio changes require separate evidence " +
+                                    ", ".join(outside))
                 if history.get("unobserved"):
                     reasons.append("No fills for " + ", ".join(history["unobserved"]) + ".")
                 if not history["economics"] and algo_change:
                     problems.append("No economic observations in the history comparison.")
                 for name, stats in history["economics"].items():
-                    if name in history.get("changed_bots", []) and stats["change"] in (
+                    if stats.get("uncosted"):
+                        problems.append(f"{name}: {stats['uncosted']} rows could not be costed. "
+                                        "They cannot certify anything.")
+                    if name in affected and stats["change"] in (
                             "insufficient", "uncertain"):
                         problems.append(f"{name}: insufficient or inconclusive paired evidence.")
-                    if name in history["changed_bots"] and stats["edge"] != "positive":
+                    if name in affected and stats["edge"] != "positive":
                         problems.append(f"{name}: absolute evidence {stats['edge']}.")
-                    if stats["delta_usd"] < -0.005 or stats["change"] == "new":
+                    if name in affected and (stats["delta_usd"] < -0.005 or stats["change"] == "new"):
                         problems.append(f"{name}: economic review required "
                                         f"(delta {stats['delta_usd']:+.2f} USD, "
                                         f"paired {stats['change']}, absolute {stats['edge']}).")

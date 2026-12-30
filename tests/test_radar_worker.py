@@ -64,6 +64,9 @@ def test_cycle_scans_saved_radars_without_a_streamlit_session():
     assert report.failures == 0
 
 
+_ASOF = datetime(2026, 7, 22, 14, 0, tzinfo=timezone.utc)      # the scan these tests run
+
+
 def test_process_analysis_scopes_all_persistence_to_radar_owner(monkeypatch):
     import stockanalyzer.radar_worker as worker
 
@@ -73,7 +76,7 @@ def test_process_analysis_scopes_all_persistence_to_radar_owner(monkeypatch):
         entry=100.0, stop=95.0, target1=110.0, rr=2.0, trigger=None,
         guidance="buy", actionable=True,
     )
-    result = NS(reports={"frame": object()}, quote=NS(price=101.0))
+    result = NS(reports={"frame": object()}, quote=NS(price=101.0, observed_ts=_ASOF.timestamp()))
     calls: list[tuple] = []
 
     monkeypatch.setattr(worker, "build_radar_plan", lambda _result: plan)
@@ -245,7 +248,7 @@ def test_worker_write_phase_rolls_back_notice_and_paper_when_later_write_fails(d
         entry=100.0, stop=95.0, target1=110.0, rr=2.0, trigger=None,
         guidance="buy", actionable=True,
     )
-    result = NS(reports={}, quote=NS(price=101.0))
+    result = NS(reports={}, quote=NS(price=101.0, observed_ts=_ASOF.timestamp()))
     monkeypatch.setattr(worker, "build_radar_plan", lambda _result: plan)
     monkeypatch.setattr(worker, "opening_range", lambda *_args: None)
     monkeypatch.setattr(worker, "run_automatic_bots", lambda *_args: [])
@@ -280,7 +283,7 @@ def test_a_failed_later_write_rolls_back_entries_but_keeps_the_protective_exit(d
         entry=100.0, stop=95.0, target1=110.0, rr=2.0, trigger=None,
         guidance="buy", actionable=True,
     )
-    result = NS(reports={}, quote=NS(price=101.0))
+    result = NS(reports={}, quote=NS(price=101.0, observed_ts=_ASOF.timestamp()))
     monkeypatch.setattr(worker, "build_radar_plan", lambda _result: plan)
     monkeypatch.setattr(worker, "opening_range", lambda *_args: None)
     monkeypatch.setattr(worker, "run_automatic_bots", lambda user_id, ticker, *_args: [
@@ -393,11 +396,16 @@ def test_postgres_worker_lease_prevents_duplicate_worker_instances():
 
 
 def test_healthcheck_cli_uses_worker_heartbeat(tmp_path, monkeypatch):
-    from stockanalyzer.radar_worker import main, write_heartbeat
+    from stockanalyzer.radar_worker import main, protection_heartbeat, write_heartbeat
 
     path = tmp_path / "heartbeat"
     monkeypatch.setenv("RADAR_WORKER_HEARTBEAT", str(path))
     monkeypatch.setenv("RADAR_WORKER_HEALTH_MAX_AGE_SECONDS", "60")
     assert main(["--healthcheck"]) == 1
     write_heartbeat(path)
+    # The radar alone is not enough: the thread that services open exits must run too.
+    assert main(["--healthcheck"]) == 1
+    write_heartbeat(protection_heartbeat(path))
     assert main(["--healthcheck"]) == 0
+    write_heartbeat(protection_heartbeat(path), now=100.0)
+    assert main(["--healthcheck"]) == 1

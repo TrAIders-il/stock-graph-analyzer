@@ -110,6 +110,17 @@ class SwingPlan:
     actionable: bool = True         # False → show watch framing, not broker orders
     emerging: EmergingScore | None = None  # low-history demand read (IPOs etc.); when
     #                                        set, score/score_label come from it
+    vetoes: tuple[str, ...] = ()    # every GO gate this plan failed, by name; () = GO.
+    #                                 For reports and shadow research. No bot reads it.
+
+
+# A GO needs every gate. The hard ones say the trade is unsafe, whatever its score. The soft
+# ones say it is not good enough yet. ``algolab/shadows.py`` measures the plans that only a
+# soft one stopped; nothing trades them.
+HARD_VETOES = frozenset({
+    "not immediate", "no setup", "strong downtrend", "earnings", "crash rebound",
+    "outside the 2-sigma band", "ADX against", "MACD against", "extended"})
+SOFT_VETOES = frozenset({"countertrend tier", "R:R", "aim", "volume"})
 
 
 def is_extended(plan) -> bool:
@@ -860,6 +871,7 @@ def _apply_emerging(plan: SwingPlan, all_reports, df, context: dict) -> None:
     # vetoes the entry. An extended name is never an order ticket (no GO, no
     # armed breakout), only a watch.
     if es.extended:
+        plan.vetoes = (*plan.vetoes, "extended")
         plan.actionable = False
         if plan.go or plan.light == "go":
             plan.go = False
@@ -1027,6 +1039,13 @@ def _build_side(report, price, df, names, fast, tuning: PaceTuning, all_reports,
           and not overext and not adverse_trend and not macd_against)
     light = "go" if go else ("forming" if (setup_present or geom.kind == "breakout_wait")
                              else "no")
+    vetoes = tuple(name for name, passed in (
+        ("not immediate", geom.kind == "immediate"), ("no setup", setup_present),
+        ("strong downtrend", not strong_downtrend), ("earnings", not earnings_block),
+        ("crash rebound", not crash_block), ("outside the 2-sigma band", not overext),
+        ("ADX against", not adverse_trend), ("MACD against", not macd_against),
+        ("countertrend tier", tier_ok), ("R:R", rr >= _MIN_RR),
+        ("aim", aim >= tuning.min_move), ("volume", vol_ok)) if not passed)
 
     # --- guidance: the one-line expert sentence ---
     d = "short" if short else "long"
@@ -1128,7 +1147,7 @@ def _build_side(report, price, df, names, fast, tuning: PaceTuning, all_reports,
         score=score, score_label=score_label, checks=checks,
         kind=geom.kind, guidance=guidance, trigger=geom.trigger,
         daily_atr_pct=round(atr_frac * 100, 1), atr_source=atr_src,
-        actionable=actionable,
+        actionable=actionable, vetoes=vetoes,
     )
 
 

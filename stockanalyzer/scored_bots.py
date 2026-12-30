@@ -158,10 +158,11 @@ def live_verdict(base: str, ticker: str, reports, user_id: str, decided) -> Verd
 
 def replay_verdicts(bar, ticker: str, i5, i30, daily: dict, legs: dict | None, ref=None) -> tuple:
     """Every twin's verdict (weak ones too) at a replay bar where its original fired."""
+    from .analysis.asof import decision_at
     from .data.schema import Timeframe
-    fired = {"bot-gap-mgd": bar.t + sectors.BAR} if bar.bots.orb.fired else {}
+    fired = {"bot-gap-mgd": decision_at(bar.t)} if bar.bots.orb.fired else {}
     # a resting order filled inside this bar: only what was known at its start counts
-    fired |= {d.variant: bar.t if d.filled_intrabar else bar.t + sectors.BAR
+    fired |= {d.variant: bar.t if d.filled_intrabar else decision_at(bar.t)
               for d in bar.bots.fired_setups}
     out = []
     for base, decided in fired.items():

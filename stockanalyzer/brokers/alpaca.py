@@ -145,11 +145,12 @@ class AlpacaBroker:
         out = []
         for o in orders:
             for st, raw in self._flat_raw(o):
-                if st.filled_qty and st.avg_fill_price is not None:
+                # Alpaca reports an order's fills as one growing total: count it once it is final.
+                if st.filled_qty and st.avg_fill_price is not None and not st.state.is_open:
                     ts = getattr(raw, "filled_at", None)
                     out.append(Fill(client_order_id=st.client_order_id, symbol=st.symbol,
                                     side=st.side, qty=st.filled_qty, price=st.avg_fill_price,
-                                    commission=0.0, execution_id=str(getattr(raw, "id", "") or ""),
+                                    commission=None, execution_id=str(getattr(raw, "id", "") or ""),
                                     ts=ts.timestamp() if ts else float(since_ts)))
         return out
 

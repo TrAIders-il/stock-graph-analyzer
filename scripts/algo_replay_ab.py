@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 import json
 import os
 import pickle
@@ -254,7 +255,8 @@ def _setup_trades(tree_setups, hist, i, ticker, timeframe) -> list[dict]:
                     "stop": t["stop"], "target": t["target"], "raw_exit": raw_exit,
                     "managed": bool(getattr(setups.SETUPS[t["setup"]], "MANAGED", False)),
                     "stake": stake, "shares": round(stake / t["entry"], 4),
-                    "fee_usd": harness.costs.ACCOUNT_FEE})
+                    "fee_usd": getattr(harness.costs, "round_trip_fee",
+                                       lambda qty: harness.costs.ACCOUNT_FEE)(round(stake / t["entry"], 4))})
     return out
 
 
@@ -286,18 +288,23 @@ def worker(tree: Path, hist_dir: Path, out: Path, start: str | None, end: str | 
     # Market context for setups that read it (QQQ, from the same fetch folder) and the
     # instrument's side of it. An older tree's code just ignores both keys.
     mk = hist_dir / f"{MARKET}.pkl"
-    if mk.exists() and ticker != MARKET:
+    if mk.exists():
         hist["market_i5"] = pickle.loads(mk.read_bytes())["i5"]
-    names_file = hist_dir / "fund-names.json"
+    names_file = hist_dir / "fund-links.json"
     exposure = "unclassified"
     underlying_bytes = b""
     if names_file.exists():
-        names = json.loads(names_file.read_text(encoding="utf-8")).get(ticker) or []
-        from stockanalyzer.etf_links import detect
-        link = detect(ticker, lambda _: names)
+        record = json.loads(names_file.read_text(encoding="utf-8")).get(ticker)
+        if record is None and not load_only:
+            raise ValueError(f"missing classification for {ticker}")
+        names = (record or {}).get("names", [])
+        from stockanalyzer.etf_links import EtfLink
+        link = EtfLink(**record["link"]) if record and record["link"] else None
         words = {"short", "inverse", "bear"}
         hist["market_sign"] = -1 if any(
             words & set(str(n).lower().replace("-", " ").split()) for n in names) else 1
+        if record:
+            exposure = record["kind"]
         if link:
             exposure = f"{link.leverage:+g}x {link.underlying}"
             hist["market_sign"] = link.sign
@@ -319,6 +326,8 @@ def worker(tree: Path, hist_dir: Path, out: Path, start: str | None, end: str | 
     spec = importlib.util.spec_from_file_location("driver_schedule", path)
     schedule = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(schedule)
+    if not names_file.exists():
+        raise ValueError("missing frozen fund classifications")
     expected = schedule.validate_window(hist, start, end)
     picked = ({p["day"] for p in json.loads(picks_file.read_text(encoding="utf-8"))}
               if max_days else None)
@@ -362,11 +371,14 @@ def worker(tree: Path, hist_dir: Path, out: Path, start: str | None, end: str | 
                 row["parity"] = parity(row.pop("replayed_setups", []), setups_today)
             row.pop("replayed_setups", None)
             row["trades"] += setups_today
-            from stockanalyzer import costs
+            from stockanalyzer import traders
+            parents = getattr(traders, "BASED_ON", {})
             for trade in row["trades"]:
+                trade["parent"] = parents.get(trade["trader"])
                 trade["exposure"] = exposure
                 trade["native_r"] = trade["r"]
-                trade.update(economics.price_trade(trade, costs))
+                trade["fee_usd"] = economics.commission(trade["shares"])
+                trade.update(economics.price_trade(trade, economics))
         except Exception as exc:                  # one bad day must not sink the run
             row = {"ticker": ticker, "day": k, "trades": [], "signals": [],
                    "error": f"{type(exc).__name__}: {exc}"}
@@ -382,22 +394,77 @@ def worker(tree: Path, hist_dir: Path, out: Path, start: str | None, end: str | 
 
 
 def fetch_fund_names(tickers: list[str], hist_dir: Path) -> dict:
-    """{ticker: [fund names]} from yfinance, cached beside the bars: data, like the
-    bars, that both trees read the same way. A stock or a failed lookup is []."""
+    """Cache confirmed instrument types and names alongside the bars."""
     path = hist_dir / "fund-names.json"
     names = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if any(not isinstance(x, dict) for x in names.values()):
+        names = {}  # old empty arrays could be failed lookups
     missing = [t for t in tickers if t not in names]
     if missing:
         import yfinance as yf
         for t in missing:
             try:
                 info = yf.Ticker(t).info or {}
-                names[t] = ([n for n in (info.get("longName"), info.get("shortName")) if n]
-                            if str(info.get("quoteType", "")).upper() == "ETF" else [])
+                kind = str(info.get("quoteType", "")).upper()
+                labels = [n for n in (info.get("longName"), info.get("shortName")) if n]
+                if kind not in ("ETF", "EQUITY") or (kind == "ETF" and not labels):
+                    raise ValueError(f"unclassified instrument {t}")
+                names[t] = {"kind": kind, "names": labels if kind == "ETF" else []}
             except Exception as exc:
                 raise ValueError(f"fund metadata unavailable for {t}") from exc
         path.write_text(json.dumps(names, indent=1), encoding="utf-8")
     return names
+
+
+def freeze_links(tickers, hist, owner=None):
+    """One mapping for the instrument, signal reference and account checks."""
+    from stockanalyzer import etf_links
+    import re
+    overrides = {link.etf: link for link in etf_links.load(user_id=owner)} if owner else {}
+    names = fetch_fund_names([t for t in tickers if t not in overrides], hist)
+    result = {}
+    for t in tickers:
+        record = names.get(t) if t not in overrides else {"kind": "ETF", "names": []}
+        if not record or record.get("kind") not in ("ETF", "EQUITY"):
+            raise ValueError(f"unclassified instrument {t}")
+        labels = record["names"]
+        link = overrides.get(t) or etf_links.detect(t, lambda _: labels)
+        if not link and record["kind"] == "ETF" and (
+                not labels or any(re.search(r"\b(inverse|short|bear|bull|leveraged|ultra\w*|[1-9]x)\b",
+                                            label, re.I) for label in labels)):
+            raise ValueError(f"unresolved leveraged fund {t}")
+        if link and (not link.leverage or not math.isfinite(link.leverage)
+                     or link.underlying == t or not re.fullmatch(r"[A-Z0-9.\-]+", link.underlying)):
+            raise ValueError(f"invalid reference for {t}")
+        result[t] = {**record, "link": asdict(link) if link else None}
+    return result
+
+
+def shared_account(rows, links, cash, monthly_data=None):
+    from stockanalyzer.etf_links import related_held
+    trades = []
+    for row in rows:
+        for t in row["trades"]:
+            end = t["out"] or t.get("held_until")
+            if not end or not t.get("in") or t["in"] > end:
+                raise ValueError("missing or invalid order timing")
+            trades.append({**t, "ticker": row["ticker"], "in_ts": (row["day"], t["in"]),
+                           "out_ts": (row["day"], end), "stake": t["shares"] * t["entry"]})
+    economics.allocate(trades, links, cash, related_held)
+    accepted = [t for t in trades if not t["refused"]]
+    days = {row["day"]: 0.0 for row in rows}
+    for t in accepted:
+        days[t["in_ts"][0]] += t["net_usd"]
+    equity = peak = drawdown = 0.0
+    for day in sorted(days):
+        equity += days[day]
+        peak = max(peak, equity)
+        drawdown = max(drawdown, peak - equity)
+    months = sorted({day[:7] for day in days})
+    data_cost = None if monthly_data is None else len(months) * monthly_data
+    return {"cash": cash, "net_usd": equity, "drawdown": drawdown, "by_day": days,
+            "data_cost_usd": data_cost, "net_after_data_usd": None if data_cost is None else equity - data_cost,
+            "accepted": len(accepted), "refused": len(trades) - len(accepted)}
 
 
 def portfolio_worker(tree: Path, rows_file: Path, names_file: Path, out: Path) -> None:
@@ -415,8 +482,9 @@ def portfolio_worker(tree: Path, rows_file: Path, names_file: Path, out: Path) -
     except (ImportError, AttributeError):
         out.write_text(json.dumps({"rows": rows, "applied": False}), encoding="utf-8")
         return
-    links = [lk for lk in (etf_links.detect(t, lambda _t, t=t: names.get(t)) for t in names)
-             if lk]
+    links = [lk for lk in (etf_links.EtfLink(**v["link"]) if isinstance(v, dict) and v["link"]
+                           else etf_links.detect(t, lambda _: v) if isinstance(v, list) else None
+                           for t, v in names.items()) if lk]
     by_day = defaultdict(list)
     for r in rows:
         for t in r.get("trades") or []:
@@ -483,7 +551,7 @@ def per_bot(rows: dict) -> dict:
     common cost basis (r_cost, n_cost) and the account view (gross_pcts, drag_pcts)}."""
     costs = _costs()
     c = defaultdict(lambda: {"n": 0, "r": 0.0, "wins": 0, "days": set(), "family": "",
-                             "r_cost": 0.0, "n_cost": 0, "gross_pcts": [], "drag_pcts": []})
+                             "r_cost": 0.0, "n_cost": 0, "gross_pcts": [], "drag_pcts": [], "prices": []})
     for (tk, day), r in rows.items():
         for t in r.get("trades") or []:
             b = c[t["trader"]]
@@ -496,6 +564,7 @@ def per_bot(rows: dict) -> dict:
             if rc is not None:
                 b["r_cost"] += rc
                 b["n_cost"] += 1
+                b["prices"].append(t["entry"])
                 b["gross_pcts"].append(gp)
                 b["drag_pcts"].append(costs.drag_pct(t["entry"]))
     out = {}
@@ -505,7 +574,8 @@ def per_bot(rows: dict) -> dict:
                     "win_pct": round(b["wins"] / b["n"] * 100, 1) if b["n"] else None,
                     "avg_r": round(b["r"] / b["n"], 3) if b["n"] else None,
                     "r_cost": round(b["r_cost"], 2), "n_cost": b["n_cost"],
-                    "gross_pcts": [round(x, 4) for x in b["gross_pcts"]],
+                    "prices": b["prices"],
+                    "gross_pcts": b["gross_pcts"],
                     "drag_pcts": [round(x, 4) for x in b["drag_pcts"]]}
     return out
 
@@ -800,7 +870,7 @@ def paired_stats(pairs: list[tuple[str, float, bool]]) -> dict:
 
 
 def paired_exits(rows: dict, added, existing) -> list[dict]:
-    """Each added variant against its declared or only possible exact control
+    """Each added variant against its declared exact control
     (same ticker, day, setup, entry clock, entry and stop): Δ = added R − control R."""
     keyed: dict = defaultdict(dict)
     for (tk, day), r in rows.items():
@@ -814,10 +884,9 @@ def paired_exits(rows: dict, added, existing) -> list[dict]:
                          if c != v and c in existing)
         if not shared:
             continue
-        # Never pick a control by overlap after observing the test. Require a
-        # declared parent or a unique exact control in legacy comparisons.
+        # Controls must be declared before observing the test.
         parents = {tr[v]["parent"] for tr in keyed.values() if v in tr and tr[v].get("parent")}
-        candidates = parents or set(shared)
+        candidates = parents
         if len(candidates) != 1 or not candidates.issubset(shared):
             continue
         ctrl = next(iter(candidates))
@@ -861,7 +930,7 @@ def render_costs(pa: dict, pb: dict) -> list[str]:
     """Two report-only tables: every bot and setup on one cost basis (R), and what the
     average trade leaves on a fixed stake after drag and the fixed fee (account view)."""
     costs = _costs()
-    zero = {"r_cost": 0.0, "n_cost": 0, "gross_pcts": [], "drag_pcts": [], "family": ""}
+    zero = {"r_cost": 0.0, "n_cost": 0, "gross_pcts": [], "drag_pcts": [], "prices": [], "family": ""}
     bots = sorted(set(pa) | set(pb), key=lambda b: ((pa.get(b) or pb.get(b))["family"], b))
     out = ["## Economics cross-check", "",
            f"Round trip = max(${costs.PER_SHARE:.2f}/share, {costs.BPS:g} bps of price), "
@@ -876,7 +945,7 @@ def render_costs(pa: dict, pb: dict) -> list[str]:
     sb, sc = (round(sum(p[b]["r_cost"] for b in p), 2) for p in (pa, pb))
     out.append(f"| **Whole book** | | **{sb:+.2f} → {sc:+.2f}** | **{sc - sb:+.2f}** |")
     stakes = costs.ACCOUNT_STAKES
-    out += ["", f"### Account view (change side): ${costs.ACCOUNT_FEE:.0f} round-trip fee "
+    out += ["", f"### Account view (change side): ${costs.ACCOUNT_FEE:.0f} minimum round-trip fee "
             "and the drag above, on a fixed stake", "",
             "| Bot / setup | Trades | Avg gross % | Avg drag % | " + " | ".join(f"${s:.0f} net/trade"
                                                          for s in stakes)
@@ -884,7 +953,7 @@ def render_costs(pa: dict, pb: dict) -> list[str]:
             "|---|---|---|---|" + "---|" * len(stakes) + "---|"]
     for bot in bots:
         b = pb.get(bot) or zero
-        v = costs.account_view(zip(b["gross_pcts"], b["drag_pcts"]))
+        v = costs.account_view(zip(b["gross_pcts"], b["drag_pcts"]), prices=b.get("prices"))
         if not v["n"]:
             continue
         be = v["breakeven_stake"]
@@ -1063,6 +1132,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tickers", nargs="*", help="override the mode's tickers")
+    ap.add_argument("--monthly-data-usd", type=float, help="subscription per calendar month touched")
+    ap.add_argument("--cash", type=float, default=10000.0)
+    ap.add_argument("--owner", help="load this owner’s stored ETF links for both trees")
     ap.add_argument("--base", help="base ref (required unless --worker)")
     ap.add_argument("--change", help="change ref (default: this working tree)")
     ap.add_argument("--mode", choices=sorted(MODES), default="fast")
@@ -1144,7 +1216,9 @@ def main(argv=None) -> int:
                 print(f"[replay-ab] {MARKET} unavailable ({exc})", file=sys.stderr)
         if not (hist / f"{MARKET}.pkl").exists():
             raise ValueError("missing market reference")
-        names = fetch_fund_names(tickers, hist)
+        _costs()
+        manifest = freeze_links(tickers, hist, a.owner)
+        (hist / "fund-links.json").write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
         if not start:
             # One independent reference calendar for both sides and all symbols.
             _costs()
@@ -1154,9 +1228,9 @@ def main(argv=None) -> int:
                 for tk in tickers:
                     run(root, tk, None, load_only=True)
         _costs()
-        from stockanalyzer.etf_links import detect
+        from stockanalyzer.etf_links import EtfLink
         for tk in tickers:
-            link = detect(tk, lambda name: names.get(name))
+            link = EtfLink(**manifest[tk]["link"]) if manifest[tk]["link"] else None
             if link and not (hist / f"{link.underlying}.pkl").exists():
                 run(root, link.underlying, None, load_only=True)
         jobs = [(side, tree, tk) for tk in tickers
@@ -1179,7 +1253,7 @@ def main(argv=None) -> int:
             rows_in, rows_out = scratch / f"{side}-rows.json", scratch / f"{side}-linked.json"
             rows_in.write_text(json.dumps(raw, default=str), encoding="utf-8")
             proc = subprocess.run([sys.executable, "-I", str(me), "--tree", str(tree),
-                                   "--portfolio", str(rows_in), str(hist / "fund-names.json"),
+                                   "--portfolio", str(rows_in), str(hist / "fund-links.json"),
                                    "--out", str(rows_out)], capture_output=True, text=True)
             if proc.returncode:
                 raise RuntimeError(f"{side} portfolio step: {proc.stderr[-1500:]}")
@@ -1212,13 +1286,21 @@ def main(argv=None) -> int:
         raw_rows: dict = {}
         cmp_ = compare(collect("base", base_tree), collect("change", change_tree),
                        raw_change=raw_rows.get("change"))
+        if not math.isfinite(a.cash) or a.cash <= 0:
+            raise ValueError("invalid account capital")
+        links = [EtfLink(**m["link"]) for m in manifest.values() if m["link"]]
+        if a.monthly_data_usd is not None and not 0 <= a.monthly_data_usd < math.inf:
+            raise ValueError("invalid data subscription")
+        account = {side: shared_account(rows.values(), links, a.cash, a.monthly_data_usd)
+                   for side, rows in raw_rows.items()}
+        independent = economics.evidence(raw_rows["base"], raw_rows["change"])
         days = sorted({d for _, d in cmp_["keys"]})
         if not days or {tk for tk, d in cmp_["keys"]} != set(tickers) or not replayed:
             raise ValueError("no comparable days for one or more requested tickers")
         ctx = {"base": a.base,
                "change": a.change or (_git("branch", "--show-current", cwd=root) or "working tree"),
                "mode": a.mode if not a.tickers else "custom", "tickers": tickers,
-               "fetched": hist.name,
+               "fetched": hist.name, "fund_links": manifest, "owner_links": bool(a.owner),
                "start": start or (days[0] if days else "?"), "end": days[-1] if days else end,
                "wall": round(time.time() - t0), "cache_hits": hits, "portfolio": portfolio,
                "parity": (f"{parity_checked} replayed ticker-days, "
@@ -1230,10 +1312,19 @@ def main(argv=None) -> int:
                             f"setups on all {cmp_['days']}")}
         from stockanalyzer import setup_bots, replay as controlled, scored_bots
         roster = (set(setup_bots.bot_names()) | {b.name for b in scored_bots.BOTS}
+                  | {cfg.name for mod in controlled.SETUPS.values() for cfg in mod.VARIANTS}
                   | {c.name for c in controlled.reversal.REVERSAL_VARIANTS}
                   | {name for name, _ in controlled.GAP_BOTS})
         unobserved = sorted(roster - set(cmp_["economics"]))
         report = render(cmp_, ctx)
+        report += "\n\n" + "\n".join(economics.table(independent, "Independent strategies"))
+        report += "\n\n## Shared simulated account\n"
+        for side, view in account.items():
+            report += (f"\n{side} · ${a.cash:,.2f} starting cash · {view['accepted']} fills · "
+                       f"{view['refused']} refused · ${view['net_usd']:+.2f} net · "
+                       f"${view['drawdown']:.2f} closing drawdown\n")
+            if view["data_cost_usd"] is not None:
+                report += f"After data subscription ${view['net_after_data_usd']:+.2f}\n"
         if unobserved:
             report += "\n\nNo observed fills on either side (inconclusive): " + ", ".join(unobserved)
 
@@ -1246,7 +1337,7 @@ def main(argv=None) -> int:
                  "changed_bots": cmp_["changed_bots"], "book": cmp_["book"],
                  "bots": cmp_["bots"], "diff_days": len(cmp_["diff_days"]),
                  "errors": len(cmp_["errors"]), "noise": cmp_["noise"],
-                 "exposures": cmp_["exposures"],
+                 "exposures": cmp_["exposures"], "account": account, "independent": independent,
                  "economics": cmp_["economics"], "signal_only": len(cmp_["signal_only"]),
                  "added": cmp_["added"], "paired": cmp_["paired"],
                  "report": report}, default=str),

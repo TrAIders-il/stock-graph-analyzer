@@ -1371,6 +1371,36 @@ price bots trade: fills only from a fresh quote after the signal, gapped stops a
 price, exits before entries, day trades sold at 15:55, one position per underlying, exchange
 holidays, and no fills or level reads from bars that were not finished. Full list and
 status: docs/bot-audit-64ef514/checkpoint.md. Why: earlier replays could buy at a price that
-had already gone by. Not measured yet: no history replay was run on this code. It worked if
-live fills match the replay's next-open fills on the same signals; judge the bots again only
-on trades opened after it ships, never against their older averages.
+had already gone by. It worked if live fills match the replay's next-open fills on the same
+signals; judge the bots again only on trades opened after it ships, never against their older
+averages.
+
+**What it did to the replay** (SNXX, SNDQ, NBIZ, 2026-10-27 to 12-23; docs/bot-audit-64ef514/attribution.md).
+The old code reported +$1,386 on 130 paper trades. Paying every cost leaves +$642. Fills that could
+have happened leave +$425 on 113 trades. The cost step is certain. The fill step (−$217) hangs on one
+SNXX trade on 2026-11-05 that was bought $1.92 under the first price available after its signal;
+without that date it is +$132. So do not read it as "the fixes hurt the bots". Too few dates to
+judge any bot, and the sessions were already known.
+
+**Same day, the rest of the fix plan** (docs/bot-audit-64ef514/fix-plan.md, status table).
+Decision inputs that changed again: the app takes no reversal entry outside the session, level
+fade can fire from 09:30 in the replay and harness as it does live, a quote without a time is
+refused, and a portfolio bot no longer stops at one missing bar. `SwingPlan.vetoes` names the GO
+gates a plan failed; it is information only.
+
+**`bot-70` can never trade.** A plan is actionable only when it is GO or waits for a breakout, and
+`bot-70` wants an actionable plan that is neither. Its empty record says nothing about score 70.
+
+**Five shadows, frozen today** (`algolab/shadows.py`; they trade nothing):
+
+| Shadow | Parent | The one changed rule |
+|---|---|---|
+| `shadow-gap-clock-volume` | `bot-gap-mgd` | Break volume against the same clock time of the last 20 sessions |
+| `shadow-rev-trend-regular` | `rev-trend-confirm` | Day card from regular-session bars only |
+| `shadow-rev-strong-regular` | `rev-strong-touch` | Day card from regular-session bars only |
+| `shadow-rev-strong-volstop` | `rev-strong-touch` | Volatility stop, without the other rules of `rev-strong-vol` |
+| `shadow-swing-near-miss` | `bot-70` | Score 70+ and stopped only by soft gates |
+
+**How we'll know:** sessions from 2026-12-29 on only. Read a shadow after 30 dates on which it and
+its parent differ, not before, and judge the five as one family (Holm), because the best of five
+looks good by chance. A shadow that wins becomes a new bot in its own `[ALGO]` change.

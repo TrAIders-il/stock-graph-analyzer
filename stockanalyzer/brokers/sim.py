@@ -38,7 +38,7 @@ class _Order:
 class SimBroker:
     cash: float = 1000.0
     mode: Mode = "paper"
-    commission_per_order: float = 0.0
+    commission_per_order: float | None = None
     clock: object = time.time
     name: str = "sim"
     _prices: dict[str, float] = field(default_factory=dict)
@@ -46,6 +46,10 @@ class SimBroker:
     _fills: list[Fill] = field(default_factory=list)
     _positions: dict[str, tuple[int, float]] = field(default_factory=dict)
     _seq: int = 0
+
+    def _fee(self, qty):
+        from ..costs import order_fee
+        return order_fee(qty) if self.commission_per_order is None else self.commission_per_order
 
     # ---- market ----------------------------------------------------------
     def set_price(self, symbol: str, price: float) -> list[Fill]:
@@ -164,8 +168,8 @@ class SimBroker:
                 raise OrderRejected(f"sell {req.qty} {req.symbol} but only {held} held")
             return
         px = req.limit_price or req.stop_price or self._prices.get(req.symbol)
-        cost = req.qty * float(px) + self.commission_per_order
-        reserved = sum((o.req.qty - o.filled_qty) * o.req.limit_price + self.commission_per_order
+        cost = req.qty * float(px) + self._fee(req.qty)
+        reserved = sum((o.req.qty - o.filled_qty) * o.req.limit_price + self._fee(o.req.qty)
                        for o in self._orders.values() if o.state.is_open and
                        o.req.side == "buy" and o.req.limit_price)
         if cost + reserved > self.cash + 1e-9:
@@ -192,18 +196,18 @@ class SimBroker:
         r = o.req
         qty, avg = self._positions.get(r.symbol, (0, 0.0))
         if r.side == "buy":
-            self.cash -= r.qty * price + self.commission_per_order
+            self.cash -= r.qty * price + self._fee(r.qty)
             new_qty = qty + r.qty
             avg = (qty * avg + r.qty * price) / new_qty
         else:
-            self.cash += r.qty * price - self.commission_per_order
+            self.cash += r.qty * price - self._fee(r.qty)
             new_qty = qty - r.qty
             if new_qty == 0:
                 avg = 0.0
         self._positions[r.symbol] = (new_qty, avg)
         o.state, o.filled_qty, o.avg_fill_price = OrderState.FILLED, r.qty, price
         self._fills.append(Fill(client_order_id=r.client_order_id, symbol=r.symbol, side=r.side,
-                                qty=r.qty, price=price, commission=self.commission_per_order,
+                                qty=r.qty, price=price, commission=self._fee(r.qty),
                                 ts=float(self.clock()), execution_id=r.client_order_id))
         for other in self._orders.values():
             if other.parent == r.client_order_id:              # entry filled → arm the legs

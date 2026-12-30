@@ -320,7 +320,7 @@ def _exit_rows(fixed, runner):
     out = {}
     for d in fixed:
         t = dict(_trade(trader="xfade-dbl-bottom", family="setups", r=fixed[d]), stop=99.0)
-        u = dict(_trade(trader="xfade-run", family="setups", r=runner[d]), stop=99.0)
+        u = dict(_trade(trader="xfade-run", family="setups", r=runner[d]), stop=99.0, parent="xfade-dbl-bottom")
         out[("A", d)] = _day("A", d, [t, u])
     return out
 

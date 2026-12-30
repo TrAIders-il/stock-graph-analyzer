@@ -144,10 +144,16 @@ class ReplayBar:
     snapshot: dict                      # ready to hand to open_position
     bots: BotVerdicts
     scored: tuple = ()                  # scored_bots.Verdict per twin whose original fired
+    vetoes: tuple[str, ...] = ()        # the GO gates the swing plan failed (SwingPlan.vetoes)
 
     @property
     def clock(self) -> str:
         return self.t.strftime("%H:%M")
+
+    @property
+    def decision_at(self) -> pd.Timestamp:
+        """When this bar's decision may first trade: its end, not its printed start."""
+        return asof.decision_at(self.t)
 
 
 @dataclass(frozen=True)
@@ -167,6 +173,22 @@ class ReplaySession:
 
     def bar_at(self, i: int) -> ReplayBar:
         return self.bars[max(0, min(i, self.last))]
+
+    @property
+    def complete(self) -> bool:
+        """Does the data reach the last regular bar? Otherwise an open exit is unknown."""
+        return bool(self.bars) and self.bars[-1].clock >= min(REPLAY_END, last_bar_clock(self.day))
+
+    @property
+    def missing_bars(self) -> tuple[str, ...]:
+        """Clocks of the five-minute slots between the open and the last bar that never
+        printed: a halt, a thin tape or a data gap. No order fills in one of them."""
+        have = self.session_full.index
+        if not len(have):
+            return ()
+        first = have[0].normalize() + pd.Timedelta(hours=9, minutes=30)
+        gone = pd.date_range(first, have[-1], freq=asof.BAR).difference(have)
+        return tuple(gone.strftime("%H:%M"))
 
 
 # --------------------------------------------------------------------------- #
@@ -341,16 +363,23 @@ def armed_swing_bots(bar: "ReplayBar") -> tuple[str, ...]:
     return tuple(name for name, fires in SWING_BOTS if fires(bar))
 
 
-def judge_intraday(rest, entry, stop, target, rr_floor) -> tuple[str, float]:
-    """Stop-first conservative judging over the remaining bars; EOD close otherwise."""
+def judge_intraday(rest, entry, stop, target, rr_floor, target_first=False) -> tuple[str, float]:
+    """Stop-first conservative judging over the remaining bars; EOD close otherwise.
+
+    A five-minute bar that holds both the stop and the target does not say which traded
+    first. The booked answer is the stop. ``target_first`` gives the optimistic bound, so a
+    report can show how much of a result rests on that assumption."""
     for stamp, row in rest.iterrows():
+        if "volume" in row and not 0 < row["volume"] < float("inf"):
+            raise ValueError("no executable liquidity")
         opening = float(row.get("open", entry))
         if opening >= target:
             return "target", (target - entry) / (entry - stop)
         if isinstance(stamp, pd.Timestamp) and stamp.strftime("%H:%M") == last_bar_clock(stamp):
             px = min(opening, stop) if opening <= stop else opening
             return ("stop" if opening <= stop else "eod"), (px - entry) / (entry - stop)
-        if float(row["low"]) <= stop:
+        if float(row["low"]) <= stop and not (
+                target_first and opening > stop and float(row["high"]) >= target):
             return "stop", (min(stop, opening) - entry) / (entry - stop)
         if float(row["high"]) >= target:
             return "target", (target - entry) / (entry - stop)
@@ -363,12 +392,16 @@ def judge_intraday(rest, entry, stop, target, rr_floor) -> tuple[str, float]:
 # --------------------------------------------------------------------------- #
 # Precompute — the whole day's decisions, once.
 # --------------------------------------------------------------------------- #
-def _eval_bar(i, t, row, reports, orange, prev_close, plan=None) -> ReplayBar | None:
+def _eval_bar(i, t, row, reports, orange, prev_close, plan=None, when=None) -> ReplayBar | None:
     """Freeze one bar's complete decision. Everything it reads is as-of ``t``.
 
+    Entry windows and cutoffs are read at ``when``, the moment of the decision: the bar's
+    end, or the clock itself in live mode. A window that ends at 11:30 therefore refuses
+    the bar printed 11:30, whose close is only known at 11:35, as the live worker does.
     ``plan`` lets live mode pass the exact plan its bots acted on (user pace +
     sentiment) instead of replay's FAST, sentiment-free one."""
     price = float(row["close"])
+    when = when or asof.decision_at(t)
     if plan is None:
         dec = asof.decision_rep(reports)
         if dec is None:
@@ -382,9 +415,11 @@ def _eval_bar(i, t, row, reports, orange, prev_close, plan=None) -> ReplayBar | 
     d1 = reports.get(Timeframe.D1)
     idf = d1.df if d1 is not None else None
     card = build_day_card(reports, price)
-    gap = orb.gap_and_go_signal(orange if t.strftime("%H:%M") >= "09:45" else None, idf, price, t)
+    # The range itself is unknown until its third bar has ended.
+    gap = orb.gap_and_go_signal(orange if when.strftime("%H:%M") >= "09:45" else None,
+                                idf, price, when)
     trend = asof.higher_trend(reports)
-    revs = tuple(reversal.reversal_signal(card, idf, price, trend, prev_close, t, cfg)
+    revs = tuple(reversal.reversal_signal(card, idf, price, trend, prev_close, when, cfg)
                  for cfg in reversal.REVERSAL_VARIANTS)
     earned, denom, lost = score_breakdown(plan)
 
@@ -401,6 +436,7 @@ def _eval_bar(i, t, row, reports, orange, prev_close, plan=None) -> ReplayBar | 
         light=plan.light, horizon=plan.horizon,
         earned=earned, denom=denom, lost=tuple(lost),
         snapshot=snapshot.plan_snapshot(plan, reports),
+        vetoes=tuple(getattr(plan, "vetoes", ())),
         bots=BotVerdicts(orb=gap, reversals=revs, swing_go=bool(plan.go),
                          swing_block=("" if plan.go else swing_block(plan)),
                          contradiction=contradiction(plan)),
@@ -418,7 +454,8 @@ def live_bar(reports, price, now, orange: dict | None, prev_close, plan) -> Repl
            "low": min(float(last["low"]), price), "close": price,
            "volume": last["volume"]}
     rng = orb.OpeningRange(**orange) if orange else None
-    return _eval_bar(0, pd.Timestamp(now), row, reports, rng, prev_close, plan=plan)
+    now = pd.Timestamp(now)
+    return _eval_bar(0, now, row, reports, rng, prev_close, plan=plan, when=now)
 
 
 def _setup_reads(i5, daily_y1, day, prev_close, sess_full, bars: list,
@@ -428,6 +465,7 @@ def _setup_reads(i5, daily_y1, day, prev_close, sess_full, bars: list,
     pre-market, daily bars before today, the market proxy), so a replayed setup trade
     matches the harness's. Live bots build the same context from the radar's frames
     in ``stockanalyzer.setup_bots``."""
+    from .setups.base import in_opening_freeze, no
     from .setups.harness import history_before, market_day, ref_day, valid_prefix
     if not SETUPS or not bars:
         return bars
@@ -456,19 +494,23 @@ def _setup_reads(i5, daily_y1, day, prev_close, sess_full, bars: list,
                            history=history,
                            market=None if mkt is None else mkt[mkt.index <= b.t],
                            market_sign=market_sign)
-        reads = tuple(m.signal(ctx, cfg) for m, cfg in variants)
+        reads = tuple(no(cfg, m.NAME, "opening range: this setup waits for 09:45")
+                      if in_opening_freeze(m, ctx.decision_at) else m.signal(ctx, cfg)
+                      for m, cfg in variants)
         out.append(replace(b, bots=replace(b.bots, setups=reads)))
     return out
 
 
 def precompute_day(i5, i30, daily, day, prev_close, ticker: str = "",
                    progress=None, market_i5=None, market_sign: int = 1,
-                   sector: dict | None = None, ref=None) -> ReplaySession:
+                   sector: dict | None = None, ref=None, observe=None) -> ReplaySession:
     """Walk 09:30 → 15:55 and freeze every bar's decision.
 
     ``progress`` is an optional ``callable(done, total)`` so a UI can show a bar;
     this is ~120 ms per bar (five ``analyze_timeframe`` calls), so a session takes
-    roughly ten seconds.
+    roughly ten seconds. ``observe`` is an optional ``callable(bar, reports, orange)``
+    given each bar with the as-of inputs it was decided on (``algolab/shadows.py``). It
+    can read them; what it returns is ignored.
     """
     day = pd.Timestamp(day).normalize()
     daily = daily_for_day(daily, day)
@@ -483,11 +525,14 @@ def precompute_day(i5, i30, daily, day, prev_close, ticker: str = "",
     total = len(window)
     for n, (t, row) in enumerate(window.iterrows()):
         reports = asof.asof_reports(i5, i30, daily, day, t)
-        if orange is None and t.strftime("%H:%M") >= "09:45":
-            orange = orb.opening_range(asof.asof_intraday(i5, t, days=2), prev_close, t)
+        if orange is None:
+            orange = orb.opening_range(asof.asof_intraday(i5, t, days=2), prev_close,
+                                       asof.decision_at(t))
         bar = _eval_bar(len(bars), t, row, reports, orange, prev_close)
         if bar is not None:
             bars.append(bar)
+            if observe is not None:
+                observe(bar, reports, orange)
         if progress is not None:
             progress(n + 1, total)
 
@@ -575,6 +620,8 @@ def _twin(bar: ReplayBar, base: str):
 def apply_bar(sess: ReplaySession, i: int, bots: dict, db: Path) -> list[dict]:
     """Use only prior signals at the open. Process gaps, then the candle, then manage."""
     fill = sess.bars[i]
+    if not 0 < fill.volume < float("inf"):
+        raise ValueError("no executable liquidity")
     tk, ts = sess.ticker, fill.epoch
     events = []
     with book(db) as owner:
@@ -687,6 +734,8 @@ def force_flat(sess: ReplaySession, db: Path, reason: str = "eod") -> list[dict]
     if not sess.bars:
         return []
     last = sess.bars[-1]
+    if not 0 < last.volume < float("inf"):
+        raise ValueError("no executable closing print")
     closed = []
     with book(db) as owner:
         for row in virtualbook.load(user_id=owner):
@@ -716,6 +765,17 @@ def trade_r(row: dict) -> float | None:
         from . import costs
         return costs.booked_pnl(row).net_r
     return round((float(exit_px) - float(entry)) / (float(entry) - float(init)), 2)
+
+
+def best_case_r(sess: ReplaySession, row: dict) -> float | None:
+    """Net R if the target had traded before the stop inside the bar that stopped ``row``;
+    None when that bar leaves no doubt. An optimistic bound, never a booked result."""
+    if row.get("close_reason") != "stop_hit" or not row.get("exit_price"):
+        return None
+    bar = next((b for b in sess.bars if b.epoch == row.get("closed_ts")), None)
+    if bar is None or bar.high < row["target"] or bar.open <= row["stop"]:
+        return None
+    return trade_r({**row, "exit_price": row["target"]})
 
 
 def excursions(sess: ReplaySession, row: dict, upto: int) -> tuple[float, float]:

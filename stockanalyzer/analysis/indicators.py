@@ -108,6 +108,22 @@ def relative_volume(df: pd.DataFrame, length: int = 20) -> float | None:
     return float(vol.iloc[-1] / avg)
 
 
+def relative_volume_at_clock(bars: pd.DataFrame, sessions: int = 14,
+                             min_sessions: int = 5) -> float | None:
+    """The last bar's volume ÷ the mean volume of the SAME clock slot in up to
+    ``sessions`` earlier days. ``relative_volume`` compares a bar with the bars just before
+    it, so it falls through every morning and counts thin pre-market prints as normal
+    volume. ``None`` with fewer than ``min_sessions`` earlier prints of the slot."""
+    if bars is None or not len(bars):
+        return None
+    last = bars.index[-1]
+    slot = bars["volume"][(bars.index.time == last.time()) & (bars.index.normalize() < last.normalize())]
+    slot = slot[slot > 0].tail(sessions)
+    if len(slot) < min_sessions:
+        return None
+    return float(bars["volume"].iloc[-1] / slot.mean())
+
+
 def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
     """Attach the standard indicator set used across the engine and charts."""
     out = df.copy()

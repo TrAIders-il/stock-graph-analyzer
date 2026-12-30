@@ -33,7 +33,6 @@ import time
 import pandas as pd
 
 from stockanalyzer import replay
-from stockanalyzer.data.market_session import last_bar_clock
 from stockanalyzer.db import sandbox
 
 _PKG = Path(__file__).resolve().parent
@@ -48,7 +47,7 @@ _ENGINE_SOURCES = ("analysis", "setups", "explain", "verdict", "replay.py", "str
 ALL_BOTS = {key: True for key in replay.BOT_KEYS}
 
 # Bump when DayResult's shape changes, so old cached payloads are recomputed.
-_RESULT_VERSION = 2
+_RESULT_VERSION = 3
 
 
 # --------------------------------------------------------------------------- #
@@ -80,6 +79,10 @@ class DayResult:
     clocks: tuple[str, ...] = ()               # the per-bar sparkline
     closes: tuple[float, ...] = ()
     complete: bool = True                      # False for a session still trading
+    missing_bars: tuple[str, ...] = ()         # 5-minute slots with no print (halt or gap)
+    unresolved: int = 0                        # positions whose exit the data never reached
+    ambiguous: int = 0                         # stopped in a bar that also held the target
+    best_net_r: float = 0.0                    # net_r if every such target came first
     error: str = ""
 
     @property
@@ -121,7 +124,7 @@ class DayResult:
     @classmethod
     def from_json(cls, text: str) -> "DayResult":
         raw = json.loads(text)
-        for k in ("families", "signals", "trades", "clocks", "closes"):
+        for k in ("families", "signals", "trades", "clocks", "closes", "missing_bars"):
             raw[k] = tuple(raw.get(k) or ())
         return cls(**raw)
 
@@ -154,7 +157,10 @@ def summarize(sess: replay.ReplaySession, db: Path) -> DayResult:
     for i in range(len(sess.bars)):
         replay.apply_bar(sess, i, ALL_BOTS, db)
         replay.apply_setups(sess, i, ALL_BOTS, db)
-    replay.force_flat(sess, db)
+    # Without the last bar the exit is unknown: keep the position open and count it. A
+    # price from the middle of the day would be an invented fill.
+    if sess.complete:
+        replay.force_flat(sess, db)
 
     signals, families, signal_bars = [], [], 0
     for bar in sess.bars:
@@ -168,12 +174,14 @@ def summarize(sess: replay.ReplaySession, db: Path) -> DayResult:
     clock_of = {b.epoch: b.clock for b in sess.bars}
     clock_of[sess.bars[-1].epoch + 300] = sess.bars[-1].clock
     card = replay.scorecard(sess, db)
-    trades, net_r = [], 0.0
+    trades, net_r, best_net_r = [], 0.0, 0.0
     for row in card["book"]:
         if row.get("close_reason") == "cancelled":
             continue
         r = replay.trade_r(row)
+        best = replay.best_case_r(sess, row)
         net_r += r or 0.0
+        best_net_r += (r if best is None else best) or 0.0
         trades.append({
             "trader": row["trader"],
             "setup": (row.get("snapshot") or {}).get("setup", "?"),
@@ -187,12 +195,11 @@ def summarize(sess: replay.ReplaySession, db: Path) -> DayResult:
             "gross_r": ((row["exit_price"] - row["entry"]) /
                         (row["entry"] - (row.get("init_stop") or row["stop"])))
                        if row.get("exit_price") else None,
-            "r": r, "pnl_pct": row.get("pnl_pct"), "pnl_usd": row.get("pnl_usd"),
+            "r": r, "best_r": best, "pnl_pct": row.get("pnl_pct"), "pnl_usd": row.get("pnl_usd"),
         })
     totals = card["stats"].get("totals") or {}
     reason, n_blocked, _ = replay.blocked_digest(sess)
     reg = sess.session_full
-    last = sess.bars[-1]
     return DayResult(
         ticker=sess.ticker, day=f"{sess.day:%Y-%m-%d}", bars=len(sess.bars),
         signal_bars=signal_bars,
@@ -210,7 +217,10 @@ def summarize(sess: replay.ReplaySession, db: Path) -> DayResult:
         block_reason=reason, block_bars=n_blocked,
         clocks=tuple(b.clock for b in sess.bars),
         closes=tuple(round(b.close, 4) for b in sess.bars),
-        complete=last.clock >= min(replay.REPLAY_END, last_bar_clock(sess.day)),
+        complete=sess.complete, missing_bars=sess.missing_bars,
+        unresolved=sum(t["exit"] is None for t in trades),
+        ambiguous=sum(t["best_r"] is not None for t in trades),
+        best_net_r=round(best_net_r, 2),
     )
 
 

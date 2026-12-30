@@ -29,7 +29,7 @@ from stockanalyzer.data.market_session import regular_bars, regular_slots
 from stockanalyzer.data.schema import Timeframe
 
 from . import SETUPS
-from .base import SetupContext, SetupDecision, executable
+from .base import SetupContext, SetupDecision, executable, in_opening_freeze
 
 SPREAD_PER_SHARE = 0.02     # round trip, the flat cost the book charges (store/manage)
 MIN_SESSION_BARS = 60       # of 78; fewer = an illiquid tape, skipped
@@ -140,15 +140,17 @@ def inverse_sign(names) -> int:
 
 
 def judge(dec: SetupDecision, sess: pd.DataFrame, j: int,
-          spread: float | None = None) -> dict:
+          spread: float | None = None, target_first: bool = False) -> dict:
     """Outcome of a decision that fired on bar ``j`` of ``sess``, in R, and the clock
-    of the bar it exits on (``exit_t``; None while still open)."""
+    of the bar it exits on (``exit_t``; None while still open). ``target_first`` gives the
+    optimistic bound of a bar that holds both the stop and the target."""
     if dec.filled_intrabar and float(sess["low"].iloc[j]) <= dec.stop:
         status, r = "stop", -1.0                # resting order filled, same bar stopped
         exit_t = sess.index[j].strftime("%H:%M")
     else:
         rest = sess.iloc[j + 1:]
-        status, r = replay.judge_intraday(rest, dec.entry, dec.stop, dec.target, dec.rr)
+        status, r = replay.judge_intraday(rest, dec.entry, dec.stop, dec.target, dec.rr,
+                                          target_first)
         exit_t = _exit_time(rest, dec.stop, dec.target)
     cost = costs.net_r(dec.entry, dec.stop, r, drag=spread)
     return {"status": status, "gross_r": float(r), "net_r": cost,
@@ -201,20 +203,30 @@ def run_day(hist: dict, i: int, variants: list[tuple], spread: float | None = No
                               {"ref_session": ref[0][ref[0].index <= now],
                                "ref_daily": ref[1], "ref_leverage": ref[2]}))
         for mod, cfg in list(pending):
+            if in_opening_freeze(mod, ctx.decision_at):
+                continue
             dec = mod.signal(ctx, cfg)
             if not dec.fired or j + 1 >= len(sess):
                 continue
             k = j + 1
+            if "volume" in sess and not 0 < sess.volume.iloc[k] < float("inf"):
+                continue
             if sess.index[k] != now + pd.Timedelta(minutes=5):
                 continue
             dec = executable(dec, sess.open.iloc[k], sess.index[k])
             if dec and (not cost_gate or costs.entry_check(dec.entry, dec.stop, dec.target).ok):
                 # Judge from the execution open, including its full high/low.
-                outcome = (mod.judge_trade(dec, sess, k, cfg, spread)
-                           if hasattr(mod, "judge_trade") else judge(dec, sess, k - 1, spread))
+                def outcome_of(target_first=False):
+                    if hasattr(mod, "judge_trade"):
+                        return mod.judge_trade(dec, sess, k, cfg, spread, target_first)
+                    return judge(dec, sess, k - 1, spread, target_first)
+
+                outcome = outcome_of()
+                # A trade is booked stop-first. ``best_r`` is the same trade target-first.
+                outcome["best_r"] = outcome_of(target_first=True)["net_r"]
                 from ..data.market_session import last_bar_clock
                 if outcome["status"] == "eod" and outcome["exit_t"] != last_bar_clock(day):
-                    outcome.update(status="open", exit_t=None, gross_r=None, net_r=None)
+                    outcome.update(status="open", exit_t=None, gross_r=None, net_r=None, best_r=None)
                 if outcome["gross_r"] is not None:
                     outcome["raw_exit"] = dec.entry + outcome["gross_r"] * (dec.entry - dec.stop)
                 trades.append({"ticker": ticker, "day": day, "t": sess.index[k].strftime("%H:%M"),
@@ -256,6 +268,10 @@ def summarize(trades: pd.DataFrame) -> pd.DataFrame:
             "win_pct": round((g["net_r"] > 0).mean() * 100),
             "avg_gross": round(g["gross_r"].mean(), 2), "avg_net": round(g["net_r"].mean(), 2),
             "total_net": round(g["net_r"].sum(), 1),
+            # bars that held both the stop and the target: how many, and the average
+            # if the target had come first every time
+            "ambiguous": int((g["best_r"] > g["net_r"] + 1e-9).sum()),
+            "avg_best": round(g["best_r"].mean(), 2),
             "half1": round(g[g["day"] < mid]["net_r"].mean(), 2),
             "half2": round(g[g["day"] >= mid]["net_r"].mean(), 2),
             "no_best_day": round(rest["net_r"].mean(), 2) if len(rest) else np.nan,
@@ -366,9 +382,17 @@ def main(argv=None) -> None:
     print(f"{', '.join(histories)} · {a.days} sessions (offset {a.offset}) · trades "
           f"{first}..{last} · round-trip fee plus drag {a.spread if a.spread is not None else 'modeled'}\n")
     pd.set_option("display.width", 200)
+    unresolved = trades["net_r"].isna()
+    if unresolved.any():
+        print(f"⚠ {int(unresolved.sum())} trade(s) have no exit in the data (outage or a session "
+              "still trading). They are counted here and left out of the table:")
+        print(trades[unresolved].groupby("variant").size().to_string(), "\n")
+        trades = trades[~unresolved]
     print(summarize(trades).to_string(index=False))
     print("\ndays = distinct dates (two legs of one pair on a date count once). "
-          "half1/half2 split the date range; no_best_day drops the best date.")
+          "half1/half2 split the date range; no_best_day drops the best date.\n"
+          "ambiguous = stopped in a bar that also held the target; avg_best books those "
+          "at the target (an upper bound, not a result).")
     if a.null:
         print(f"\nrandom-entry null ({a.null} reps; same ticker-day, risk % and R target):")
         for (setup, variant), g in trades.groupby(["setup", "variant"], sort=False):

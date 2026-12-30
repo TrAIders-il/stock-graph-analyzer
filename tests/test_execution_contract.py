@@ -48,22 +48,21 @@ def test_bad_geometry_before_booking(stop):
     assert not costs.entry_check(100, stop, 103).ok
 
 
-def test_partial_sale_and_reentry_reconcile_after_restart(tmp_path):
+def test_partial_sale_and_reentry_reconcile_after_restart(book_db):
     a = Fill("a", "ABC", "buy", 10, 100, 2, 1, "one")
     b = Fill("b", "ABC", "sell", 4, 96, 1, 2, "two")
     c = Fill("c", "ABC", "buy", 1, 95, .5, 3, "three")
-    path = tmp_path / "journal.db"
-    with ledger.account_lock(path) as db:
-        ledger.reconcile(db, "paper", [a], [Position("ABC", 10, 100)])
-    with ledger.account_lock(path) as db:
-        fills = ledger.reconcile(db, "paper", [c, b, b], [Position("ABC", 7, 99)])
+    with ledger.account_lock("paper") as book:
+        ledger.reconcile(book, [a], [Position("ABC", 10, 100)])
+    with ledger.account_lock("paper") as book:
+        fills = ledger.reconcile(book, [c, b, b], [Position("ABC", 7, 99)])
         assert router.realized_today(fills, since=2) == pytest.approx(-17.8)
-        ledger.reserve(db, "paper", "new")
-    with ledger.account_lock(path) as db:
+        ledger.reserve(book, "new")
+    with ledger.account_lock("paper") as book:
         with pytest.raises(ValueError, match="unconfirmed"):
-            ledger.reserve(db, "paper", "next")
+            ledger.reserve(book, "next")
         with pytest.raises(ValueError, match="disagree"):
-            ledger.reconcile(db, "paper", [], [])
+            ledger.reconcile(book, [], [])
 
 
 def test_missing_fund_reference_and_late_quotes_are_ineligible():

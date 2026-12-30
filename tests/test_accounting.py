@@ -252,3 +252,74 @@ def test_the_fixed_stake_view_is_after_drag_and_fee():
     assert view["avg_gross_pct"] == pytest.approx(-.5) and view["avg_drag_pct"] == pytest.approx(.1)
     assert view["net"][1000.0] == pytest.approx((34 - 56) / 2)      # two $1,000 trades, booked
     assert costs.account_view([])["n"] == 0
+
+
+# --------------------------------------------------------------------------- what a row keeps
+def test_a_trade_keeps_everything_needed_to_price_it_again(owner):
+    from stockanalyzer.version import release
+    row = one(owner, buy(owner, trader="rev-strong-vol")["id"])
+    snap = row["snapshot"]
+    assert (snap["side"], snap["execution_version"], snap["costs_in_fill"]) == ("long", 2, False)
+    assert snap["fee_schedule"] == {"per_order": 2.5, "round_trip": 5.0}
+    assert snap["based_on"] == "rev-strong-touch" and row["release"] == release()
+    assert row["init_stop"] == snap["initial_stop"] == 95 and row["cohort_id"]
+    assert row["shares"] * row["entry"] == pytest.approx(row["stake"], abs=0.01)
+    assert one(owner, buy(owner, ticker="DEF")["id"])["snapshot"]["based_on"] is None
+    old = one(owner, older(owner, fee=0)["id"])
+    assert "fee_schedule" not in old["snapshot"]                    # nothing is invented for it
+
+
+@pytest.mark.parametrize("stake", [1000.0, 2000.0])
+def test_a_double_stake_doubles_everything_but_the_fee(owner, stake):
+    buy(owner, stake=stake)
+    [sold] = virtualbook.mark("ABC", 110.0, et(MON, "11:00"), user_id=owner)
+    pnl = costs.booked_pnl(sold)
+    k = stake / 1000
+    assert (pnl.gross_usd, pnl.fee_usd, pnl.drag_usd) == (100 * k, 5, k)
+    assert sold["pnl_usd"] == 99 * k - 5
+    assert pnl.net_r == pytest.approx((99 * k - 5) / (50 * k))
+
+
+def test_r_and_dollars_always_agree_on_the_sign(owner):
+    """Around the point where the costs eat the move, where rounding could flip one of them."""
+    for n, price in enumerate([*(100.40 + 0.01 * k for k in range(40)), 95.0, 110.0]):
+        row = buy(owner, ticker=f"T{n}", when=et(MON, "10:00"))
+        sold = virtualbook.close_position(row["id"], price, "manual", now=et(MON, "11:00"),
+                                          user_id=owner)
+        pnl = costs.booked_pnl(sold)
+        assert (pnl.net_r > 0) == (pnl.net_usd > 0) == (replay.trade_r(sold) > 0), price
+        assert sold["pnl_usd"] == round(pnl.net_usd, 2)
+
+
+def test_breakeven_recovers_the_costs_only_when_it_fills_there(owner):
+    from stockanalyzer import manage
+    old_rule = buy(owner, ticker="OLD1")                            # "+$0.02 can't lose"
+    sold = virtualbook.close_position(old_rule["id"], 100.02, "stop_hit", user_id=owner)
+    assert sold["pnl_usd"] == pytest.approx(0.20 - 5 - 1)           # it loses the fee and the drag
+    level = manage.breakeven_stop(100.0, 10, 5.0)
+    assert level == 100.6 and round(level, 2) == level              # a valid tick, rounded up
+    for ticker, fill, loses in (("AT", level, False), ("SLIP", level - 0.05, True), ("GAP", 97.0, True)):
+        row = buy(owner, ticker=ticker)
+        sold = virtualbook.close_position(row["id"], fill, "stop_hit", user_id=owner)
+        assert (sold["pnl_usd"] < 0) == loses, ticker
+
+
+def test_the_entry_check_uses_the_shares_that_can_be_bought():
+    assert costs.entry_check(700_000, 690_000, 740_000, 1000).ok
+    assert not costs.entry_check(700_000, 690_000, 740_000, 30).ok          # rounds to 0 shares
+    check = costs.entry_check(333.33, 320, 360, 1000)
+    assert check.net_target == pytest.approx(round(1000 / 333.33, 4) * (360 - 333.33 - .33333) - 5)
+
+
+def test_a_row_without_costs_is_counted_and_certifies_nothing():
+    good = dict(trader="A", net_usd=9.0, stress_usd=8.0, r=1.0)
+    days = [f"2026-11-{d:02d}" for d in range(2, 28)] + [f"2026-12-{d:02d}" for d in range(1, 29)]
+    base = {("X", d): {"trades": [dict(good)]} for d in days}
+    change = {k: {"trades": [dict(good, net_usd=12.0)]} for k in base}
+    assert algo_economics.evidence(base, change)["A"]["edge"] == "positive"
+    change[("X", days[0])] = {"trades": [dict(trader="A", r=None), dict(trader="B", r=None)]}
+    out = algo_economics.evidence(base, change)
+    assert out["A"]["uncosted"] == out["B"]["uncosted"] == 1
+    assert out["A"]["edge"] == out["A"]["change"] == "uncosted rows"
+    assert out["B"]["edge"] == "uncosted rows"                      # a bot with nothing else shows too
+    assert "A 1, B 1" in "\n".join(algo_economics.table(out))

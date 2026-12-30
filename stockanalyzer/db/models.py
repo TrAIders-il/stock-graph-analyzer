@@ -311,6 +311,35 @@ class AnalysisTimeframe(Base):
     trend_change: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
 
 
+class BrokerLedger(Base):
+    """One row per real broker account: the lock that keeps two clients from spending the
+    same cash, and the one order whose outcome at the broker is not confirmed yet.
+
+    Keyed by the account (``ibkr/paper/DU123``), not by the app's user: two users may link
+    the same account, and its money exists once."""
+    __tablename__ = "broker_ledgers"
+    account: Mapped[str] = mapped_column(String(128), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    pending_order: Mapped[str | None] = mapped_column(String(128))
+    pending_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BrokerExecution(Base):
+    """A fill exactly as the broker reported it. Never changed, except that a commission
+    the broker reports later is filled in."""
+    __tablename__ = "broker_executions"
+    account: Mapped[str] = mapped_column(
+        ForeignKey("broker_ledgers.account", ondelete="CASCADE"), primary_key=True)
+    execution_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    client_order_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    price: Mapped[float] = mapped_column(Float, nullable=False)
+    commission: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ts: Mapped[float] = mapped_column(Float, nullable=False)
+
+
 class Trade(Base):
     __tablename__ = "trades"
     __table_args__ = (

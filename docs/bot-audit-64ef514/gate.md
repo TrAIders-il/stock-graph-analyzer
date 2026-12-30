@@ -2,6 +2,8 @@
 
 [Results](README.md) · [Bot review](bots.md) · [Fix sequence](fix-plan.md)
 
+*This page describes the first gate candidate. The branch has moved on since: see the [status table](fix-plan.md#status-on-2026-12-29) and [accounting.md](../accounting.md).*
+
 ## Implemented in the review worktree
 
 The local worktree `review/gate-math-64ef514` contains a candidate change based on `64ef514`. It is committed as a [checkpoint](checkpoint.md) and has no deployment effect. A portable [code patch](gate-math.patch) includes the calculation, driver, focused tests and research log. Documentation is separate. This is a measurement change. Do not compare old gate R or old cache files directly with new output.

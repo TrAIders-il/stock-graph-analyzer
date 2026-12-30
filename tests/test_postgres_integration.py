@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import date
+from threading import Barrier
 
 import pandas as pd
 import pytest
@@ -11,6 +13,8 @@ from sqlalchemy.exc import IntegrityError
 
 from scripts import archive_bars
 from stockanalyzer.auth import AuthError, AuthService
+from stockanalyzer.brokers import ledger
+from stockanalyzer.brokers.base import Fill, Position
 from stockanalyzer.db.models import Base
 from stockanalyzer.db.repositories.bar_archive import BarArchiveRepository
 from stockanalyzer.db.repositories.ohlcv import OhlcvRepository
@@ -254,3 +258,90 @@ def test_postgres_daily_report_reads_the_book_and_is_saved(postgres_database):
     assert report["updated_at"] == now
     assert [(r["ticker"], r["setup"], r["carried"]) for r in report["closed"]] == [
         ("AAA", "pullback", True)]
+
+
+def _position(**kw):
+    return dict(id="x", ticker="ABC", trader="bot-GO", status="open", kind="immediate",
+                opened_ts=1.0, opened="2026-12-07 10:00", activated_ts=1.0, entry=100.0, stop=95.0,
+                target=110.0, init_stop=95.0, stake=1000.0, shares=10.0, horizon_days=3,
+                fee_usd=5.0, snapshot={"drag_per_share": 0.1}) | kw
+
+
+def _together(*calls):
+    """Run every call at the same moment on its own connection; a deadlock is an error."""
+    barrier = Barrier(len(calls))
+
+    def go(call):
+        barrier.wait(10)
+        return call()
+
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        return [f.result(30) for f in [pool.submit(go, c) for c in calls]]
+
+
+def test_postgres_two_clients_open_one_position(postgres_database):
+    owner = AuthService().create_user("pg-race", "correct horse battery staple").id
+    repo = TradeRepository()
+
+    def open_as(trade_id):
+        def call():
+            try:
+                return repo.insert(owner, _position(id=trade_id), reserve_since=0.0)
+            except IntegrityError:
+                return None
+        return call
+
+    for n in range(5):
+        won = _together(*(open_as(f"r{n}-{k}") for k in range(4)))
+        assert sum(w is not None for w in won) == 1
+        [row] = [p for p in repo.list(owner) if p["status"] == "open"]
+        # the exit marks and the radar's manage work on the same row while an entry tries again
+        closed, managed, again = _together(
+            lambda: repo.mark(owner, "ABC", 94.0, 2.0 + n),
+            lambda: repo.manage(owner, "ABC", 101.0, None, None, 2.0 + n),
+            open_as(f"r{n}-again"))
+        repo.mark(owner, "ABC", 94.0, 3.0 + n)
+        assert repo.list(owner)[-1]["status"] == "closed"
+        with postgres_database.begin() as connection:
+            connection.execute(text("DELETE FROM trades"))
+
+
+def test_postgres_two_marks_close_a_position_once(postgres_database):
+    owner = AuthService().create_user("pg-mark", "correct horse battery staple").id
+    repo = TradeRepository()
+    for n in range(5):
+        repo.insert(owner, _position(id=f"m{n}"))
+        won = _together(*(lambda k=k: repo.mark(owner, "ABC", 94.0 - k, 2.0) for k in range(4)))
+        assert sum(len(w) for w in won) == 1
+        assert repo.list(owner)[0]["status"] == "closed"
+
+
+def test_postgres_broker_ledger_admits_one_client_at_a_time(postgres_database):
+    """The second client waits for the first, then finds its unconfirmed order."""
+    def client(order):
+        def call():
+            try:
+                with ledger.account_lock("ibkr/paper/PG") as book:
+                    ledger.reserve(book, order)
+                    return order
+            except ValueError as exc:
+                return str(exc)
+        return call
+
+    results = _together(*(client(f"sa-{k}") for k in range(4)))
+    won = [r for r in results if r.startswith("sa-")]
+    assert len(won) == 1 and sum("unconfirmed" in r for r in results) == 3
+    with ledger.account_lock("ibkr/paper/PG") as book:
+        assert book.pending == won[0]
+        ledger.acknowledge(book, won[0])
+    fill = Fill("a", "ABC", "buy", 10, 100 / 3, 0.0, 1.5, "one")
+    held = [Position("ABC", 10, 100 / 3)]
+    _together(*(lambda: _reconcile(fill, held) for _ in range(4)))
+    with ledger.account_lock("ibkr/paper/PG") as book:
+        assert ledger.reconcile(book, [replace(fill, commission=0.37)], held) == [
+            replace(fill, commission=0.37)]
+
+
+def _reconcile(fill, held):
+    with ledger.account_lock("ibkr/paper/PG") as book:
+        return ledger.reconcile(book, [fill], held)

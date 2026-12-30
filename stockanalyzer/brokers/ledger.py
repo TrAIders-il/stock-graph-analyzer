@@ -1,46 +1,55 @@
-"""Broker executions and pending submissions. No inferred trades or synthetic fills."""
+"""What really happened at a broker account: its executions and the one unconfirmed order.
+
+No inferred trades and no synthetic fills. When the broker's history, its positions and this
+ledger do not agree, these functions raise and the router places nothing. The rows live in
+``broker_ledgers`` / ``broker_executions`` (``db/repositories/broker_ledger.py``)."""
 from __future__ import annotations
 
-import json
-import sqlite3
+import math
 from contextlib import contextmanager
-from dataclasses import asdict
-from pathlib import Path
+from dataclasses import asdict, replace
+from typing import Iterator
 
+from ..db.repositories.broker_ledger import BrokerLedgerRepository, LockedLedger
 from .base import Fill
+
+_REPOSITORY = BrokerLedgerRepository()
 
 
 @contextmanager
-def account_lock(path: Path):
-    """Serialize reservations across local clients sharing the same journal."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path, timeout=5)
-    try:
-        with db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("CREATE TABLE IF NOT EXISTS executions (account TEXT, id TEXT, data TEXT, "
-                       "PRIMARY KEY(account,id))")
-            db.execute("CREATE TABLE IF NOT EXISTS submissions (account TEXT, id TEXT, "
-                       "PRIMARY KEY(account,id))")
-            yield db
-    finally:
-        db.close()
+def account_lock(account: str) -> Iterator[LockedLedger]:
+    """Only one client at a time reads, decides and places on ``account``."""
+    with _REPOSITORY.locked(account) as book:
+        yield book
 
 
-def reconcile(db, key, incoming, positions):
-    """Persist idempotent fills. Incomplete accounts cannot place new orders."""
+def reconcile(book: LockedLedger, incoming, positions) -> list[Fill]:
+    """Store what the broker reports now and return every fill ever seen. A fill reported
+    twice counts once. A commission may arrive after its fill; any other difference is a
+    correction for a person to look at."""
+    known = {row["execution_id"]: Fill(**row) for row in book.executions()}
     for fill in incoming:
-        if not fill.execution_id:
+        key = fill.execution_id
+        if not key:
             raise ValueError("missing execution identity")
-        raw = json.dumps(asdict(fill), sort_keys=True, allow_nan=False)
-        existing = db.execute("SELECT data FROM executions WHERE account=? AND id=?",
-                              (key, fill.execution_id)).fetchone()
-        if existing and existing[0] != raw:
+        if (not all(math.isfinite(x) and x > 0 for x in (fill.qty, fill.price, fill.ts))
+                or fill.side not in ("buy", "sell") or not fill.client_order_id
+                or (fill.commission is not None and not math.isfinite(fill.commission))):
+            raise ValueError("invalid execution")
+        old = known.get(key)
+        if old is None:
+            book.add(asdict(fill))
+        elif replace(old, commission=0.0) != replace(fill, commission=0.0):
             raise ValueError("broker correction requires reconciliation")
-        db.execute("INSERT OR IGNORE INTO executions VALUES(?,?,?)", (key, fill.execution_id, raw))
-    rows = db.execute("SELECT data FROM executions WHERE account=? ORDER BY rowid", (key,))
-    fills = [Fill(**json.loads(data)) for data, in rows]
-    shares = {}
+        elif fill.commission is None or fill.commission == old.commission:
+            continue                                # the same report, or one still without it
+        elif old.commission is not None:
+            raise ValueError("broker correction requires reconciliation")
+        else:
+            book.set_commission(key, fill.commission)
+        known[key] = fill
+    fills = sorted(known.values(), key=lambda f: f.ts)
+    shares: dict[str, int] = {}
     for fill in fills:
         shares[fill.symbol] = shares.get(fill.symbol, 0) + fill.qty * (1 if fill.side == "buy" else -1)
     if {s: n for s, n in shares.items() if n} != {p.symbol: p.qty for p in positions if p.qty}:
@@ -48,14 +57,15 @@ def reconcile(db, key, incoming, positions):
     return fills
 
 
-def reserve(db, key, cid):
-    """Commit intent before submission. An uncertain outcome blocks further entries."""
-    if db.execute("SELECT 1 FROM submissions WHERE account=?", (key,)).fetchone():
+def reserve(book: LockedLedger, order_id: str) -> None:
+    """Commit the intent before the order is sent. Until the broker confirms the order,
+    nothing else may be placed on the account, also after a restart."""
+    if book.pending is not None:
         raise ValueError("unconfirmed submission requires broker reconciliation")
-    db.execute("INSERT INTO submissions VALUES(?,?)", (key, cid))
-    db.commit()
-    db.execute("BEGIN IMMEDIATE")
+    book.set_pending(order_id)
 
 
-def acknowledge(db, key, cid):
-    db.execute("DELETE FROM submissions WHERE account=? AND id=?", (key, cid))
+def acknowledge(book: LockedLedger, order_id: str) -> None:
+    """The broker shows this order, so its outcome is no longer in doubt."""
+    if book.pending == order_id:
+        book.set_pending(None)

@@ -25,6 +25,9 @@ re-blaming a setup whose losses were really one bad market day.
   `murphy_ledger.csv` (textbook rules validated or challenged on the tape) and
   `behavior_ledger.csv` (execution mistakes and good habits, with their cost).
   `python algolab/live/summarize.py` tallies them. See [`live/README.md`](live/README.md).
+- **`shadows.py`**: shadow experiments. A shadow is a bot with exactly one rule changed, run
+  offline beside its parent on the same bars, fills and costs. It trades nothing and has no
+  row in the book. Only sessions after its `since` date can count for it.
 - **`analyze.py`** — the post-mortem. Run it to see the current state:
   ```
   DATABASE_URL=postgresql+psycopg://... python algolab/analyze.py [--user USERNAME]

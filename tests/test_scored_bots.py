@@ -216,7 +216,7 @@ def _run_worker(owner, monkeypatch, verdict, price=50.0):
     dec = SetupDecision(True, "t", "double_bottom", XFADE.base, entry=50.0, stop=1.0, target=99.0,
                         rr=1.0, filled_intrabar=True)
     monkeypatch.setattr(worker.setup_bots, "decisions", lambda _c, **_: [dec])
-    result = _result(hist)
+    result = _result(hist, asof)
     result.quote.price = price
     worker.run_setup_bots(owner, "SNXX", result, asof)
     worker.run_setup_bots(owner, "SNXX", result, asof)          # same signal, next scan

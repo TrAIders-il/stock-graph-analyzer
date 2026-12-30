@@ -98,7 +98,7 @@ def _eval_bar(reports, orange, price, t) -> BarTrace | None:
     if plan is None:
         return None
     gap = orb.gap_and_go_signal(orange, reports.get(Timeframe.D1).df if reports.get(Timeframe.D1) else None,
-                                price, t)
+                                price, asof.decision_at(t))
     earned, denom, lost = _score_breakdown(plan)
     return BarTrace(
         t=t.strftime("%H:%M"), price=round(price, 2), setup=plan.setup,
@@ -336,7 +336,8 @@ def _reversal_contexts(i5, i30, daily, prev_close, day):
 def _reversal_trade(cfg, sess, contexts, prev_close) -> dict | None:
     """First bar where ``cfg`` fires wins; judge over the rest of the session."""
     for t, price, card, htrend, idf in contexts:
-        dec = reversal.reversal_signal(card, idf, price, htrend, prev_close, t, cfg)
+        dec = reversal.reversal_signal(card, idf, price, htrend, prev_close,
+                                       asof.decision_at(t), cfg)
         if not dec.fired:
             continue                       # like the live bots: skip what the fee eats
         rest = sess[sess.index > t]

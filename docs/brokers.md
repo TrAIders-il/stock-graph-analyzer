@@ -13,6 +13,7 @@ stockanalyzer/brokers/
   ibkr.py      IBKRBroker: ib_async → IB Gateway
   alpaca.py    AlpacaBroker: alpaca-py → Alpaca REST
   router.py    copies virtual-book trades to the broker (not wired in yet)
+  ledger.py    what really filled at an account, and its one unconfirmed order
   poller.py    worker thread: checks each saved account, read-only, for the page
   __main__.py  python -m stockanalyzer.brokers check
 compose.broker.yaml   IB Gateway container + broker env for the worker
@@ -98,6 +99,30 @@ refuse to load.
 The router also refuses an entry it can't pay for with settled cash, and never
 raises: every call returns a `RouteResult` (`placed`, `modified`, `closed`,
 `skipped` or `failed` with a reason).
+
+Create it with the account's owner: `Router(broker, settings, user_id=...)`. The owner's ETF
+links say which held funds share a stock. Without an owner it adds nothing while anything is held.
+
+## The router's ledger
+
+Two tables, written through `db/repositories/broker_ledger.py`: `broker_executions` holds every
+fill the broker reported, once, and `broker_ledgers` holds one row per account with the order that
+is not confirmed yet. That row is also the lock: two clients never decide on one account together.
+
+Before each entry the router compares the broker's fills with its positions. It places nothing when:
+
+- they disagree, or the broker changed a fill it had already reported. A commission that arrives
+  after its fill is not a change; until it arrives the fill counts as costing $2.50.
+- the last order is unconfirmed. This happens when the connection drops between sending an order
+  and seeing it at the broker. The router clears it by itself once the broker shows the order,
+  with its stop if it filled.
+- the trade's quote is more than 60 seconds old or has no time (`snapshot.quote_ts`). A price
+  built from 5-minute bars is usually older than that, so those trades are refused.
+
+**An order the broker never shows** keeps the account blocked on purpose. A person checks the
+broker's own order list for its id (`broker_ledgers.pending_order`). If the order is not there,
+set `pending_order` and `pending_since` to NULL for that account. If it is there but the router
+does not see it, that is a connector fault: leave the row and fix the connector.
 
 ## Local setup (Windows desktop, paper)
 

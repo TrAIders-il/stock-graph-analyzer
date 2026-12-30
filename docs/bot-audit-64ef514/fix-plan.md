@@ -2,7 +2,25 @@
 
 **Decision** — Keep research and paper observation separate from eligibility for funded trading. Correct the measurement system first. Preserve the identifiers, history, switches and pins of existing bots. Give changed strategies new names and record their parent. Reproduce the old baseline before changing any behavior.
 
-These findings and probes describe the unmodified baseline. The [implementation status](gate.md) lists the subset already addressed in the local candidate.
+These findings and probes describe the unmodified baseline, so the text below still says what was wrong there. The next table says what this branch did about it.
+
+## Status on 2026-12-29
+
+**Everything in the plan that is code is written. Nothing is released**, and what needs new market days, a PostgreSQL server or a broker account has not been shown yet.
+
+| Item | State | Where it is proven |
+|---|---|---|
+| 1 · Decision time, 30-minute input | Done. One `asof.decision_at` for every engine | `test_causal_decisions.py`, `test_asof.py` |
+| 2 · Causal fills | Done. Same event order and the same dollars in the book, replay and harness. Target-first is reported as an upper bound. The virtual book still assumes that an order fills in full | `test_causal_decisions.py`, `test_exit_protection.py`, `test_execution_contract.py` |
+| 3 · No future information | Done, all five rows of the table | `test_no_future_data.py` |
+| 4 · Costs once | Done. Rows that cannot be priced are counted and certify nothing | `test_accounting.py`, [accounting.md](../accounting.md) |
+| 5 · Exposure and router | Done against the simulated broker. The router is still connected to nothing | `test_broker_ledger.py`, `test_execution_contract.py` |
+| A · Failing examples, gate errors | Done. Each line of [checks.txt](checks.txt) that describes a defect has a test | `test_audit_defects.py` (39 of 42 fail on `64ef514`) |
+| B, C · Attribution | Done on three funds, October 27 to December 23. Costs explain −$744 of what `64ef514` reported, time and fills −$217 | [attribution.md](attribution.md) |
+| D · Strategy experiments | Five shadows registered on 2026-12-29, each with one changed rule and a parent. They trade nothing. **No prospective result exists yet**, and the other ideas in [bots.md](bots.md) are still ideas | `algolab/shadows.py`, `test_shadows.py` |
+| E · Portfolio bots | Done in code: missing bars, daily exchange rate, restart, daily reconciliation. **The holdout, risk review and deployment decision are for people** | `test_portfoliobots_operations.py` |
+
+What is left before a release is in [follow-ups.md](follow-ups.md).
 
 All source paths and line numbers refer to the reviewed commit. [Results and scope](README.md) · [Bot decisions](bots.md) · [Gate specification](gate.md) · [Executable examples](checks.txt)
 

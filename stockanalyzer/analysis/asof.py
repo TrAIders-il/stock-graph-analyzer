@@ -31,8 +31,22 @@ ET = "America/New_York"
 # session with ``regular_bars`` (calendar-aware), not ``between_time(.., REG_END)``.
 REG_START, OR_END, REG_END = "09:30", "09:45", "16:00"
 
+BAR = pd.Timedelta(minutes=5)
+
 # A timeframe needs this many bars before its indicators mean anything.
 MIN_BARS = 20
+
+
+def decision_at(bar_start) -> pd.Timestamp:
+    """When a completed five-minute bar may first be acted on: its END, timezone-aware.
+
+    A bar is labelled with its start, so its close and volume are unknown until five
+    minutes later. Everything that decides on a bar uses this one instant. A quote is
+    different: it uses its own receipt time (``setup_bots.current_price``)."""
+    start = pd.Timestamp(bar_start)
+    if start.tzinfo is None:
+        raise ValueError(f"a decision time needs a timezone: {bar_start}")
+    return start + BAR
 
 
 def naive_dates(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
@@ -85,7 +99,7 @@ def asof_daily(daily_prior: pd.DataFrame, session_bars: pd.DataFrame,
 
 def half_hours(i5, i30, decided):
     """Open-stamped frames. Rebuild the incomplete interval from known prints only."""
-    width, step = pd.Timedelta(minutes=30), pd.Timedelta(minutes=5)
+    width, step = pd.Timedelta(minutes=30), BAR
     start = decided.floor("30min")
     done = i30[i30.index + width <= decided]
     part = i5[(i5.index >= start) & (i5.index + step <= decided)]
@@ -104,7 +118,7 @@ def asof_reports(intraday5, intraday30, daily, day, t) -> dict:
     d1 = asof_intraday(intraday5, t, days=2)
     if len(d1) >= MIN_BARS:
         reports[Timeframe.D1] = analyze_timeframe(d1)
-    decided = t + pd.Timedelta(minutes=5)
+    decided = decision_at(t)
     d5 = asof_intraday(half_hours(intraday5, intraday30, decided), t, days=5)
     if len(d5) >= MIN_BARS:
         reports[Timeframe.D5] = analyze_timeframe(d5)

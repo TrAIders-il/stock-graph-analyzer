@@ -1,7 +1,7 @@
 """The long-term portfolio bots on the Info page (read-only).
 
 Pure helpers (``summary_rows``, ``holding_rows``, ``sold_rows``, ``plan_lines``,
-``equity_frame``) hold the logic and are unit-tested; ``render_portfolio_bots`` only
+``note_lines``, ``equity_frame``) hold the logic and are unit-tested; ``render_portfolio_bots`` only
 draws them. The accounts are written by the portfolio-bots worker, never here.
 """
 from __future__ import annotations
@@ -103,6 +103,20 @@ def plan_lines(state: dict) -> list[str]:
     return out
 
 
+def note_lines(state: dict) -> list[str]:
+    """What the account's value rests on besides today's prices."""
+    held = ([p for part in state["parts"].values() for p in part["positions"]]
+            if "parts" in state else state["positions"])
+    out = [f"{p['tk']} did not trade: counted at its price of {p['priced']}, and its orders wait."
+           for p in held if p.get("priced")]
+    fx = state.get("fx_step")
+    if fx:
+        out.append(f"On {fx['day']} the Tel Aviv stocks moved from the fixed starting rate to the "
+                   f"day's USD/ILS rate ({fx['old']:.4f} to {fx['new']:.4f}). That alone changed the "
+                   f"account by {_money(fx['amount'])}; it is not a trading result.")
+    return out
+
+
 def equity_frame(state: dict) -> pd.DataFrame:
     """The account and SPY, both as % since the start."""
     e = pd.DataFrame(state.get("equity", []))
@@ -137,6 +151,8 @@ def render_portfolio_bots() -> None:
                 st.line_chart(chart)
             for line in plan_lines(s):
                 st.markdown(f"**{line}**")
+            for line in note_lines(s):
+                st.caption(line.replace("$", "\\$"))
             rows = holding_rows(s)
             if rows:
                 st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)

@@ -107,8 +107,9 @@ class FakeIB:
 
     def reqExecutions(self):
         return [NS(time=datetime(2026, 11, 24, 15, 31, tzinfo=timezone.utc),
-                   execution=NS(orderRef="sa-1", side="BOT", shares=10, price=30.02),
-                   commissionReport=NS(commission=0.37), contract=NS(symbol="SNXX"))]
+                   execution=NS(orderRef="sa-1", side="BOT", shares=10, price=30.02, execId="one"),
+                   commissionReport=NS(commission=0.37, currency="USD", execId="one"),
+                   contract=NS(symbol="SNXX", currency="USD"))]
 
 
 def _ibkr(**kw):
@@ -129,7 +130,8 @@ def test_ibkr_bracket_links_legs_and_sends_once():
     b = _ibkr()
     entry, stop, target = b.place_bracket(BracketRequest("sa-1", "snxx", 10, 29.004, 32.006))
     ib = b._ib
-    parent, s, t = (x.order for x in ib.trades())
+    parent, t, s = (x.order for x in ib.trades())
+    assert parent.allOrNone is True
     assert parent.orderType == "MKT" and parent.transmit is False and parent.orderRef == "sa-1"
     assert s.parentId == t.parentId == parent.orderId
     assert (s.auxPrice, t.lmtPrice) == (29.0, 32.01)
@@ -301,3 +303,30 @@ def test_alpaca_bad_keys_and_no_keys():
     assert not h.connected and "API keys" in h.detail
     with pytest.raises(BrokerConfigError):
         AlpacaBroker().account()
+
+
+def test_ibkr_delayed_commission_and_fractional_reports():
+    from stockanalyzer.brokers.base import BrokerUnavailable
+    broker = _ibkr()
+    fill = broker._ib.reqExecutions()[0]
+    broker._ib.reqExecutions = lambda: [fill]
+    fill.commissionReport = NS(commission=0, execId="", currency="")
+    assert broker.fills(0)[0].commission is None
+    fill.commissionReport = NS(commission=0, execId="one", currency="USD")
+    assert broker.fills(0)[0].commission == 0
+    fill.commissionReport.currency = "ILS"
+    with pytest.raises(BrokerUnavailable, match="currency"):
+        broker.fills(0)
+    fill.commissionReport.currency = "USD"
+    fill.execution.shares = 1.5
+    with pytest.raises(BrokerUnavailable, match="fractional"):
+        broker.fills(0)
+
+
+def test_ibkr_unconfirmed_stop_is_not_protection():
+    broker = _ibkr()
+    broker.place_bracket(BracketRequest("sa-1", "SNXX", 10, 29, 32))
+    stop = broker._ib.trades()[-1]
+    for status in ("PendingSubmit", "PendingCancel", "Inactive"):
+        stop.orderStatus.status = status
+        assert not broker.get_order("sa-1-stop").active

@@ -1,11 +1,7 @@
 """Trading costs: the entry gate every bot obeys, and one cost basis for reports.
 
-**The gate** (``entry_check``) decides trades. A round trip costs a fixed $5 ($2.50 to
-buy, $2.50 to sell) whatever the stake, so a bot enters only when the profit at its
-target, after that fee, is at least ``MIN_NET_TO_FEE`` times the fee. On the book's
-$1,000 stake that is $15 gross / $10 net, a target at least 1.5% away.
-``virtualbook.open_position`` applies it, so the app, the radar worker and the replay
-share it; the backtests and the broker router call it too.
+The entry gate uses Interactive Israel USD commission per order and modeled execution drag.
+The virtual book uses fractional quantities. The router checks whole shares separately.
 
 **The result of a trade** (``booked_pnl``, ``open_pnl``) is one contract, used by the book,
 the reports, the exports, the replay and the gate (``docs/accounting.md``):
@@ -16,16 +12,6 @@ Gross is the move between the raw fills. Commission is the broker fee. Drag is t
 spread and slippage (``round_trip_cost``); it is charged beside the fill, never inside it, so
 it counts once. ``PnL.basis`` says what a net was charged: see the constants below.
 
-**The reports** (the replay A/B, ``algolab/analyze.py``) put every bot and setup on the
-same footing (``docs/plans/2026-11-10-daytrade-optimization-plan.md``, F3 and F6), in
-two views:
-- **R basis.** A round trip costs ``max($0.02/share, 10 bps of price)``. The flat
-  $0.02 is what the book and the setups harness already charge; the 10 bps floor
-  covers spread and slippage on the higher-priced names, where $0.02 is close to
-  nothing. Expressed in R it is ``cost / (entry - stop)``.
-- **Account basis.** The user's own trades are a fixed dollar stake with a fixed
-  dollar fee ($2.50 + $2.50). What a setup earns per trade is its average % move
-  after drag times the stake, minus the fee.
 """
 from __future__ import annotations
 
@@ -35,8 +21,8 @@ from dataclasses import dataclass
 
 PER_SHARE = 0.02          # flat round-trip $/share (the book's _SPREAD_PER_SHARE)
 BPS = 10.0                # round-trip floor in basis points of price
-ORDER_FEE = 2.5           # the user's broker fee per order (one buy or one sell), $
-ACCOUNT_FEE = 2 * ORDER_FEE        # per round trip, $
+ORDER_FEE = 2.5           # minimum USD commission per order
+ACCOUNT_FEE = 2 * ORDER_FEE        # minimum round trip
 ACCOUNT_STAKES = (300.0, 500.0, 1000.0)
 STAKE_USD = 1000.0        # the book's default stake per trade
 MIN_NET_TO_FEE = 2.0      # profit at target, after the fee, must be >= this x the fee
@@ -57,6 +43,38 @@ class EntryCheck:
         return self.net_target / self.net_risk if self.net_risk > 0 else None
 
 
+def order_fee(qty: float) -> float:
+    """USD equity order. Apply the published minimum and round to cents per order."""
+    from decimal import Decimal, ROUND_HALF_UP
+    if not math.isfinite(qty) or qty <= 0:
+        raise ValueError("invalid order quantity")
+    return float(max(Decimal("2.50"), Decimal(str(qty)) * Decimal("0.01"))
+                 .quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def round_trip_fee(qty: float) -> float:
+    return 2 * order_fee(qty)
+
+
+def shares_with_fee(budget: float, price: float) -> float:
+    """Fractional units purchasable within a cash budget including entry commission."""
+    if not math.isfinite(budget) or not math.isfinite(price) or price <= 0 or budget <= ORDER_FEE:
+        raise ValueError("invalid cash budget or price")
+    qty = (budget - ORDER_FEE) / price
+    if order_fee(qty) == ORDER_FEE:
+        return qty
+    # Invert the rounded order fee. At a cent boundary the larger fee may
+    # leave less cash than needed to reach its own threshold.
+    lo, hi = 0.0, qty
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if mid * price + order_fee(mid) <= budget:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
 def entry_check(entry: float, stop: float, target: float,
                 stake: float = STAKE_USD) -> EntryCheck:
     """Is a long of ``stake`` dollars worth its fee? Yes when what the target pays,
@@ -68,12 +86,14 @@ def entry_check(entry: float, stop: float, target: float,
         return EntryCheck(False, ACCOUNT_FEE, -ACCOUNT_FEE, ACCOUNT_FEE, "invalid long geometry or size")
     qty = round(stake / entry, 4)
     gross = qty * (target - entry)
-    net = gross - ACCOUNT_FEE
-    need = MIN_NET_TO_FEE * ACCOUNT_FEE
+    fee = round_trip_fee(qty)
+    drag = round_trip_cost(entry) * qty
+    net = gross - fee - drag
+    need = MIN_NET_TO_FEE * fee
     ok = net >= need - 1e-9
     return EntryCheck(
-        ok, ACCOUNT_FEE, net, qty * (entry - stop) + ACCOUNT_FEE,
-        f"target pays ${gross:.2f}, ${net:.2f} after the ${ACCOUNT_FEE:.2f} fee "
+        ok, fee, net, qty * (entry - stop) + fee + drag,
+        f"target pays ${gross:.2f}, ${net:.2f} after ${fee:.2f} fees and ${drag:.2f} drag "
         f"({'at least' if ok else 'under'} the ${need:.2f} minimum)")
 
 
@@ -86,6 +106,7 @@ def round_trip_cost(entry: float) -> float:
 MODELED = "modeled"         # simulated fills: the fee and the modeled drag, both booked
 FEE_ONLY = "fee only"       # older book row: the fee was booked, its drag never recorded
 NO_COSTS = "no costs"       # oldest book rows: nothing was booked, so net equals gross
+ESTIMATED = "pending broker commission"
 ACTUAL = "actual"           # broker executions: real commissions, the spread is in the fills
 NORMALIZED = "normalized"   # a comparison under one set of costs, never a booked result
 
@@ -148,7 +169,7 @@ def open_pnl(trade: dict, price: float, orders: int = 2) -> PnL:
     return _pnl(trade, cost_basis(trade), gross, fee, drag, gross - fee - (drag or 0.0))
 
 
-def normalized_pnl(trade: dict, fee: float = ACCOUNT_FEE) -> PnL | None:
+def normalized_pnl(trade: dict, fee: float | None = None) -> PnL | None:
     """A closed book row repriced from its raw fills under today's fee and drag, whatever
     it was booked with. Only for comparing older and newer trades, and always shown under
     that name: the booked result is ``booked_pnl``."""
@@ -158,13 +179,15 @@ def normalized_pnl(trade: dict, fee: float = ACCOUNT_FEE) -> PnL | None:
     if (drag_per_share(trade) is None and trade.get("managed")
             and trade.get("close_reason") in _SPREAD_IN_EXIT):
         price += PER_SHARE                  # back to the raw print, so it counts once
+    fee = round_trip_fee(qty) if fee is None else fee
     drag = round_trip_cost(entry)
     return _pnl(trade, NORMALIZED, (price - entry) * qty, fee, drag * qty,
                 simulated_net(entry, price, qty, fee, drag))
 
 
-def simulated_net(entry, exit_price, qty, fee=ACCOUNT_FEE, drag=None):
+def simulated_net(entry, exit_price, qty, fee=None, drag=None):
     """Raw prints in, net dollars out. Never reprice actual broker executions."""
+    fee = round_trip_fee(qty) if fee is None else fee
     d = round_trip_cost(entry) if drag is None else drag
     if (not all(map(math.isfinite, (entry, exit_price, qty, fee, d)))
             or min(entry, exit_price, qty) <= 0 or min(d, fee) < 0):
@@ -175,7 +198,7 @@ def simulated_net(entry, exit_price, qty, fee=ACCOUNT_FEE, drag=None):
 def net_r(entry, stop, gross_r, stake=STAKE_USD, drag=None):
     q = round(stake / entry, 4)
     d = round_trip_cost(entry) if drag is None else drag
-    return gross_r - (d + ACCOUNT_FEE / q) / (entry - stop)
+    return gross_r - (d + round_trip_fee(q) / q) / (entry - stop)
 
 
 def cost_r(entry: float | None, stop: float | None) -> float | None:
@@ -212,7 +235,7 @@ def breakeven_stake(avg_pct: float, fee: float = ACCOUNT_FEE) -> float:
 
 
 def account_view(moves: Iterable[tuple[float, float]], stakes=ACCOUNT_STAKES,
-                 fee: float = ACCOUNT_FEE) -> dict:
+                 fee: float = ACCOUNT_FEE, prices=None) -> dict:
     """``{n, avg_gross_pct, avg_drag_pct, net: {stake: $}, breakeven_stake}`` for a list
     of trades, each ``(gross % move between the raw fills, its drag in %)``. Net is after
     the drag and the fee."""
@@ -221,6 +244,28 @@ def account_view(moves: Iterable[tuple[float, float]], stakes=ACCOUNT_STAKES,
         return {"n": 0, "avg_gross_pct": None, "avg_drag_pct": None, "net": {},
                 "breakeven_stake": None}
     gross, drag = (sum(x[i] for x in xs) / len(xs) for i in (0, 1))
+    if prices is not None:
+        prices = list(prices)
+        if len(prices) != len(xs):
+            raise ValueError("one entry price required per trade")
+        def average(stake):
+            return sum(net_dollars(g - d, stake, round_trip_fee(round(stake / px, 4)))
+                       for (g, d), px in zip(xs, prices)) / len(xs)
+        lo, hi = 0.0, 1.0
+        while hi < 1e9 and average(hi) < 0:
+            hi *= 2
+        if average(hi) < 0:
+            be = math.inf
+        else:
+            for _ in range(45):
+                mid = (lo + hi) / 2
+                if average(mid) >= 0:
+                    hi = mid
+                else:
+                    lo = mid
+            be = hi
+        return {"n": len(xs), "avg_gross_pct": gross, "avg_drag_pct": drag,
+                "net": {s: average(s) for s in stakes}, "breakeven_stake": be}
     return {"n": len(xs), "avg_gross_pct": gross, "avg_drag_pct": drag,
             "net": {s: net_dollars(gross - drag, s, fee) for s in stakes},
             "breakeven_stake": breakeven_stake(gross - drag, fee)}

@@ -129,10 +129,12 @@ def test_market_frame_is_read_once_per_refresh(monkeypatch):
 # --------------------------------------------------------------------------- #
 # Radar worker: each fired variant is its own bot in the owner's book.
 # --------------------------------------------------------------------------- #
-def _result(hist):
+def _result(hist, asof):
+    """One scan at ``asof``, with a quote observed at that moment."""
     frame, daily, prev_close = _live_inputs(hist)
     return NS(reports={Timeframe.D1: NS(df=frame), Timeframe.Y1: NS(df=daily)},
-              quote=NS(prev_close=prev_close, price=float(frame["close"].iloc[-1])))
+              quote=NS(prev_close=prev_close, price=float(frame["close"].iloc[-1]),
+                       observed_ts=asof.timestamp()))
 
 
 def test_worker_opens_the_fired_setup_once_per_session(owner, monkeypatch):
@@ -141,7 +143,7 @@ def test_worker_opens_the_fired_setup_once_per_session(owner, monkeypatch):
     hist = _hist(_sb_session())
     [t] = harness.run_day(hist, 1, [(silver_bullet, silver_bullet.VARIANTS[0])])
     asof = _done(t["signal_t"]).to_pydatetime()
-    result = _result(hist)
+    result = _result(hist, asof)
     result.quote.price = t["entry"]
 
     opened = worker.run_setup_bots(owner, "SNXX", result, asof)
@@ -165,7 +167,7 @@ def test_worker_never_retroactively_stops_a_quote_fill(owner, monkeypatch):
                         stop=low, target=low + 4, rr=3.0, filled_intrabar=True)
     monkeypatch.setattr(worker.setup_bots, "decisions", lambda _ctx, **_: [dec])
 
-    result = _result(hist)
+    result = _result(hist, asof)
     result.quote.price = low + 1
     [opened] = worker.run_setup_bots(owner, "SNXX", result, asof)
     [row] = [r for r in virtualbook.load(user_id=owner) if r["id"] == opened["id"]]
@@ -176,7 +178,7 @@ def test_worker_skips_the_opening_range_and_missing_frames(owner):
     import stockanalyzer.radar_worker as worker
     hist = _hist(_sb_session())
     early = pd.Timestamp(f"{DAY} 09:35", tz="America/New_York").to_pydatetime()
-    assert worker.run_setup_bots(owner, "SNXX", _result(hist), early) == []
+    assert worker.run_setup_bots(owner, "SNXX", _result(hist, early), early) == []
     assert worker.run_setup_bots(owner, "SNXX", NS(reports={}, quote=None),
                                  _done("10:10").to_pydatetime()) == []
 

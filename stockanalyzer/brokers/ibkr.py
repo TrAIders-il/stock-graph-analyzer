@@ -39,6 +39,12 @@ def _state(status: str, filled: float) -> OrderState:
     return OrderState.PARTIAL if filled else OrderState.PENDING
 
 
+def _whole(value):
+    if int(value) != value:
+        raise BrokerUnavailable("fractional broker quantity requires reconciliation")
+    return int(value)
+
+
 class IBKRBroker:
     name = "ibkr"
 
@@ -97,18 +103,20 @@ class IBKRBroker:
     # ---- reads -----------------------------------------------------------
     def account(self) -> Account:
         ib = self._client()
-        acct = self.account_id or (ib.managedAccounts() or [""])[0]
+        accounts = ib.managedAccounts()
+        if not self.account_id and len(accounts) != 1:
+            raise BrokerUnavailable("select one IBKR account")
+        acct = self.account_id or accounts[0]
         usd: dict[str, float] = {}
-        base: dict[str, float] = {}
         for v in ib.accountValues(acct):
-            bucket = usd if v.currency == "USD" else base if v.currency == "BASE" else None
+            bucket = usd if v.currency == "USD" else None
             if bucket is None:
                 continue
             try:
                 bucket[v.tag] = float(v.value)
             except (TypeError, ValueError):
                 continue
-        values = {**base, **usd}      # USD wins; BASE only fills gaps (set base currency to USD)
+        values = usd  # BASE may be ILS. Never treat it as USD buying power.
         return Account(account_id=acct, currency="USD",
                        cash=values.get("TotalCashValue", 0.0),
                        settled_cash=values.get("SettledCash"),
@@ -117,12 +125,13 @@ class IBKRBroker:
 
     def positions(self) -> list[Position]:
         ib = self._client()
-        return [Position(symbol=p.contract.symbol, qty=int(p.position), avg_cost=float(p.avgCost))
+        return [Position(symbol=p.contract.symbol, qty=_whole(p.position), avg_cost=float(p.avgCost))
                 for p in ib.positions() if p.position
                 and (not self.account_id or p.account == self.account_id)]
 
     def open_orders(self) -> list[OrderStatus]:
-        return [self._status(t) for t in self._client().openTrades()]
+        return [self._status(t) for t in self._client().openTrades()
+                if not self.account_id or getattr(t.order, "account", "") == self.account_id]
 
     def get_order(self, client_order_id: str) -> OrderStatus | None:
         t = self._find(client_order_id)
@@ -130,19 +139,51 @@ class IBKRBroker:
 
     def fills(self, since_ts: float) -> list[Fill]:
         out = []
-        for f in self._client().reqExecutions():
+        ib = self._client()
+        reported = list(ib.reqExecutions())
+        if hasattr(ib, "fills"):
+            reported.extend(ib.fills())  # late commission reports can arrive after reqExecutions
+        for f in reported:
+            if f.time is None or f.time.tzinfo is None:
+                raise BrokerUnavailable("execution timestamp missing or ambiguous")
             ts = f.time.timestamp()
             if ts < since_ts:
                 continue
             ex = f.execution
             if self.account_id and getattr(ex, "acctNumber", self.account_id) != self.account_id:
                 continue
-            commission = getattr(getattr(f, "commissionReport", None), "commission", 0.0) or 0.0
+            if ex.side not in ("BOT", "SLD") or getattr(f.contract, "currency", None) != "USD":
+                raise BrokerUnavailable("unsupported execution side or currency")
+            report = getattr(f, "commissionReport", None)
+            commission = getattr(report, "commission", None)
+            exec_id = getattr(ex, "execId", "")
+            if not exec_id:
+                raise BrokerUnavailable("missing execution identity")
+            if not ex.orderRef:
+                raise BrokerUnavailable("missing order identity")
+            if report is not None and getattr(report, "execId", exec_id) != exec_id:
+                commission = None
+            if commission is not None and abs(commission) >= 1e100:
+                commission = None  # IBKR unset sentinel
+            if commission is not None and getattr(report, "currency", None) != "USD":
+                raise BrokerUnavailable("commission currency requires reconciliation")
             out.append(Fill(client_order_id=ex.orderRef or "", symbol=f.contract.symbol,
-                            side="buy" if ex.side == "BOT" else "sell", qty=int(ex.shares),
-                            price=float(ex.price), commission=float(commission), ts=ts,
+                            side="buy" if ex.side == "BOT" else "sell", qty=_whole(ex.shares),
+                            price=float(ex.price), commission=None if commission is None else float(commission), ts=ts,
                             execution_id=str(getattr(ex, "execId", "") or "")))
-        return out
+        unique = {}
+        for fill in out:
+            prior = unique.get(fill.execution_id)
+            if prior is not None:
+                from dataclasses import replace
+                if replace(prior, commission=None) != replace(fill, commission=None):
+                    raise BrokerUnavailable("conflicting execution reports")
+                if fill.commission is None:
+                    continue
+                if prior.commission is not None and prior.commission != fill.commission:
+                    raise BrokerUnavailable("conflicting commission reports")
+            unique[fill.execution_id] = fill
+        return list(unique.values())
 
     # ---- writes ----------------------------------------------------------
     def place(self, req: OrderRequest) -> OrderStatus:
@@ -165,6 +206,8 @@ class IBKRBroker:
                                     transmit=False, **common)
         else:
             parent = lib.MarketOrder("BUY", req.qty, orderRef=cid, transmit=False, **common)
+        # IBKR can hold children until the parent fills. Require a complete entry.
+        parent.allOrNone = True
         parent.orderId = ib.client.getReqId()
         exits = dict(parentId=parent.orderId, tif="GTC", account=self.account_id)
         target = lib.LimitOrder("SELL", req.qty, round_price(req.target_price),
@@ -173,17 +216,21 @@ class IBKRBroker:
         stop = lib.StopOrder("SELL", req.qty, round_price(req.stop_price),
                              orderRef=ids[1], transmit=True, **exits)   # last leg sends all three
         stop.orderId = ib.client.getReqId()
-        trades = [ib.placeOrder(contract, o) for o in (parent, stop, target)]
-        return [self._checked(t) for t in trades]
+        entry_trade = ib.placeOrder(contract, parent)
+        target_trade = ib.placeOrder(contract, target)
+        stop_trade = ib.placeOrder(contract, stop)
+        return [self._checked(t) for t in (entry_trade, stop_trade, target_trade)]
 
     def modify_stop(self, client_order_id: str, new_stop: float) -> OrderStatus:
         t = self._find(client_order_id)
         if t is None:
             raise OrderNotFound(client_order_id)
-        if t.order.orderType != "STP" or t.orderStatus.status not in _OPEN:
+        if t.order.orderType != "STP" or t.orderStatus.status not in ("Submitted", "PreSubmitted"):
             raise OrderRejected(f"{client_order_id} is not an open stop order")
-        t.order.auxPrice = round_price(new_stop)
-        return self._checked(self._client().placeOrder(t.contract, t.order))
+        from copy import copy
+        order = copy(t.order)
+        order.auxPrice = round_price(new_stop)
+        return self._checked(self._client().placeOrder(t.contract, order))
 
     def cancel(self, client_order_id: str) -> None:
         t = self._find(client_order_id)
@@ -214,10 +261,12 @@ class IBKRBroker:
     def _find(self, client_order_id: str):
         ib = self._client()
         for t in ib.trades():
-            if t.order.orderRef == client_order_id:
+            if (t.order.orderRef == client_order_id
+                    and (not self.account_id or getattr(t.order, "account", "") == self.account_id)):
                 return t
         for t in ib.reqCompletedOrders(True):          # survives a reconnect
-            if t.order.orderRef == client_order_id:
+            if (t.order.orderRef == client_order_id
+                    and (not self.account_id or getattr(t.order, "account", "") == self.account_id)):
                 return t
         return None
 
@@ -235,8 +284,9 @@ class IBKRBroker:
         return OrderStatus(
             client_order_id=o.orderRef or "", broker_order_id=str(o.permId or o.orderId),
             symbol=trade.contract.symbol, side="buy" if o.action == "BUY" else "sell",
-            qty=int(o.totalQuantity), filled_qty=int(filled),
+            qty=_whole(o.totalQuantity), filled_qty=_whole(filled),
             avg_fill_price=float(s.avgFillPrice) if filled else None,
+            active=s.status in ("Submitted", "PreSubmitted"),
             state=_state(s.status, filled), type=_TYPES.get(o.orderType, "market"),
             limit_price=float(o.lmtPrice) if o.orderType == "LMT" else None,
             stop_price=float(o.auxPrice) if o.orderType == "STP" else None)

@@ -3,6 +3,13 @@
 ``Prices`` holds the daily bars every bot reads, already aligned to its market's
 calendar. ``catch_up`` replays every finished day after the account's ``last_day``
 with ``rules``; it never looks at a day that is not finished in its market yet.
+
+**A held or planned stock without a usable bar** (no bar, no volume, impossible prices): on
+the newest finished day the account waits, because the bar may still arrive. Once a later
+session has finished it will not, so the stock did not trade that day: it keeps its last
+price and its orders wait, and the rest of the account goes on. The result is the same
+whenever the run happens. A stock without any prices still stops the account
+(``missing_prices``).
 """
 from __future__ import annotations
 
@@ -81,19 +88,27 @@ class Prices:
         out = {}
         r20 = rules.spy_r20(self.raw["SPY"]) if mkt == "us" else None
         if mkt == "us":
-            out["SPY"] = self.raw["SPY"]
+            out["SPY"] = self.raw["SPY"].reindex(cal)
         for tk in universe(names)["ticker"]:
             df = self.raw.get(tk)
             if df is None or df.empty:
                 continue
-            if not df.index.is_unique:
-                raise ValueError(f"duplicate bars for {tk}")
+            if not df.index.is_unique:                # which of two bars is true? neither is used
+                df = df.drop_duplicates()
+                df = df[~df.index.duplicated(keep=False)]
             if mkt == "ta":
                 df = rules.fix_units(df)
             div = df["dividend"].reindex(cal).fillna(0.0) if "dividend" in df else 0.0
-            df = df[["open", "high", "low", "close", "volume"]].reindex(cal)
+            df = df[["open", "high", "low", "close", "volume"]]
+            if mkt == "us":                           # averages over the bars it has, not the holes
+                df = rules.indicators(df[df["close"] > 0].copy(), r20)
+            df = df.reindex(cal)
             df["dividend"] = div
-            out[tk] = rules.indicators(df, r20) if mkt == "us" else df
+            df["traded"] = rules.traded(df)
+            if mkt == "us":
+                for signal in ("B", "B_g3"):
+                    df[signal] = df[signal].eq(True) & df["traded"]
+            out[tk] = df
         self._cache[mkt] = out
         return out
 
@@ -132,12 +147,11 @@ def finished_days(mkt: str, cal: pd.DatetimeIndex, now: pd.Timestamp) -> list[pd
 
 
 def _bar(frames, day, full: bool):
+    """bar(tk) -> that day's prices, or None when the stock has no usable bar."""
     def bar(tk):
         r = frames[tk].loc[day]
-        if (not all(0 < float(r[c]) < float("inf") for c in ("open", "high", "low", "close"))
-                or not float(r["volume"]) > 0 or r["low"] > min(r.open, r.close)
-                or r["high"] < max(r.open, r.close)):
-            raise ValueError(f"{tk}: unavailable execution bar {day}")
+        if not r["traded"]:
+            return None
         b = dict(open=float(r["open"]), close=float(r["close"]))
         if full:
             b.update(high=float(r["high"]), low=float(r["low"]), atr=float(r["atr"]))
@@ -153,6 +167,13 @@ def _held(st: dict) -> list[tuple[str, dict]]:
     if "parts" in st:
         return [(m, p) for m, pt in st["parts"].items() for p in pt["positions"]]
     return [("us", p) for p in st["positions"]]
+
+
+def _awaited(account: dict, frames, day) -> list[str]:
+    """Stocks the day needs (held or about to be bought) that have no usable bar."""
+    need = ({p["tk"] for p in account["positions"]} | {q["tk"] for q in account.get("plan") or []}
+            | set((account.get("mom_plan") or {}).get("buy", [])))
+    return sorted(tk for tk in need if not frames[tk].at[day, "traded"])
 
 
 def missing_prices(st: dict, prices: Prices) -> list[str]:
@@ -186,6 +207,7 @@ def apply_splits(st: dict, prices: Prices) -> list[str]:
     for mkt, p in _held(st):
         last_day = st["parts"][mkt]["last_day"] if "parts" in st else st["last_day"]
         fr = prices.frames(mkt).get(p["tk"])
+        last_day = p.get("priced", last_day)            # the day its last price is from
         if fr is None or pd.Timestamp(last_day) not in fr.index or "last" not in p:
             continue
         now_close = float(fr.loc[pd.Timestamp(last_day), "close"])
@@ -228,23 +250,46 @@ def catch_up(bot: str, st: dict, prices: Prices, now: pd.Timestamp) -> list[str]
     fr = prices.frames("us")
     spy = fr["SPY"]
     done = []
-    for day in finished_days("us", prices.calendar("us"), now):
+    days = finished_days("us", prices.calendar("us"), now)
+    for day in days:
         if day <= pd.Timestamp(st["last_day"]):
             continue
         ds = day.strftime("%Y-%m-%d")
-        if not spy.at[day, "close"] > 0:
-            raise ValueError("benchmark unavailable")
+        spy_close = float(spy.at[day, "close"])
+        awaited = _awaited(st, fr, day) + ([] if spy_close > 0 else ["SPY"])
+        if awaited and day == days[-1]:
+            logger.warning("%s waits for the %s bar of %s", bot, ds, ", ".join(awaited))
+            break
+        before = rules.money(st)
         if kind == "rebound":
             ev = rules.step_rebound(st, ds, _bar(fr, day, True), _div(fr, day))
-            rules.plan_rebound(st, ds, rules.rebound_candidates(fr, day), BOTS[bot]["conc"])
+            # the signal reads SPY's 20-day move: without SPY there is no signal
+            cands = rules.rebound_candidates(fr, day) if spy_close > 0 else []
+            rules.plan_rebound(st, ds, cands, BOTS[bot]["conc"])
         else:
             ev = rules.step_momentum(st, ds, _bar(fr, day, False), _div(fr, day))
             rules.momentum_repick(st, day, rules.momentum_scores(fr, day), BOTS[bot]["top"],
                                   month_end=exchange().next_session(day).month != day.month)
+        rules.reconcile(st, before, ev)
         st.setdefault("events", {})[ds] = ev
-        _record(st, ds, float(spy.loc[day, "close"]), positions=len(st["positions"]))
+        _record(st, ds, spy_close if spy_close > 0 else None, positions=len(st["positions"]))
         done.append(ds)
     return done
+
+
+def _fx_step(st: dict, day: str, rate: float, usd) -> list[dict]:
+    """Once per account: Tel Aviv was counted at the fixed starting rate ``fx0`` and is now
+    counted at the day's own rate. What that alone does to the account's value is written down
+    (``st["fx_step"]`` and the day's events), so it is never read as a trading result."""
+    held = st["parts"]["ta"]["positions"]
+    if "last_fx" in st or not held:
+        return []
+    old = rules.part_value(st["parts"]["ta"])
+    for p in held:
+        p["last_usd"] = usd(p["last"])
+    step = dict(day=day, old=st.get("fx0"), new=rate, amount=rules.part_value(st["parts"]["ta"]) - old)
+    st["fx_step"] = step
+    return [dict(kind="fx", mkt="ta", **step)]
 
 
 def _catch_up_3m(st: dict, prices: Prices, now: pd.Timestamp) -> list[str]:
@@ -260,6 +305,13 @@ def _catch_up_3m(st: dict, prices: Prices, now: pd.Timestamp) -> list[str]:
         markets = [m for m in rules.MARKETS if exchange(m).is_session(day)]
         if any(day not in days[m] for m in markets):
             break
+        due = [m for m in markets if day > pd.Timestamp(st["parts"][m]["last_day"])]
+        awaited = [tk for m in due if day == max(days[m])
+                   for tk in _awaited(st["parts"][m], prices.frames(m), day)]
+        if awaited:
+            logger.warning("momentum_3m waits for the %s bar of %s", ds, ", ".join(awaited))
+            break
+        before = rules.money(st)
         ev_day = []
         updates = []
         for mkt in sorted(markets, key=lambda m: exchange(m).session_open(day)):
@@ -273,9 +325,10 @@ def _catch_up_3m(st: dict, prices: Prices, now: pd.Timestamp) -> list[str]:
                 if prior.empty or (day - prior.index[-1]).days > 5 or not 0 < prior.iloc[-1] < float("inf"):
                     raise ValueError("no fresh prior USD/ILS mark")
                 rate = float(prior.iloc[-1])
-                st["last_fx"] = dict(day=str(prior.index[-1].date()), rate=rate)
                 def usd(x, rate=rate):
                     return x / 100.0 / rate
+                ev_day += _fx_step(st, ds, rate, usd)
+                st["last_fx"] = dict(day=str(prior.index[-1].date()), rate=rate)
             else:
                 def usd(x):
                     return x
@@ -284,10 +337,11 @@ def _catch_up_3m(st: dict, prices: Prices, now: pd.Timestamp) -> list[str]:
             updates.append((mkt, fr, usd))
         for mkt, fr, usd in updates:
             part = st["parts"][mkt]
-            rules.mark_part(part, ds, _bar(fr, day, False), usd)
+            ev_day += rules.mark_part(part, ds, _bar(fr, day, False), usd, mkt=mkt)
             rules.momentum_repick(part, day, rules.market_scores(fr, day, mkt == "ta"), rules.TOP,
                                   month_end=exchange(mkt).next_session(day).month != day.month)
             part["last_day"] = ds
+        rules.reconcile(st, before, ev_day)
         st["last_day"] = ds
         row = dict(day=ds, equity=rules.equity(st), cash=st["cash"],
                    **{m: rules.part_value(st["parts"][m]) for m in rules.MARKETS})

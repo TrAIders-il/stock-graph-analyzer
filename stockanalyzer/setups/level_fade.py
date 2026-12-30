@@ -209,16 +209,21 @@ def trail_stop(entry: float, init_stop: float, cur_stop: float,
 
 
 def judge_trade(dec: SetupDecision, sess: pd.DataFrame, j: int, cfg: LevelFadeConfig,
-                spread: float) -> dict:
+                spread: float, target_first: bool = False) -> dict:
     """The harness's judge for this setup: ``trail_stop`` bar by bar from fill bar
-    ``j``, stop-first, flat at the last bar's close. Same keys as ``harness.judge``."""
+    ``j``, stop-first, flat at the last bar's close. Same keys as ``harness.judge``.
+    ``target_first`` gives the optimistic bound of a bar that holds both prices."""
     o, h, l, c = (sess[x].to_numpy(dtype=float) for x in ("open", "high", "low", "close"))
     t = sess.index.strftime("%H:%M")
     entry, init = float(dec.entry), float(dec.stop)
     risk = entry - init
     cur = init
     status, px, k_exit = None, None, len(sess) - 1
-    if l[j] <= cur:
+
+    def stopped(k):
+        return l[k] <= cur and not (target_first and h[k] >= dec.target and o[k] > cur)
+
+    if stopped(j):
         status, px, k_exit = "stop", min(cur, o[j]), j
     elif not dec.filled_intrabar and h[j] >= dec.target:
         status, px, k_exit = "target", dec.target, j
@@ -234,7 +239,7 @@ def judge_trade(dec: SetupDecision, sess: pd.DataFrame, j: int, cfg: LevelFadeCo
             if o[k] >= dec.target:
                 status, px, k_exit = "target", dec.target, k
                 break
-            if l[k] <= cur:
+            if stopped(k):
                 status = "trail" if cur > init + 1e-9 else "stop"
                 px, k_exit = min(cur, o[k]), k
                 break

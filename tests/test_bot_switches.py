@@ -54,7 +54,7 @@ def test_the_radar_worker_skips_a_switched_off_setup_bot(owner, monkeypatch):
     hist = _hist(_sb_session())
     [t] = harness.run_day(hist, 1, [(silver_bullet, silver_bullet.VARIANTS[0])])
     asof = _done(t["signal_t"]).to_pydatetime()
-    result = _result(hist)
+    result = _result(hist, asof)
     result.quote.price = t["entry"]                # the first quote after the signal bar
     bot_switches.set_enabled("sb-am-bias", False, user_id=owner)
     assert worker.run_setup_bots(owner, "SNXX", result, asof) == []

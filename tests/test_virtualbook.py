@@ -219,8 +219,8 @@ def test_a_bot_is_refused_a_trade_the_fee_eats(owner):
     assert vb.load(user_id=owner) == []
     # A refusal does not use up the bot's one entry of the day.
     assert vb.has_open("NOK", "bot-GO", user_id=owner) is False
-    # +1.5% = $15 gross, $10 net: exactly enough.
-    row = _open(owner, trader="bot-GO", entry=100.0, stop=98.0, target=101.5)
+    # +1.6% = $16 gross, $10 net after $1 drag: exactly enough.
+    row = _open(owner, trader="bot-GO", entry=100.0, stop=98.0, target=101.6)
     assert row["status"] == "open" and row["fee_usd"] == 5.0
 
 
@@ -244,8 +244,8 @@ def test_a_cancelled_order_pays_no_fee(owner):
 
 def test_entry_check_counts_the_fee_on_both_sides():
     c = costs.entry_check(100.0, 98.0, 104.0)
-    assert c.ok and c.net_target == pytest.approx(35.0) and c.net_risk == pytest.approx(25.0)
-    assert c.net_rr == pytest.approx(1.4)              # 2.0 before the fee
+    assert c.ok and c.net_target == pytest.approx(34.0) and c.net_risk == pytest.approx(26.0)
+    assert c.net_rr == pytest.approx(34 / 26)              # 2.0 before the fee
     # The fee is fixed: the same trade on a small stake isn't worth it.
     assert not costs.entry_check(100.0, 98.0, 104.0, 300.0).ok
     assert not costs.entry_check(0.0, 0.0, 0.0).ok

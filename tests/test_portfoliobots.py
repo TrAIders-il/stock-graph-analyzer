@@ -109,10 +109,10 @@ def test_momentum_repicks_at_the_month_end_and_trades_at_the_next_open():
     rules.step_momentum(st, "2027-01-04", _bar(OLD=dict(open=12, close=12), NEW=dict(open=5, close=6),
                                                KEEP=dict(open=10, close=10)), _no_div)
     assert [p["tk"] for p in st["positions"]] == ["NEW", "KEEP"]
-    proceeds = 1000 * 12 - 2.5
+    proceeds = 1000 * 12 - 10
     assert st["positions"][0]["size"] == pytest.approx(proceeds / 2)
     assert st["cash"] == pytest.approx(0.0)
-    assert rules.equity(st) == pytest.approx((proceeds / 2 - 2.5) * 6 / 5 + proceeds / 2 - 2.5)
+    assert rules.equity(st) == pytest.approx((proceeds / 2 - 11.97) * 6 / 5 + proceeds / 2 - 5.99)
 
 
 def test_a_top_up_pays_one_fee():
@@ -184,8 +184,9 @@ def test_three_markets_resets_each_part_to_a_third():
     rules.step_part(st, "us", "2026-12-01", _bar(us1=dict(open=10, close=10), us2=dict(open=20, close=20)),
                     _no_div, lambda x: x)
     total = rules.equity(st)
-    assert total == pytest.approx(70_000.0 - 5)                    # one sale, one buy
-    assert rules.part_value(st["parts"]["us"]) == pytest.approx((70_000 - 2.5) / 3 - 2.5)
+    # 3,000 shares sold and about 1,166 bought at $20.
+    assert total == pytest.approx(70_000.0 - 30 - 11.66)
+    assert rules.part_value(st["parts"]["us"]) == pytest.approx((70_000 - 30) / 3 - 11.66)
 
 
 def test_three_markets_charges_every_order_and_never_overdraws():

@@ -141,14 +141,14 @@ def live_context(frame: pd.DataFrame | None, daily: pd.DataFrame | None,
 
 
 def current_price(quote, now):
-    if quote is None:
-        return None
+    """The quote's price when it is fresh, else None: under 60 seconds old, or 300 for one
+    ``derived`` from bars, whose time is its bar's start. A quote that does not say when it
+    was observed is never fresh, whatever its source."""
     stamp = getattr(quote, "observed_ts", None)
-    if stamp is not None:
-        elapsed = _now_et(now).timestamp() - stamp
-        if not -1 <= elapsed < (300 if getattr(quote, "source", "") == "derived" else 60):
-            return None
-    elif getattr(quote, "source", "") in ("derived", "finnhub"):
+    if stamp is None:
+        return None
+    elapsed = _now_et(now).timestamp() - stamp
+    if not -1 <= elapsed < (300 if getattr(quote, "source", "") == "derived" else 60):
         return None
     px = getattr(quote, "price", None)
     return float(px) if px and 0 < float(px) < float("inf") else None
@@ -158,10 +158,10 @@ def live_fill(dec, ctx, quote, now):
     """A historical touch is a signal. Only a fresh subsequent quote may fill it."""
     from .setups.base import executable
     when = _now_et(now)
-    if not dec.fired or ctx is None or when < ctx.asof + BAR or when >= ctx.asof + 2 * BAR:
+    if not dec.fired or ctx is None or not ctx.decision_at <= when < ctx.decision_at + BAR:
         return None
     ts = getattr(quote, "observed_ts", None)
-    if ts is not None and ts < (ctx.asof + BAR).timestamp():
+    if ts is not None and ts < ctx.decision_at.timestamp():
         return None
     return executable(dec, current_price(quote, when), when)
 

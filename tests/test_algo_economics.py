@@ -94,3 +94,43 @@ def test_history_is_checked_independently_of_probe_schema(tmp_path, monkeypatch)
         algo_gate.run_history(tmp_path, "base", "fast", tmp_path)
     path.write_text(json.dumps({"errors": 0, "verdict": 0}))
     assert algo_gate.run_history(tmp_path, "base", "fast", tmp_path)["verdict"] == 0
+
+
+@pytest.mark.parametrize("qty, fee", [(249, 5), (250, 5), (251, 5.02), (500, 10), (1000, 20)])
+def test_israel_tariff_on_fund_units(qty, fee):
+    assert costs.round_trip_fee(qty) == fee
+    trade = dict(entry=20, stop=19, target=22, raw_exit=22, shares=qty, why="target", fee_usd=5)
+    assert econ.price_trade(trade, costs)["net_usd"] == pytest.approx(1.98 * qty - fee)
+    assert costs.entry_check(20, 19, 22, qty * 20).fee == fee
+
+
+def test_shared_account_reserves_commission_and_reuses_net_proceeds():
+    from stockanalyzer.etf_links import EtfLink
+    def trade(ticker, start, end, pnl):
+        return dict(ticker=ticker, day="2026-12-01", trades=[
+            dict(in_ts=start, **{"in": start, "out": end}, entry=20, shares=50, fee_usd=5, net_usd=pnl)])
+    rows = [trade("A", "10:00", "10:30", -50), trade("B", "10:15", "10:25", 500),
+            trade("C", "10:30", "11:00", 500)]
+    view = ab.shared_account(rows, [EtfLink("A", "X", 2), EtfLink("B", "X", -2)], 1030, 9)
+    assert (view["accepted"], view["refused"], view["net_after_data_usd"]) == (1, 2, -59)
+
+
+def test_frozen_manual_link_and_unknown_fund(tmp_path, monkeypatch):
+    from stockanalyzer import etf_links
+    monkeypatch.setattr(etf_links, "load", lambda user_id: [etf_links.EtfLink("F", "X", -2)])
+    monkeypatch.setattr(ab, "fetch_fund_names", lambda ts, path: {
+        "S": {"kind": "EQUITY", "names": []},
+        "U": {"kind": "ETF", "names": ["Inverse daily fund"]}})
+    manifest = ab.freeze_links(["S", "F"], tmp_path, "owner")
+    assert manifest["F"]["link"]["leverage"] == -2 and manifest["S"]["link"] is None
+    with pytest.raises(ValueError, match="unresolved"):
+        ab.freeze_links(["U"], tmp_path)
+
+
+def test_only_affected_dormant_variants_block_coverage(tmp_path):
+    path = "stockanalyzer/setups/one.py"
+    (tmp_path / path).parent.mkdir(parents=True)
+    (tmp_path / path).write_text('VARIANTS = [Config("active"), Config("dormant")]')
+    history = {"unobserved": ["dormant", "other"], "economics": {"active": {}}}
+    static = [dict(path=path, functions=["signal (changed)"], sensitive=[])]
+    assert algo_gate.affected_bots(static, history, tmp_path) == {"active", "dormant"}
