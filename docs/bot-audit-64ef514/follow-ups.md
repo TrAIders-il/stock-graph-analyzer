@@ -1,5 +1,8 @@
 # Open points for review/gate-math-64ef514
 
+The [next cycle](next-cycle.md) supersedes the release order and item 4 below. Both registered
+experiments remain observable. The current replay cannot issue a promotion verdict for either.
+
 The seven earlier follow-ups, and what is left of each. [fix-plan.md](fix-plan.md) has the status of
 the whole plan.
 
@@ -25,7 +28,9 @@ the whole plan.
    The design is in `algolab/shadows.py` (`DESIGNS`): two shadows, fixed funds, fixed dates. Any
    other run is exploratory and says so. **Decide before 2027-01-04:** its reversal shadow is judged on
    a replay that does not trade like the live reversal bots, so its verdict would not carry over.
-   Drop it, or change how the reversal bots decide first (point 7). The gap shadow can stay.
+   Drop it, or change how the reversal bots decide first (point 7). The gap shadow has the same
+   fault: it changes the volume rule, and the volume of the unfinished bar is exactly what the replay
+   and the live bot read differently. **So the registered design cannot give a verdict at all.**
 5. **Decide on the 1-month RSI.** It is computed from 22 daily bars and is often far from the real one
    (`algolab/LEARNINGS.md`, 2026-12-30). A fix changes scores, so it is a separate `[ALGO]` change.
 6. **Compare with the real trades.** The replay was checked against the worker's code on past

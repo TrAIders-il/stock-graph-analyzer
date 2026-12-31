@@ -123,6 +123,117 @@ def test_no_stop_can_be_placed_either_is_an_emergency_until_it_works(book_db, ca
     assert guard(broker) == (0, 0, 0)
 
 
+def test_entry_disappearing_after_stop_cancel_is_never_proof_of_a_sale(book_db, monkeypatch):
+    """Neither the entry nor its execution can be read, so nobody knows what is left."""
+    broker = opened()
+    read, fills = broker.get_order, broker.fills
+
+    def hide_entry():
+        monkeypatch.setattr(broker, "get_order", lambda cid: None if cid == entry_id(T["id"]) else read(cid))
+        monkeypatch.setattr(broker, "fills", lambda since: [])
+
+    broker.before[("cancel", "stop")] = hide_entry
+    out = client(broker).on_close(T)
+    assert guard(broker) == (10, 0, 0)
+    assert out.action == "emergency" and owed() == [("exit", "emergency")]
+    assert client(broker).recover()[0].action == "emergency"
+    assert client(broker).on_open(trade("t2", "BBB")).action == "skipped"
+    monkeypatch.setattr(broker, "fills", fills)                 # the execution is enough
+    assert client(broker).recover()[0].action == "closed"
+    assert guard(broker) == (0, 0, 0) and not owed()
+
+
+def unlisted(broker, monkeypatch, *ids):
+    read = broker.get_order
+    monkeypatch.setattr(broker, "get_order", lambda cid: None if cid in ids else read(cid))
+
+
+@pytest.mark.parametrize("fills_today", [True, False])
+def test_a_share_held_overnight_can_be_sold_the_next_day(book_db, monkeypatch, fills_today):
+    """IBKR lists finished orders and executions of today only. The first close of an older
+    trade answered "never placed" and forgot the exit. The ledger knows the purchase."""
+    broker = opened()
+    assert client(broker).recover() == []                       # any cycle records the purchase
+    unlisted(broker, monkeypatch, entry_id(T["id"]))
+    if not fills_today:
+        monkeypatch.setattr(broker, "fills", lambda since: [])
+    out = client(broker).on_stop_moved({**T, "stop": 29.6})
+    assert out.action == "modified" and guard(broker) == (10, 10, 0)
+    assert client(broker).on_close(T).action == "closed"
+    assert guard(broker) == (0, 0, 0) and broker.open_orders() == [] and not owed()
+
+
+def test_an_unlisted_entry_without_a_recorded_purchase_is_an_emergency(book_db, monkeypatch):
+    broker = opened()
+    unlisted(broker, monkeypatch, entry_id(T["id"]))
+    monkeypatch.setattr(broker, "fills", lambda since: [])
+    assert client(broker).on_stop_moved({**T, "stop": 29.6}).action == "emergency"
+    assert client(broker).on_close(T).action == "emergency"
+    assert guard(broker) == (10, 10, 0) and owed() == [("exit", "emergency")]
+
+
+def test_an_exit_asked_for_while_offline_is_still_owed(book_db, monkeypatch):
+    broker = opened()
+    router = client(broker)
+    assert router.recover() == []                               # the account is known
+    with monkeypatch.context() as m:
+        def offline(cid):
+            raise BrokerUnavailable("offline")
+        m.setattr(broker, "get_order", offline)
+        assert router.on_close(T).action == "failed"
+        assert owed() == [("exit", "asked")] and guard(broker) == (10, 10, 0)
+    assert client(broker).recover()[0].action == "closed"
+    assert guard(broker) == (0, 0, 0) and not owed()
+
+
+def test_a_trade_that_never_reached_the_broker_leaves_nothing_owed(book_db):
+    broker = account(cls=Fragile)
+    for _ in range(2):
+        assert client(broker).on_close(T).reason == "trade was never placed at the broker"
+        assert owed() == []
+    assert client(broker).on_open(T).action == "placed"
+
+
+def test_shares_are_never_sold_while_the_old_stop_may_still_work(book_db, monkeypatch):
+    """The stop's cancel gets lost and the stop is no longer listed. Selling now would leave
+    a stop for shares the account no longer has."""
+    broker = opened()
+    stop = entry_id(T["id"]) + "-stop"
+    cancel = broker.cancel
+
+    def lost(cid):
+        if cid == stop:
+            unlisted(broker, monkeypatch, stop)
+        else:
+            cancel(cid)
+    monkeypatch.setattr(broker, "cancel", lost)
+    assert client(broker).on_close(T).action == "emergency"
+    assert client(broker).recover()[0].action == "emergency"    # it still shows as an open order
+    assert guard(broker) == (10, 10, 0) and [f.side for f in broker.fills(0)] == ["buy"]
+
+
+def test_an_old_trade_is_not_bought_again_when_its_entry_is_no_longer_listed(book_db, monkeypatch):
+    broker = opened()
+    assert client(broker).on_close(T).action == "closed"
+    unlisted(broker, monkeypatch, entry_id(T["id"]))
+    assert client(broker).on_open(T).reason == "entry already submitted"
+
+
+def test_missing_entry_cannot_clear_an_unfinished_stop_move(book_db, monkeypatch):
+    broker = opened()
+    broker.refuse.add(("modify", "stop"))
+    assert client(broker).on_stop_moved({**T, "stop": 29.6}).action == "failed"
+    read = broker.get_order
+    with monkeypatch.context() as m:
+        m.setattr(broker, "get_order", lambda cid: None if cid == entry_id(T["id"]) else read(cid))
+        m.setattr(broker, "fills", lambda since: [])
+        assert client(broker).recover()[0].action == "emergency"
+        assert owed() == [("stop", "emergency")]
+    broker.refuse.clear()
+    assert client(broker).recover()[0].action == "modified"
+    assert not owed()
+
+
 def test_a_crash_between_the_cancels_and_the_sale_is_found_after_a_restart(book_db):
     broker = opened()
 

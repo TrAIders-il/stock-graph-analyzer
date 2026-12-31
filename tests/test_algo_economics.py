@@ -170,6 +170,17 @@ def test_the_report_keeps_bots_with_an_unreliable_replay_apart():
     assert "not a result yet" not in ab.render_account({"change": whole}, "m", replayed=10, days=10)
 
 
+def test_router_screen_counts_first_signals_and_never_uses_exit_outcomes():
+    rows = [_day("A", _order(), _order("rev-x"), _order(target=20.50),
+                 _order(stop=17), _order(entry=400, stop=390, target=450),
+                 _order(later=True))]
+    screen = ab.router_screen(rows, ["bot"])
+    assert screen["candidates"] == 4 and screen["eligible"] == 1
+    assert screen["no_share"] == screen["geometry_or_cost"] == screen["risk"] == 1
+    rows[0]["trades"][0]["raw_exit"] = 17
+    assert ab.router_screen(rows, ["bot"]) == screen
+
+
 def test_a_renamed_bot_has_the_same_economics():
     """Three bots want the same money at the same moment. The best plan gets it, whatever
     the bots are called; the result of the trade plays no part."""

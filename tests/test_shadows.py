@@ -390,9 +390,36 @@ def _readings(days, trades, design=DESIGN):
         [{"rows": _rows(days), "trades": [t for t in trades if t["day"] in days]}], [], [NEAR_MISS], design)}
 
 
+@pytest.mark.parametrize("shadow", [CLOCK_VOLUME, BY_NAME["shadow-rev-strong-volstop"]])
+def test_a_registered_shadow_cannot_promote_an_unmatched_parent(shadow):
+    rows = [{**r, "shadow": shadow.name} for r in _rows(LATER)]
+    trades = [{**t, "shadow": shadow.name} for t in _edge(LATER, 20)]
+    [out] = shadows.summarize([dict(rows=rows, trades=trades)], [], [shadow],
+                              replace(DESIGN, shadows=(shadow.name,)))
+    assert "unfinished bar" in out["reading"] and out["p"] is None and out["holm_p"] is None
+
+
+@pytest.mark.parametrize("shadow", [CLOCK_VOLUME, BY_NAME["shadow-rev-strong-volstop"]])
+def test_the_active_design_keeps_every_session_and_promotes_nothing(shadow):
+    """The registration as it stands. The last days of December are known data, the window opens
+    on January 4, and days after June 30 used to vanish from the report."""
+    days = sorted(shadows.sessions_between("2026-12-21", "2027-07-02"))
+    rows = [{**r, "shadow": shadow.name} for r in _rows(days)]
+    trades = [{**t, "shadow": shadow.name} for t in _edge(days, 20)]
+    out = shadows.summarize([dict(rows=rows, trades=trades)], [], [shadow], shadows.active_design())
+    assert [(x["sample"], x["from"], x["to"]) for x in out] == [
+        ("known", "2026-12-21", "2026-12-31"), ("prospective", "2027-01-04", "2027-06-30"),
+        ("after", "2027-07-01", "2027-07-02")]
+    assert sum(x["dates"] for x in out) == sum(x["shadow_side"]["trades"] for x in out) == len(days)
+    assert not any(x["promotes"] or x["p"] is not None for x in out)
+    assert "exploratory" in out[1]["reading"] and "exploratory" in out[2]["reading"]
+    assert shadows.exploratory(shadow) and not shadows.exploratory(NEAR_MISS)
+
+
 def test_only_the_registered_design_on_its_last_session_gives_a_verdict():
     trades = _edge(KNOWN + LATER, 20)                         # an edge nobody could miss
     both = _readings(KNOWN + LATER, trades)
+    assert both["prospective"]["promotes"] and not both["known"]["promotes"]
     assert "confirms nothing" in both["known"]["reading"]
     assert "eligible for review, not a release" in both["prospective"]["reading"]
     assert both["prospective"]["holm_p"] < .01

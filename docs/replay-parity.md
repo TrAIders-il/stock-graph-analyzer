@@ -15,14 +15,43 @@ python scripts/live_parity.py compare exports/<time>/all.json --hist .local/pari
 | `simulate` | The radar worker's own code, run through past sessions on a simulated clock. It gets the charts a download held at that second, from 1-minute bars, and keeps them as long as the app's cache does | Differences between the two programs |
 | `compare` | The trades the running app really booked | The same, plus delays, outages and late prices. Use a checkout of the version that made the trades |
 
-A pair is **the same** when the entry is at most 6.5 minutes and 0.25% apart, stop and target
-agree within 0.25%, and both left for the same reason.
+`load` adds to its folder and never replaces a bar (`scripts/parity_archive.py`). Yahoo keeps 1-minute
+bars for 30 days, so run it at least every three weeks. Only finished days enter. A bar that comes back
+with other values keeps its first ones, and both go to `conflicts.json`. **No window that ends on or after
+such a bar can be evidence**, also when the bar is older than the window: the first session already reads a
+year of daily and five years of weekly bars. Bars after the window hold nothing, because every chart is
+cut at the moment of the decision. A split is refused, start another folder. `simulate --evidence` reads a
+frozen copy in `snapshots/`, which later downloads leave alone.
+
+A pair is **the same signal** when both bought in the same five-minute bar, the entry, stop and target
+each differ by at most 0.10 R (R is the replay's planned risk), the money differs by at most 2%, and
+both left for the same reason.
+The report separately compares exit price and net dollars, even for matching signals.
+Missing exits stay unresolved. When one bot has two trades on a ticker-day nobody can say which
+matches which: that day is listed as not compared and the others go on. Minute coverage now counts every expected regular-session minute.
+
+To let the gate use a run as evidence, name its window and a file:
+
+```
+python scripts/live_parity.py simulate SNXX SNDQ NBIZ SOXL --hist .local/parity --from <day> --to <day> --evidence parity.json
+```
+
+The file holds every session of the window and both sides' trades, matched or not. It counts only for
+the code, packages and bars it was made with. Which bots it proves: [algo-gate.md](algo-gate.md).
+
+**One missing minute holds the whole file**, and the message names it. If all five minutes of a bar are absent,
+the worker walks an assumed path. If only some are absent, it builds the bar from those present and carries
+the last observed price through a gap. Either case can hide a fill or change a stop. Could only the minutes from a trade's entry to its
+exit be asked for? Not with this file: it lists booked trades, so it can't show that a gap elsewhere hid
+no fill. Leaving thin sessions out is worse, because stops slip the most there. To narrow it, the file
+would have to record every order either side considered, filled or not. A minute in which nobody
+traded also counts as missing, because Yahoo's bars don't tell the two apart.
 
 ## What a replay may be used for
 
 | Bots | Replay |
 |---|---|
-| `xfade-*`, `sb-*`, `gfr-*`, `lvl-*` and `xfade-score` | **Valid.** They decide on finished 5-minute bars on both sides. `sb-*` made one trade in the sample, `gfr-*` and `lvl-*` none |
+| `xfade-*`, `sb-*`, `gfr-*`, `lvl-*` | Finished-bar research. The sample supports signal agreement only for observed trades. `sb-*` made one trade, `gfr-*` and `lvl-*` none. Unobserved variants remain unverified |
 | `rev-*` | **Not valid for single trades.** Live they react to a touch in the middle of a bar; the replay only sees how the bar ended. Use `simulate` |
 | `bot-gap-mgd`, `bot-gap-score` | Same day and direction, entry up to one bar apart. Their volume is that of the unfinished bar |
 | `bot-GO`, `bot-70` | Not compared yet: neither traded in the sample |
@@ -30,7 +59,8 @@ agree within 0.25%, and both left for the same reason.
 ## Result on 2026-12-30
 
 SNXX, SNDQ, NBIZ and SOXL, ten complete sessions of each (2026-12-04 to 12-23), the radar looking
-once a minute, with real 1-minute bars. 40 ticker-days.
+once a minute, with real 1-minute bars. 40 ticker-days. **Measured with the earlier, wider tolerances**
+(6.5 minutes, 0.25% of the price) and without an evidence file, so it promotes no bot. Run it again.
 
 | Bots | Trades | The same | Other entry | Live only | Worker net $ | Replay net $ |
 |---|---:|---:|---:|---:|---:|---:|
@@ -38,7 +68,9 @@ once a minute, with real 1-minute bars. 40 ticker-days.
 | Gap bots | 4 | 0 | 4 | 0 | +111.34 | +115.36 |
 | Reversal bots | 16 | **1** | 4 | 11 | **-101.04** | **+13.71** |
 
-- **Setups:** same bar, stop, target and exit reason every time. The replay earns $8 more because
+- **Setups:** 29 signals within the comparison tolerances: `xfade-dbl-bottom` 12, `xfade-score` 8,
+  `xfade-early-1r` 7, `xfade-chop` 1, `sb-am-bias` 1. `xfade-score` and `xfade-chop` copy entries of
+  `xfade-dbl-bottom`, so there are about 20 separate signals, not 29. The replay earns $8 more because
   it sells at the stop, while the worker looks every 30 seconds and sells at the price it then finds.
   Seven stops cost $11 more that way, one of them $7.
 - **Gap bots:** the same two signals for both bots, bought one to two minutes earlier.

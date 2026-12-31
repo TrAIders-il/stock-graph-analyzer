@@ -30,6 +30,21 @@ def round_trip_cost(entry):
 
 
 BAR_S = 300                     # an exit is stamped with its bar's start
+# The worker trades these families inside a forming bar. The five-minute replay
+# cannot support a live improvement claim for either (docs/replay-parity.md). For every other
+# bot the claim needs a parity file (``algo_evidence.unproven``).
+FORMING_BAR_BOTS = ("rev-", "bot-gap-")
+
+# The universes a comparison can run on. ``etf``: the leveraged funds the day-trade bots are
+# meant for. ``full`` is mostly ordinary shares, where the same setups behave differently.
+MODES = {
+    "fast": ("SNXX", "SNDQ", "NBIZ", "NBIS"),
+    "etf": ("SNXX", "SNDQ", "NBIZ", "SOXL"),
+    "full": ("INTC", "AMD", "NVDA", "TSLA", "PLTR", "SMCI", "MU", "SNDK",
+             "SNXX", "SNDQ", "NBIZ", "NBIS"),
+}
+
+
 PRIORITY = ("earliest order, then best planned net reward:risk, then ticker, then the plan's own "
             "numbers, then the strategy's place in the frozen list; never the bot's name")
 
@@ -48,8 +63,9 @@ def _placed(t):
     return t.get("placed_ts", t["in_ts"])
 
 
-def allocate(orders, links, cash, related_held, settles=None):
+def allocate(orders, links, cash, related_held, settles=None, trace=None):
     """One cash account, walked in the order things happened. Sets ``refused`` on each order.
+    ``trace``: a list that gets (order, settled cash, unsettled proceeds) before each decision.
 
     An order reserves its cost from ``placed_ts`` (default: its fill, ``in_ts``). Filled, it
     holds the symbol to the end of the bar it leaves in (``out_ts``), because within a bar
@@ -78,6 +94,8 @@ def allocate(orders, links, cash, related_held, settles=None):
         held = working
         settled += sum(usd for when, usd in due if when <= now)
         due = [(when, usd) for when, usd in due if when > now]
+        if trace is not None:
+            trace.append((order, settled, sum(usd for _, usd in due)))
         symbols = [h["ticker"] for h in held]
         related = related_held(links, order["ticker"], symbols)
         cost = order["stake"] + order.get("fee_usd", 0) / 2
@@ -149,6 +167,50 @@ def price_trade(t, costs):
     return dict(net_usd=net, stress_usd=net-q*drag, gross_r=(x-e)/(e-s),
                 r=net/(q*(e-s)), planned_loss=model["loss"],
                 net_rr=model["net_rr"], binary_be=model["break_even"])
+
+
+def cautious(rows, frames):
+    """(``rows`` as bad as their five-minute bars allow, {bot: what is in doubt}).
+
+    A bar's low says that a price was printed, not that the worker, which looks once or twice
+    a minute, was offered it. So a purchase below the bar's open that made money may never have
+    happened: it earns nothing here, while a losing one stays. A stop is sold at the low of its
+    bar, not at the stop. Both sides of a comparison are treated alike, so a trade that did not
+    change still doesn't. A trade whose bars are missing keeps no result."""
+    clocks, out, doubts = {}, {}, {}
+    for (ticker, day), row in rows.items():
+        if ticker not in clocks:
+            bars = frames.get(ticker)
+            clocks[ticker] = {} if bars is None else {
+                (f"{t:%Y-%m-%d}", f"{t:%H:%M}"): (float(o), float(low))
+                for t, o, low in zip(bars.index, bars["open"], bars["low"])}
+        kept = []
+        for t in row.get("trades") or []:
+            if "net_usd" not in t:
+                kept.append(t)
+                continue
+            seen = doubts.setdefault(t["trader"], dict(fills=0, stops=0, missing=0, usd=0.0))
+            stopped = str(t["why"]).startswith("stop")
+            bought = clocks[ticker].get((day, t["in"]))
+            left = clocks[ticker].get((day, t.get("out") or t.get("held_until")))
+            if bought is None or (stopped and left is None):
+                seen["missing"] += 1
+                kept.append({k: v for k, v in t.items() if k != "net_usd"})
+                continue
+            if round(t["entry"], 4) < round(bought[0], 4):
+                seen["fills"] += 1
+                if t["net_usd"] > 0:
+                    seen["usd"] -= t["net_usd"]
+                    continue
+            if stopped and left[1] < t["raw_exit"]:
+                worse = {**t, "raw_exit": left[1]}
+                worse.update(price_trade(worse, _model()))
+                seen["stops"] += 1
+                seen["usd"] += worse["net_usd"] - t["net_usd"]
+                t = worse
+            kept.append(t)
+        out[ticker, day] = {**row, "trades": kept}
+    return out, {bot: x for bot, x in doubts.items() if x["fills"] or x["stops"] or x["missing"]}
 
 
 def paired_test(values, block=5):

@@ -28,19 +28,23 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import date
+from functools import partial
 from pathlib import Path
 
 if __package__:
-    from . import algo_economics as economics
+    from . import algo_economics as economics, algo_evidence as proof
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import algo_economics as economics
+    import algo_evidence as proof
 
 # --------------------------------------------------------------------------- #
 # What counts as "the algorithm".
@@ -61,7 +65,8 @@ CORE = ("stockanalyzer/costs.py", "stockanalyzer/scored_bots.py", "stockanalyzer
         "stockanalyzer/db/repositories/etf_links.py", "stockanalyzer/db/repositories/portfolio_bots.py",
         "stockanalyzer/db/repositories/broker_ledger.py",
         "scripts/algo_economics.py", "scripts/algo_replay_ab.py", "scripts/algo_gate.py",
-        "scripts/algo_probe.py",
+        "scripts/algo_probe.py", "scripts/algo_evidence.py", "scripts/live_parity.py",
+        "scripts/account_check.py", "scripts/algo_trace.py", "scripts/parity_archive.py",
         "stockanalyzer/analysis/", "stockanalyzer/explain/", "stockanalyzer/verdict/",
         "stockanalyzer/sentiment/", "stockanalyzer/strategy.py", SETUPS_DIR)
 INPUTS = ("stockanalyzer/data/", "stockanalyzer/pipeline.py", "stockanalyzer/session.py",
@@ -351,10 +356,71 @@ def metric_regressions(summary: dict) -> list[str]:
 # --------------------------------------------------------------------------- #
 # Layer 3 — full test suite on both trees (confirmed mode).
 # --------------------------------------------------------------------------- #
+def verified_tests(report: Path) -> list[str]:
+    """Only credit a file or test when every collected case in it passed."""
+    from xml.etree import ElementTree
+    seen, incomplete = set(), set()
+    for case in ElementTree.parse(report).iter("testcase"):
+        # Pytest's default JUnit classname is tests.module[.Class].
+        parts = case.get("classname", "").split(".")
+        if len(parts) < 2 or parts[0] != "tests":
+            continue
+        filename = f"tests/{parts[1]}.py"
+        name = case.get("name", "").split("[", 1)[0]
+        pins = {filename, "::".join([filename, *parts[2:], name])}
+        seen.update(pins)
+        if any(case.find(k) is not None for k in ("skipped", "failure", "error")):
+            incomplete.update(pins)
+    return sorted(seen - incomplete)
+
+
+def _test_env(tree: Path, scratch: Path) -> dict:
+    return {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
+            "STOCKANALYZER_DB": f"sqlite:///{(scratch / (tree.name + '-test.db')).as_posix()}"}
+
+
+def prove_on_base(base_tree: Path, root: Path, evidence: dict, scratch: Path) -> dict[str, str]:
+    """{test: "fails" | "passes" | "cannot run"}: every test cited as a ``regression``, as the
+    change wrote it, run against the base's code. Call it after the base's own suite."""
+    wanted = {proof.cited(x) for found in evidence.get("tests", {}).values() for x in found
+              if isinstance(x, dict) and x.get("kind") == "regression"}
+    out = {}
+    for name in sorted(wanted & test_names(root)):
+        file = name.split("::")[0]
+        shutil.copy(root / file, base_tree / file)
+        report = (scratch / "base-proof.xml").resolve()
+        report.unlink(missing_ok=True)
+        subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir",
+                        str(base_tree.resolve()), "--junitxml", str(report), name], cwd=base_tree,
+                       env=_test_env(base_tree, scratch), capture_output=True, text=True, encoding="utf-8")
+        out[name] = proof.base_outcome(report)
+    return out
+
+
+def trace_tests(root: Path, evidence: dict, scratch: Path) -> dict:
+    """Run every cited test once more on the change and note the lines each one runs
+    (``algo_trace.py``): ``{test id: {"lines": {path: [line]}, "starts": ...}}``."""
+    wanted = {proof.cited(x) for found in evidence.get("tests", {}).values() for x in found} & test_names(root)
+    if not wanted:
+        return {}
+    out = (scratch / "trace.json").resolve()
+    out.unlink(missing_ok=True)
+    env = {**_test_env(root, scratch), "ALGO_TRACE_OUT": str(out), "PYTHONPATH": os.pathsep.join(
+        filter(None, (str(Path(__file__).resolve().parent), os.environ.get("PYTHONPATH"))))}
+    proc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "algo_trace",
+                           "--rootdir", str(root.resolve()), *sorted(wanted)],
+                          cwd=root, env=env, capture_output=True, text=True, encoding="utf-8")
+    if not out.exists():
+        print(f"[algo-gate] tests could not be traced: {proc.stdout[-600:]} {proc.stderr[-600:]}", file=sys.stderr)
+        return {}
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
 def run_pytest(tree: Path, scratch: Path) -> dict:
-    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
-           "STOCKANALYZER_DB": f"sqlite:///{(scratch / (tree.name + '-test.db')).as_posix()}"}
-    proc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rf"],
+    env = _test_env(tree, scratch)
+    report = (scratch / (tree.name + "-tests.xml")).resolve()
+    proc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rf",
+                           "--rootdir", str(tree.resolve()), "--junitxml", str(report)],
                           cwd=tree, env=env, capture_output=True, text=True, encoding="utf-8")
     failed = sorted(set(re.findall(r"^FAILED (\S+)", proc.stdout, re.M)))
     if proc.returncode not in (0, 1) or (proc.returncode and not failed) or re.search(
@@ -362,7 +428,7 @@ def run_pytest(tree: Path, scratch: Path) -> dict:
         raise RuntimeError(f"unusable test run (exit {proc.returncode}) "
                            f"{proc.stdout[-800:]} {proc.stderr[-400:]}")
     tail = (proc.stdout.strip().splitlines() or [""])[-1]
-    return {"failed": failed, "tail": tail, "code": proc.returncode}
+    return {"failed": failed, "tail": tail, "code": proc.returncode, "verified": verified_tests(report)}
 
 
 # --------------------------------------------------------------------------- #
@@ -462,12 +528,28 @@ def render(ctx: dict) -> str:
 # --------------------------------------------------------------------------- #
 # Layer 4 — real-history A/B (non-swing bots + every setup).
 # --------------------------------------------------------------------------- #
-def run_history(root: Path, merge_base: str, mode: str, scratch: Path, all_days=False, owner=None, monthly_data=None) -> dict:
+ROWS = "history-rows.json"      # the replayed trades behind ``history.json``
+
+
+def judged_days(evidence: dict, today: str) -> list[str]:
+    """The replay options that keep a claimed improvement to its own sessions, up to yesterday.
+    Before the first of them the replay runs on known data, and ``judge`` says so."""
+    from datetime import timedelta
+    first, last = evidence.get("first_session"), evidence.get("last_session")
+    if evidence.get("claim") != "improvement" or not first or not last:
+        return []
+    end = min(last, (date.fromisoformat(today) - timedelta(days=1)).isoformat())
+    return ["--from", first, "--to", end] if first <= end else []
+
+
+def run_history(root: Path, merge_base: str, mode: str, scratch: Path, all_days=False, owner=None, monthly_data=None,
+                days=()) -> dict:
     """Run ``algo_replay_ab.py`` (base = merge-base, change = this working tree)."""
     out = scratch / "history.json"
     script = Path(__file__).resolve().with_name("algo_replay_ab.py")
     proc = subprocess.run([sys.executable, str(script), "--base", merge_base, "--mode", mode,
-                           "--json", str(out)] + (["--all-days"] if all_days else [])
+                           "--json", str(out), "--rows", str(scratch / ROWS), *days]
+                          + (["--all-days"] if all_days else [])
                           + (["--owner", owner] if owner else [])
                           + (["--monthly-data-usd", str(monthly_data)] if monthly_data is not None else []),
                           cwd=root, capture_output=True, text=True,
@@ -479,6 +561,26 @@ def run_history(root: Path, merge_base: str, mode: str, scratch: Path, all_days=
     if result.get("errors") != 0 or result.get("verdict") != proc.returncode:
         raise RuntimeError("history errors or inconsistent verdict")
     return result
+
+
+def run_account(root: Path, scratch: Path) -> Path:
+    """``account_check.py`` on the rows of ``run_history``. The file it writes, there or not:
+    ``algo_evidence.read_account`` holds the claim when it is missing or says anything else."""
+    out = scratch / "account.json"
+    proc = subprocess.run([sys.executable, str(Path(__file__).resolve().with_name("account_check.py")),
+                           str(scratch / ROWS), "--evidence", str(out)],
+                          cwd=root, capture_output=True, text=True, encoding="utf-8")
+    if not out.exists():
+        print(f"[algo-gate] account check failed: {proc.stderr[-1200:]}", file=sys.stderr)
+    return out
+
+
+def with_drift(scratch: Path, parity: dict) -> dict:
+    """The economics of ``run_history`` again, with each trade as far off as worker and replay were
+    seen to be (``algo_evidence.with_drift``)."""
+    linked = json.loads((scratch / ROWS).read_text(encoding="utf-8"))["linked"]
+    sides = [{(r["ticker"], r["day"]): r for r in linked[side]} for side in ("base", "change")]
+    return economics.evidence(*proof.with_drift(*sides, parity))
 
 
 def edited_variants(static, root) -> set[str]:
@@ -503,10 +605,30 @@ def read_evidence(path: str | None) -> dict:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if data.get("claim") not in ("correction", "improvement"):
         raise ValueError("evidence: claim must be correction or improvement")
-    if data["claim"] == "improvement" and not (
-            data.get("family") and data.get("effect_usd", 0) > 0 and data.get("registered")):
-        raise ValueError("evidence: an improvement declares its family, effect_usd and registered date")
-    for field, kind in (("because", dict), ("tests", dict), ("family", list)):
+    if data["claim"] == "improvement":
+        family, effect = data.get("family"), data.get("effect_usd")
+        minimum = data.get("min_changed", 30)
+        if (not isinstance(family, list) or not family
+                or any(not isinstance(b, str) or not b.strip() or b.strip() != b for b in family)
+                or len(set(family)) != len(family)
+                or type(effect) not in (int, float) or not math.isfinite(effect) or effect <= 0
+                or type(minimum) is not int or minimum < 1):
+            raise ValueError("evidence: require distinct strategies, positive effect_usd and positive min_changed")
+        if data.get("universe") not in economics.MODES:
+            raise ValueError("evidence: an improvement names the universe it is judged on, one of "
+                             + ", ".join(sorted(economics.MODES)))
+        try:
+            date.fromisoformat(data.get("registered"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("evidence: an improvement needs a valid registration date") from exc
+        ends = [data[k] for k in ("first_session", "last_session") if data.get(k) is not None]
+        try:                                 # without them the claim is held, see ``chronology``
+            in_order = [date.fromisoformat(x).isoformat() for x in ends] == ends == sorted(ends)
+        except (TypeError, ValueError):
+            in_order = False
+        if not in_order:
+            raise ValueError("evidence: first_session and last_session are dates, in that order")
+    for field, kind in (("because", dict), ("tests", dict), ("family", list), ("remeasured", dict)):
         if not isinstance(data.get(field, kind()), kind):
             raise ValueError(f"evidence: {field} must be a {kind.__name__}")
     # One entry may speak for several things: "bot-a, bot-b": ...
@@ -515,9 +637,27 @@ def read_evidence(path: str | None) -> dict:
     return data
 
 
+def has_dollars(shared) -> bool:
+    """Does the replay's shared account give finite dollars for both sides, and for the finished
+    bars where it lists them? A NaN is neither above nor below anything, so it would look like no fall."""
+    try:
+        return all(math.isfinite(view[k]) for side in ("base", "change")
+                   for view in (shared[side], shared[side].get("finished_bars", shared[side]))
+                   for k in ("net_usd", "drawdown"))
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
 def judge(*, evidence: dict, static: list[dict], history: dict | None, algo_change: bool, behavior: bool,
-          edited: set[str], worse: list[str], failed: list[str], known_tests: set[str]) -> tuple[dict, list[str]]:
+          edited: set[str], worse: list[str], failed: list[str], known_tests: set[str],
+          verified: set[str] | None = None, on_base: dict[str, str] | None = None,
+          parity: dict | None = None, timing: tuple[list[str], list[str]] | None = None,
+          ran=None, account: dict | None = None, drifted: dict | None = None) -> tuple[dict, list[str]]:
     """({"correctness": problems, "economics": problems}, notes) of a confirmed change.
+    ``on_base``: ``prove_on_base``. ``ran``: ``algo_evidence.not_run`` of this comparison.
+    ``parity``: ``algo_evidence.read_parity``. ``timing``: ``algo_evidence.chronology``.
+    ``account``: ``algo_evidence.read_account``. ``drifted``: ``with_drift``. Only an improvement
+    needs the last four, and without one of them it is held.
 
     Two questions with different answers. Correctness: is what moved explained, pinned by a
     test, and seen on every usable day? A correction may well lower historical profit and
@@ -526,7 +666,8 @@ def judge(*, evidence: dict, static: list[dict], history: dict | None, algo_chan
     is no evidence either way, and neither is one nobody trades."""
     because, tests = evidence.get("because", {}), evidence.get("tests", {})
     correctness, economic, notes = [], [], []
-    needs = {}                                   # what must be explained -> how it moved
+    touched = proof.changed_names(static)
+    needs = {}                                  # what must be explained -> how it moved
     if history:
         if algo_change and not history.get("all_days"):
             correctness.append("Selected history cannot clear a changed algorithm. Use full history and all days.")
@@ -561,18 +702,40 @@ def judge(*, evidence: dict, static: list[dict], history: dict | None, algo_chan
         pinned = tests.get(name) or []
         if not pinned:
             correctness.append(f"No test named for {name} in the evidence file.")
-        for test in pinned:
+        for entry in pinned:
+            test = proof.cited(entry)
             if test not in known_tests:
                 correctness.append(f"{name}: the named test {test} does not exist.")
             elif any(f == test or f.startswith((test + "::", test + "[")) for f in failed):
                 correctness.append(f"{name}: the named test {test} fails.")
+            elif verified is not None and test not in verified:
+                correctness.append(f"{name}: no complete passing run for {test}. Check skips or name a passing test.")
+            elif why := proof.uncovered(entry, touched, on_base or {}, ran):
+                correctness.append(f"{name}: {test} {why}.")
+            else:
+                there = ", fails on the base" if entry["kind"] == "regression" else ""
+                notes.append(f"{name}: {test} ({entry['kind']}{there}) runs the change in {', '.join(entry['covers'])}. "
+                             f"{entry['why']}")
     results = []
+    if history:
+        notes += [f"{bot}, uncertain: {x['fills']} purchases below the bar's open, {x['stops']} stops whose bar "
+                  f"traded lower, {x['missing']} trades without bars, at worst {x['usd']:+.2f} $."
+                  for bot, x in sorted(history.get("doubts", {}).items()) if bot in history["changed_bots"]]
     if history:
         results += [f"Regression rule: {x}" for x in history.get("regressions", [])]
         results += [f"Drop that hangs on exceptional days: {x}" for x in history.get("noise", [])]
-        account = history.get("account")
-        if account:
-            old, new = account["base"], account["change"]
+        # The replay's own account. Never call it ``account``: that is the independent check of it.
+        shared = history.get("account")
+        if shared and not has_dollars(shared):
+            correctness.append("Unusable shared account results: a side or a dollar figure is missing or not a number.")
+        elif shared:
+            old, new = shared["base"], shared["change"]
+            if "finished_bars" in old and "finished_bars" in new:
+                notes.append(f"All bots, diagnostic only (includes forming bars) {old['net_usd']:+.2f} "
+                             f"→ {new['net_usd']:+.2f} $. The shared account check uses finished bars.")
+                old, new = old["finished_bars"], new["finished_bars"]
+            elif evidence.get("claim") == "improvement":
+                economic.append("Missing finished-bar account comparison.")
             line = (f"Shared account: net {old['net_usd']:+.2f} → {new['net_usd']:+.2f} $, "
                     f"drawdown {old['drawdown']:.2f} → {new['drawdown']:.2f} $")
             fell = new["net_usd"] < old["net_usd"] - .005 or new["drawdown"] > old["drawdown"] + .005
@@ -581,10 +744,50 @@ def judge(*, evidence: dict, static: list[dict], history: dict | None, algo_chan
             correctness.append("Missing shared account results.")
     claim = evidence.get("claim")
     if claim == "improvement":
+        late, dated = timing or (["Nobody checked that the rule came before its data."], [])
+        economic += late
+        notes += dated
         if history:
-            shown = economics.promotion(history["economics"], evidence["family"], evidence["effect_usd"],
-                              evidence.get("min_changed", 30))
+            late, dated = proof.window(evidence, history)
+            economic += late
+            notes += dated
+            mode = history.get("ctx", {}).get("mode")
+            if mode != evidence.get("universe") or not history.get("all_days"):
+                economic.append(f"An improvement is judged on all days of the universe it named beforehand "
+                                f"({evidence.get('universe')}). This ran {mode}"
+                                + ("." if history.get("all_days") else " on selected days."))
+            unproven = {bot: proof.unproven(bot, parity, evidence.get("universe")) for bot in evidence["family"]}
+            economic += [f"{bot}: {why}." for bot, why in unproven.items() if why]
+            if shifted := proof.other_window(parity, evidence):
+                economic.append(shifted)
+            bar = evidence["family"], evidence["effect_usd"], evidence.get("min_changed", 30)
+            shown = economics.promotion(history["economics"], *bar)
             economic += [f"{bot}: {why}." for bot, why in shown.items() if why]
+            if "cautious" in history:
+                worst = economics.promotion(history["cautious"], *bar)
+                economic += [f"{bot}: uncertain. The gain needs fills or stop prices nobody saw. Without them: "
+                             f"{worst[bot]}." for bot, why in shown.items() if not why and worst[bot]]
+            else:
+                economic.append("Fills inside a bar and stop gaps were not counted.")
+            # Trades that count as the same still differ in dollars. A small gain may be only that.
+            compared = [bot for bot, why in unproven.items() if not why]
+            if compared and drifted is None:
+                economic.append("Nobody asked whether the dollars between worker and replay could make up the gain.")
+            elif compared:
+                worst = economics.promotion(drifted, *bar)
+                notes += [f"{bot}: {proof.drift_note(bot, parity)}." for bot in compared]
+                economic += [f"{bot}: uncertain. What worker and replay were seen to differ by could overturn the gain. "
+                             f"With it: {worst[bot]}." for bot in compared if not shown[bot] and worst[bot]]
+            if account is None:
+                economic.append("Nobody held the shared account against the router and an account worked out by hand.")
+            elif not isinstance(account, dict) or not all(
+                    isinstance(account.get(k), list) for k in ("problems", "notes", "bots")):
+                economic.append("The account check can't be read, so it shows nothing.")
+            else:
+                economic += account["problems"] or [
+                    f"{bot}: the account check saw no order of it." for bot in evidence["family"]
+                    if bot not in account["bots"] and not bot.startswith(economics.FORMING_BAR_BOTS)]
+                notes += account["notes"]
             economic += [f"{bot}: worse than before (paired interval below zero)." for bot in history["changed_bots"]
                          if bot not in shown and history["economics"].get(bot, {}).get("change") == "negative"]
         else:
@@ -638,12 +841,13 @@ def main() -> int:
                     help="also run the full pytest suite on base and change (implied by "
                          "--confirmed-algo-change; does NOT confirm anything)")
     ap.add_argument("--evidence", help="JSON file with the claim of this change (docs/algo-gate.md)")
+    ap.add_argument("--parity", help="file of live_parity.py simulate --evidence, for a claimed improvement")
     ap.add_argument("--report", help="also write the markdown report here")
     ap.add_argument("--monthly-data-usd", type=float, help="subscription per calendar month touched")
     ap.add_argument("--owner", help="use stored ETF links for this owner")
-    ap.add_argument("--keep-json", help="directory to keep both probe JSON files")
+    ap.add_argument("--keep-json", help="directory to keep both probe JSON files and the account check")
     ap.add_argument("--all-days", action="store_true", help="replay every available day in history")
-    ap.add_argument("--history", choices=("fast", "full"),
+    ap.add_argument("--history", choices=tuple(economics.MODES),
                     help="also replay real history for the non-swing bots and every setup "
                          "(scripts/algo_replay_ab.py); confirmed mode runs `fast` by default")
     args = ap.parse_args()
@@ -700,7 +904,8 @@ def main() -> int:
         history = None
         if history_mode:
             print(f"[algo-gate] real-history A/B ({history_mode}) …", file=sys.stderr)
-            history = run_history(root, merge_base, history_mode, scratch, args.all_days, args.owner, args.monthly_data_usd)
+            history = run_history(root, merge_base, history_mode, scratch, args.all_days, args.owner,
+                                  args.monthly_data_usd, judged_days(evidence, date.today().isoformat()))
             moved = history_moves(history)
             if history.get("signal_only") or history.get("added"):
                 algo_change = True
@@ -756,10 +961,27 @@ def main() -> int:
                 broken.append("No dated `algolab/LEARNINGS.md` entry (required by CLAUDE.md).")
             if cmp_["errors"]:
                 broken.append("The probe errored on one side; behavior could not be compared.")
+            improves = evidence.get("claim") == "improvement"
+            parity = proof.read_parity(args.parity, root) if args.parity and improves else None
+            account = None
+            if improves and history:
+                print("[algo-gate] account check …", file=sys.stderr)
+                file = run_account(root, scratch)
+                account = proof.read_account(file, history, root)
+                if args.keep_json and file.exists():
+                    shutil.copy(file, Path(args.keep_json) / "account.json")
+            print("[algo-gate] what the named tests run …", file=sys.stderr)
             found, notes = judge(
+                on_base=prove_on_base(base_tree, root, evidence, scratch),
+                ran=partial(proof.not_run, root, proof.changed_lines(root, merge_base, static),
+                            trace_tests(root, evidence, scratch)),
+                parity=parity, account=account,
+                drifted=with_drift(scratch, parity) if parity and not parity["problems"] and history else None,
+                timing=proof.chronology(args.evidence, evidence, root) if improves else None,
                 evidence=evidence, static=static, history=history, algo_change=algo_change,
                 behavior=behavior_changed, edited=edited_variants(static, root), worse=worse,
-                failed=ctx["pytest"]["change"]["failed"], known_tests=test_names(root))
+                failed=ctx["pytest"]["change"]["failed"], known_tests=test_names(root),
+                verified=set(ctx["pytest"]["change"]["verified"]))
             ctx["judged"], ctx["claim"], ctx["notes"] = found, evidence.get("claim"), notes
             if broken:
                 ctx["verdict"] = "FAIL: test, probe or audit requirements"

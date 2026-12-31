@@ -82,12 +82,8 @@ else:  # the isolated worker runs by path with python -I
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import algo_economics as economics
 
-MODES = {
-    "fast": ("SNXX", "SNDQ", "NBIZ", "NBIS"),
-    "full": ("INTC", "AMD", "NVDA", "TSLA", "PLTR", "SMCI", "MU", "SNDK",
-             "SNXX", "SNDQ", "NBIZ", "NBIS"),
-}
-MAX_DAYS = {"fast": 20, "full": 12}     # replayed ticker-days per ticker (bots)
+MODES = economics.MODES
+MAX_DAYS = {"fast": 20, "etf": 20, "full": 12}     # replayed ticker-days per ticker (bots)
 MARKET = "QQQ"              # market proxy loaded beside the bars (setups' ctx.market)
 GAP_PICK = 0.01             # a gap this size either way may become a Gap-and-Go day
 WIN_PCT_DROP = 5.0          # points of win % an existing bot/setup may not lose
@@ -143,6 +139,18 @@ def tree_fingerprint(tree: Path) -> str:
         h.update(p.relative_to(tree).as_posix().encode())
         h.update(p.read_bytes())
     return h.hexdigest()
+
+
+def packages() -> dict[str, str]:
+    """The versions a decision or a session depends on. The same code on others is another run."""
+    from importlib import metadata
+    out = {"python": ".".join(map(str, sys.version_info[:3]))}
+    for name in ("pandas", "numpy", "scipy", "exchange-calendars"):
+        try:
+            out[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            out[name] = "missing"
+    return out
 
 
 def replay_scan_spread(t):
@@ -325,7 +333,9 @@ def worker(tree: Path, hist_dir: Path, out: Path, start: str | None, end: str | 
     if cache_dir is not None:
         symbols = {ticker, manifest["market"]} | ({link["underlying"]} if link else set())
         fingerprint = hashlib.sha256(json.dumps(
-            [record, sorted(live), {t: manifest["data"][t] for t in sorted(symbols)}],
+            # Only the baseline may drop a legacy unfillable final-bar order.
+            # Never reuse its exception when that tree is the candidate.
+            [side, record, sorted(live), {t: manifest["data"][t] for t in sorted(symbols)}, packages()],
             sort_keys=True).encode())
         for dep in (Path(__file__), Path(economics.__file__)):
             fingerprint.update(hashlib.sha256(dep.read_bytes()).digest())
@@ -548,7 +558,37 @@ def _epoch(day: str, clock: str) -> float:
 
 # Live, these act on the bar still forming; the replay only knows finished bars. Their
 # replayed trades are not the app's (docs/replay-parity.md).
-FORMING_BAR_BOTS = ("rev-", "bot-gap-")
+FORMING_BAR_BOTS = economics.FORMING_BAR_BOTS
+
+
+def router_screen(rows, strategies):
+    """Isolated first signals under the router defaults, without claiming broker fills."""
+    from stockanalyzer.brokers.base import round_price
+    from stockanalyzer.brokers.config import RouterSettings
+    from stockanalyzer.brokers.router import plan_qty
+    limits, costs = RouterSettings(), _costs()
+    totals, eligible = Counter(), Counter()
+    for row in rows:
+        for t in row["trades"]:
+            if t["trader"] not in strategies or t.get("later"):
+                continue
+            totals["candidates"] += 1
+            entry, stop, target = (round_price(t[k]) for k in ("entry", "stop", "target"))
+            qty = plan_qty(t.get("stake", limits.max_order_usd), entry, limits.max_order_usd)
+            if qty < 1:
+                totals["no_share"] += 1
+                continue
+            check = costs.entry_check(entry, stop, target, qty * entry)
+            if not check.ok:
+                totals["geometry_or_cost"] += 1
+            elif check.net_risk + qty * stop * limits.gap_stress > limits.daily_loss_limit_usd:
+                totals["risk"] += 1
+            else:
+                eligible[t["trader"]] += 1
+    return {"cap": limits.max_order_usd, "budget": limits.daily_loss_limit_usd,
+            "gap_stress": limits.gap_stress, "by_bot": dict(eligible),
+            "eligible": sum(eligible.values()), **{k: totals[k] for k in
+            ("candidates", "no_share", "geometry_or_cost", "risk")}}
 
 
 def account_views(rows, links, cash, monthly_data=None, strategies=(), later=False) -> dict:
@@ -557,7 +597,8 @@ def account_views(rows, links, cash, monthly_data=None, strategies=(), later=Fal
     rows = list(rows)
     view = shared_account(rows, links, cash, monthly_data, strategies, later)
     sure = [s for s in strategies if not s.startswith(FORMING_BAR_BOTS)]
-    return {**view, "finished_bars": shared_account(rows, links, cash, monthly_data, sure, later)}
+    return {**view, "finished_bars": shared_account(rows, links, cash, monthly_data, sure, later),
+            "router_screen": router_screen(rows, sure)}
 
 
 def render_account(account: dict, manifest: str, replayed: int, days: int) -> str:
@@ -577,6 +618,15 @@ def render_account(account: dict, manifest: str, replayed: int, days: int) -> st
                        f"| {why} | {v['too_small']} | {v['later_taken']} | {v['later_unknown']} |")
         if whole["data_cost_usd"] is not None:
             out.append(f"| {side} | all, after data subscription | {whole['net_after_data_usd']:+.2f} | | | | | | | |")
+    out += ["", "The simulated account uses each bot's stake. The following separate check applies the "
+            "router defaults to first signals from finished-bar bots, each with a fresh loss budget. "
+            "It excludes cash competition, earlier losses and order execution.", ""]
+    for side, whole in account.items():
+        if screen := whole.get("router_screen"):
+            out.append(f"- {side} at ${screen['cap']:g} per order and ${screen['budget']:g} loss budget, "
+                       f"{screen['eligible']} of {screen['candidates']} eligible. "
+                       f"No share {screen['no_share']}, geometry or costs {screen['geometry_or_cost']}, "
+                       f"risk {screen['risk']}.")
     cash = {f"${v['cash']:,.0f}" for v in account.values()}
     return "\n".join([*out, "", f"Starting cash {', '.join(sorted(cash))}. Too small: under one share, or not "
                       "worth the fee."]) + "\n"
@@ -1300,11 +1350,13 @@ def main(argv=None) -> int:
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--report", help="also write the markdown report here")
     ap.add_argument("--json", dest="json_out", help="also write the comparison as JSON")
+    ap.add_argument("--rows", help="also write the replayed trades of both sides, with their "
+                    "manifest, for scripts/account_check.py and the gate's drift check")
     ap.add_argument("--refresh", action="store_true",
                     help="fetch today's bars (default: reuse the newest cached fetch)")
     ap.add_argument("--no-cache", action="store_true", help="replay every day again")
     ap.add_argument("--max-days", type=int, help="ticker-days per ticker the bots replay "
-                    "(default: fast 20, full 12; gap days first, then the most active)")
+                    "(default: fast and etf 20, full 12; gap days first, then the most active)")
     ap.add_argument("--all-days", action="store_true", help="replay the bots on every day")
     ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--load-only", action="store_true", help=argparse.SUPPRESS)
@@ -1479,8 +1531,9 @@ def main(argv=None) -> int:
 
         frames = load_frames(hist, tickers)
         raw_rows: dict = {}
-        cmp_ = compare(collect("base", base_tree), collect("change", change_tree),
-                       raw_change=raw_rows.get("change"))
+        linked_rows = {side: collect(side, tree) for side, tree in trees.items()}
+        cmp_ = compare(linked_rows["base"], linked_rows["change"], raw_change=raw_rows.get("change"))
+        worst = {side: economics.cautious(rows, frames) for side, rows in linked_rows.items()}
         account = {side: account_views(rows.values(), links, a.cash, a.monthly_data_usd,
                                        manifest["strategies"][side], all(later))
                    for side, rows in raw_rows.items()}
@@ -1488,6 +1541,7 @@ def main(argv=None) -> int:
         days = sorted({d for _, d in cmp_["keys"]})
         if not days or {tk for tk, d in cmp_["keys"]} != set(tickers) or not replayed:
             raise ValueError("no comparable days for one or more requested tickers")
+        complete = set.intersection(*(set(usable_days(manifest, tk)) for tk in tickers))
         ctx = {"base": a.base,
                "change": a.change or (_git("branch", "--show-current", cwd=root) or "working tree"),
                "mode": a.mode if not a.tickers else "custom", "tickers": tickers,
@@ -1501,9 +1555,12 @@ def main(argv=None) -> int:
                           + (f"{len(parity_bad)} mismatches: " + "; ".join(parity_bad[:10])
                              if parity_bad else "replay book and harness agree")
                           if parity_checked else None),
-               "coverage": (f"bots replayed on {replayed} of {cmp_['days']} ticker-days "
-                            f"({'every day' if not max_days else f'≤{max_days}/ticker: gap ≥1% days, then the widest ranges'}); "
-                            f"setups on all {cmp_['days']}")}
+               "complete_dates": sorted(complete), "expected_dates": manifest["sessions"],
+               "coverage": (f"{len(complete)} of {len(manifest['sessions'])} dates have all symbols, "
+                            f"{len(days) - len(complete)} have some and {len(manifest['sessions']) - len(days)} "
+                            f"have none. Bots replayed on {replayed} of {cmp_['days']} usable ticker-days "
+                            f"({'all usable days' if not max_days else f'≤{max_days}/ticker: gap ≥1% days, then the widest ranges'}). "
+                            f"Setups on all {cmp_['days']} usable ticker-days")}
         from stockanalyzer import setup_bots, replay as controlled, scored_bots
         roster = (set(setup_bots.bot_names()) | {b.name for b in scored_bots.BOTS}
                   | {cfg.name for mod in controlled.SETUPS.values() for cfg in mod.VARIANTS}
@@ -1512,6 +1569,10 @@ def main(argv=None) -> int:
         unobserved = sorted(roster - set(cmp_["economics"]))
         report = render(cmp_, ctx)
         report += "\n\n" + "\n".join(economics.table(independent, "Independent strategies"))
+        report += "\n\n## What the bars cannot show (change side)\n\n" + ("\n".join(
+            f"- `{bot}`: {x['fills']} purchases below the bar's open that nobody saw the worker get, {x['stops']} "
+            f"stops whose bar traded lower, {x['missing']} trades without their bars. At worst {x['usd']:+.2f} $."
+            for bot, x in sorted(worst["change"][1].items())) or "Nothing: every fill was at an open or a target.")
         report += "\n\n## Sessions left out of both sides\n\n" + ("\n".join(
             f"- {line}" for line in ctx["input_problems"]) or "None: every expected bar is there.")
         if unfilled:
@@ -1524,14 +1585,24 @@ def main(argv=None) -> int:
         sys.stdout.buffer.write(report.encode("utf-8"))
         if a.report:
             Path(a.report).write_text(report, encoding="utf-8")
+        rows_id = None
+        if a.rows:                                 # "linked": what the statistics below are made of
+            raw = json.dumps(
+                {"manifest": manifest, "hist": str(hist), "later": all(later),
+                 "linked": {side: list(rows.values()) for side, rows in linked_rows.items()},
+                 **{side: list(rows.values()) for side, rows in raw_rows.items()}}, default=str).encode()
+            Path(a.rows).write_bytes(raw)
+            rows_id = hashlib.sha256(raw).hexdigest()
         if a.json_out:
             Path(a.json_out).write_text(json.dumps(
-                {"ctx": ctx, "unobserved": unobserved, "verdict": exit_code(cmp_), "regressions": cmp_["regressions"],
+                {"ctx": ctx, "rows": rows_id, "unobserved": unobserved, "verdict": exit_code(cmp_), "regressions": cmp_["regressions"],
                  "changed_bots": cmp_["changed_bots"], "book": cmp_["book"],
                  "bots": cmp_["bots"], "diff_days": len(cmp_["diff_days"]),
                  "errors": len(cmp_["errors"]), "noise": cmp_["noise"],
                  "exposures": cmp_["exposures"], "account": account, "independent": independent,
                  "economics": cmp_["economics"], "unfilled": unfilled, "all_days": not max_days,
+                 "cautious": economics.evidence(worst["base"][0], worst["change"][0]),
+                 "doubts": worst["change"][1],
                  "input_problems": ctx["input_problems"], "signal_only": len(cmp_["signal_only"]),
                  "added": cmp_["added"], "paired": cmp_["paired"],
                  "report": report}, default=str),

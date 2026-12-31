@@ -207,6 +207,13 @@ def sessions_between(start: str, end: str) -> set[str]:
     return {f"{d:%Y-%m-%d}" for d in calendar().sessions_in_range(start, end)}
 
 
+def exploratory(shadow: Shadow) -> bool:
+    """Does its live parent act on an unfinished bar, so that this replay compares two bots
+    nobody runs? No result here can then promote the shadow, whatever its design says."""
+    from scripts.algo_economics import FORMING_BAR_BOTS
+    return shadow.parent.startswith(FORMING_BAR_BOTS)
+
+
 def off_design(design: Design, tickers: list[str], links: list) -> str:
     """Why this run is not the registered one, or an empty string."""
     if sorted(tickers) != sorted(design.universe):
@@ -518,6 +525,7 @@ def judge_family(results: list[dict], design: Design) -> None:
             row["reading"] = "better only because of one date. Not eligible for promotion"
         else:
             row["reading"] = "better than parent after Holm correction: eligible for review, not a release"
+            row["promotes"] = True
 
 
 def summarize(results: list[dict], links: list, shadows=SHADOWS, design: Design | None = None) -> list[dict]:
@@ -527,7 +535,10 @@ def summarize(results: list[dict], links: list, shadows=SHADOWS, design: Design 
 
     ``known``: sessions before the rule, or the design that registers it, was frozen. They
     show faults and confirm nothing. ``prospective``: the rest. Only the registered ``design``, run to its own last session,
-    gets a verdict; without it, or for a shadow outside it, the sample is exploratory."""
+    gets a verdict; without it, or for a shadow outside it, the sample is exploratory.
+    ``after``: sessions past a design's last one, shown apart so that none disappears.
+
+    ``promotes`` is True only for a verdict that found the shadow better."""
     rows = [r for x in results for r in x["rows"]]
     trades = [t for x in results for t in x["trades"]]
     days = sorted({r["day"] for r in rows})
@@ -536,7 +547,8 @@ def summarize(results: list[dict], links: list, shadows=SHADOWS, design: Design 
         registered = design is not None and s.name in design.shadows
         first, last = (design.start, design.end) if registered else (s.since, "9999")
         for name, sample in (("known", [d for d in days if d < first]),
-                             ("prospective", [d for d in days if first <= d <= last])):
+                             ("prospective", [d for d in days if first <= d <= last]),
+                             ("after", [d for d in days if d > last])):
             if not sample:
                 continue
             mine = {side: as_of([t for t in trades if (t["shadow"], t["side"]) == (s.name, side)],
@@ -557,12 +569,20 @@ def summarize(results: list[dict], links: list, shadows=SHADOWS, design: Design 
                 "delta_no_best": round(sum(delta) - max(delta), 2),
                 "skipped": [took["parent"][k] for k in sorted(took["parent"].keys() - took["shadow"].keys())],
                 "added": [took["shadow"][k] for k in sorted(took["shadow"].keys() - took["parent"].keys())],
-                "mean_daily_usd": statistics.mean(delta), "daily_ci": None, "p": None, "holm_p": None}
+                "mean_daily_usd": statistics.mean(delta), "daily_ci": None, "p": None, "holm_p": None,
+                "promotes": False}
             out.append(result)
             if name == "known":
                 result["reading"] = "known sample: shows faults, confirms nothing"
+            elif name == "after":
+                result["reading"] = f"exploratory: after the design's last session {last}, no verdict"
             elif not registered:
                 result["reading"] = "exploratory: not in the registered design, no verdict"
+            elif exploratory(s):
+                # Preserve the registration and Holm denominator. Neither parent
+                # has demonstrated execution parity with the five-minute replay.
+                result["reading"] = ("exploratory: live parent reads an unfinished bar. "
+                                     "No promotion verdict from this replay")
             elif days[-1] < design.end:
                 result["reading"] = (f"collecting: {result['changed_dates']} of {design.min_changed} changed "
                                      f"dates. One verdict, on {design.end}")
@@ -577,14 +597,14 @@ def summarize(results: list[dict], links: list, shadows=SHADOWS, design: Design 
     return out
 
 
-# A reversal bot buys inside a bar when live; both sides here wait for the bar to finish.
-NOT_LIVE = ("**Does not carry over to the live bot.** Live, the parent buys inside a 5-minute bar, and only "
-            "1 of 16 of its trades was the replay's (docs/replay-parity.md). This compares two bots "
-            "nobody runs.")
+# Gap and reversal bots buy inside a bar when live; both sides here wait for the bar to finish.
+NOT_LIVE = ("**Exploratory: does not carry over to the live bot.** Live, the parent buys inside a 5-minute "
+            "bar. In December 1 of 16 reversal trades and 0 of 4 gap trades were the replay's "
+            "(docs/replay-parity.md). This compares two bots nobody runs and can promote neither.")
 
 
 def render(summary: list[dict], context: dict) -> str:
-    family = {s.name: s.family for s in SHADOWS}
+    unlike = {s.name for s in SHADOWS if exploratory(s)}
 
     def side(x: dict) -> str:
         return (f"{x['trades']} trades, {x['wins']} won, {x['net_usd']:+.2f} $, {x['net_r']:+.2f} R, "
@@ -606,7 +626,7 @@ def render(summary: list[dict], context: dict) -> str:
         a, b = x["parent_side"], x["shadow_side"]
         lines += [f"## {x['shadow']} ({x['sample']}, {x['dates']} sessions)", "",
                   f"Parent `{x['parent']}`. Only change: {x['change']}. Frozen {x['since']}.", "",
-                  *([NOT_LIVE, ""] if family.get(x["shadow"]) == "reversal" else []),
+                  *([NOT_LIVE, ""] if x["shadow"] in unlike else []),
                   f"- Parent: {side(a)}", f"- Shadow: {side(b)}",
                   f"- Difference {x['delta_usd']:+.2f} $ over {x['changed_dates']} changed dates; "
                   f"{x['delta_no_best']:+.2f} $ without the best date",
@@ -699,6 +719,8 @@ def main(argv=None) -> int:
     note = (f"Registered design {design.version} (`{design.id}`): {', '.join(design.shadows)} on "
             f"{', '.join(design.universe)}, {design.start} to {design.end}, at least {design.min_changed} "
             f"changed dates and {design.effect_usd:g} $ a session.")
+    if all(exploratory(s) for s in SHADOWS if s.name in design.shadows):
+        note += " **It can give no verdict:** every parent in it acts on an unfinished bar when live."
     context = {"fund_links": found, "tickers": tickers, "from": days[0], "to": days[-1],
                "engine": manifest["engine"], "manifest": path.stem, "input_problems": ab.input_problems(manifest),
                "design": note + (f" This run is exploratory: {why}." if why else "")}

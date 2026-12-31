@@ -1,6 +1,7 @@
 """Does the replay trade like the running instance? Two ways to ask, one table as the answer.
 
-``load``      saves the bar histories both questions need into a folder, once.
+``load``      adds the bars Yahoo has now to a folder and never replaces what is there
+              (``parity_archive.py``). Run it at least every three weeks, or 1-minute bars are lost.
 ``simulate``  runs the radar worker's OWN code (``process_analysis`` and ``protection_pass``)
               through past sessions on a simulated clock. Every step it gets the frames a
               live download would have held at that second, with the bar still forming. Its
@@ -14,7 +15,8 @@
 
 Both only read bars and books; nothing is written to a database outside a temporary folder.
 
-``simulate`` builds the bar still forming from 1-minute bars, which Yahoo keeps for 30 days.
+``simulate --evidence`` works on a copy of the folder that no later ``load`` touches.
+It builds the bar still forming from 1-minute bars, which Yahoo keeps for 30 days.
 Inside a minute, and inside a 5-minute bar of an older session, it walks open, low, high,
 close in straight lines, the order the replay assumes (``--path assumed`` does so always).
 ``--step`` is the time between two radar looks at a ticker; the exits are checked every 30
@@ -43,11 +45,15 @@ sys.path.insert(0, str(Path(_tree or os.environ.get("LIVE_PARITY_TREE") or ROOT)
 
 import pandas as pd  # noqa: E402
 
+if __package__:
+    from . import algo_evidence as proof, parity_archive as archive
+else:
+    import algo_evidence as proof
+    import parity_archive as archive
+
 ET = "America/New_York"
 BAR_S = 300
 PROTECT_S = 30                 # seconds between two passes of the exit thread
-ENTRY_LATE_S = 390             # an entry this long after the replay's is still the same one
-PRICE_TOL = 0.0025             # of the price: a different quote, not a different trade
 
 
 # --------------------------------------------------------------------------- #
@@ -293,10 +299,19 @@ def _when(row: dict) -> float:
     return ts if isinstance(ts, (int, float)) else pd.Timestamp(ts).timestamp()
 
 
+class Ambiguous(ValueError):
+    """A bot has two trades on one ticker-day, so nobody can say which matches which."""
+
+
 def pair(live: list[dict], replayed: list[dict]) -> list[dict]:
     """One line per trade either side made on one ticker-day. A bot trades a ticker once a
-    day, so its name is the key."""
+    day, so its name is the key. The same trade means the same signal
+    (``algo_evidence.signal_gap``) left for the same reason."""
     from stockanalyzer import costs
+    for side, rows in (("live", live), ("replay", replayed)):
+        duplicates = [k for k, n in Counter(r["trader"] for r in rows).items() if n > 1]
+        if duplicates:
+            raise Ambiguous(f"ambiguous {side} matches on one ticker-day: {duplicates}")
     a, b = ({r["trader"]: r for r in rows} for rows in (live, replayed))
     out = []
     for name in sorted({*a, *b}):
@@ -305,22 +320,29 @@ def pair(live: list[dict], replayed: list[dict]) -> list[dict]:
         for side, r in (("live", x), ("replay", y)):
             if r is not None:
                 t = pd.Timestamp(_when(r), unit="s", tz="UTC").tz_convert(ET)
-                line[side] = {"in": f"{t:%H:%M:%S}", "entry": r["entry"], "stop": r.get("init_stop") or r["stop"],
+                line[side] = {"in": f"{t:%H:%M:%S}", "ts": _when(r), "shares": r.get("shares") or 0.0,
+                              "entry": r["entry"], "stop": r.get("init_stop") or r["stop"],
                               "target": r["target"], "exit": r.get("exit_price"),
                               "why": r.get("close_reason") or r["status"],
                               "net": costs.booked_pnl(r).net_usd if r.get("exit_price") else None}
         if x is None or y is None:
             line["verdict"] = "replay only" if x is None else "live only"
         else:
-            late = _when(x) - _when(y)
-            tol = PRICE_TOL * y["entry"]
-            line["late_s"] = round(late)
+            line["late_s"] = round(_when(x) - _when(y))
             line["entry_diff_pct"] = round((x["entry"] / y["entry"] - 1) * 100, 3)
-            same_entry = (abs(late) <= ENTRY_LATE_S and abs(x["entry"] - y["entry"]) <= tol
-                          and all(abs(line["live"][k] - line["replay"][k]) <= tol for k in ("stop", "target")))
+            line["apart"] = proof.signal_gap(line["live"], line["replay"])
+            same_entry = not line["apart"]
             same_exit = line["live"]["why"] == line["replay"]["why"]
             line["verdict"] = ("same" if same_entry and same_exit else
                                "other exit" if same_entry else "other entry")
+            # Signal agreement can hide a stop gap, different quantity or different fees.
+            left, right = line["live"], line["replay"]
+            line["execution"] = "unresolved"
+            if all(r[k] is not None for r in (left, right) for k in ("exit", "net")):
+                line["exit_diff"] = round(left["exit"] - right["exit"], 6)
+                line["net_diff"] = round(left["net"] - right["net"], 2)
+                line["execution"] = ("different" if line["exit_diff"] or line["net_diff"]
+                                     else "equal exit and net")
         out.append(line)
     return out
 
@@ -349,12 +371,19 @@ def render(lines: list[dict], heading: str, notes: list[str]) -> str:
         v = s["verdicts"]
         out.append(f"| `{name}` | {v['same']} | {v['other exit']} | {v['other entry']} | {v['live only']} "
                    f"| {v['replay only']} | {s['live_net']:+.2f} | {s['replay_net']:+.2f} |")
-    out += ["", "## Every difference", ""]
+    matched = [x for x in lines if x["verdict"] == "same"]
+    diffs = [x for x in matched if x.get("execution") == "different"]
+    unknown = sum(x.get("execution") in (None, "unresolved") for x in matched)
+    out += ["", f"Same means bought in the same five-minute bar, with entry, stop and target within "
+            f"{proof.RISK_TOL:g} R of the replay's plan and equal money, and left for the same reason. "
+            f"Of {len(matched)} such pairs, {len(diffs)} differ in exit price or net dollars "
+            f"and {unknown} have unresolved exits.", "", "## Every difference", ""]
     side = lambda s: ("no trade" if s is None else  # noqa: E731
                       f"{s['in']} at {s['entry']:.4f}, stop {s['stop']:.4f}, target {s['target']:.4f}, {s['why']}"
-                      + ("" if s["net"] is None else f" {s['net']:+.2f} $"))
-    diffs = [x for x in lines if x["verdict"] != "same"]
-    out += [f"- {x['day']} {x['ticker']} `{x['trader']}`, {x['verdict']}: live {side(x.get('live'))}; "
+                      + ("" if s["net"] is None else f" at {s['exit']:.4f}, {s['net']:+.2f} $"))
+    diffs = [x for x in lines if x["verdict"] != "same" or x.get("execution") != "equal exit and net"]
+    out += [f"- {x['day']} {x['ticker']} `{x['trader']}`, {x['verdict']} "
+            f"{x.get('apart') or x.get('execution', '')}: live {side(x.get('live'))}; "
             f"replay {side(x.get('replay'))}" for x in diffs] or ["None."]
     return "\n".join(out) + "\n"
 
@@ -382,28 +411,56 @@ def yf_minutes(ticker: str) -> pd.DataFrame:
                 df.columns = df.columns.get_level_values(0)
             parts.append(validate_ohlcv(df.rename(columns=str.lower)))
     if not parts:
-        raise SystemExit(f"no 1-minute bars for {ticker}")
+        raise ValueError("Yahoo sent no 1-minute bars")
     out = pd.concat(parts)
     out.index = pd.DatetimeIndex(out.index).tz_convert(ET)
     return out[~out.index.duplicated()].sort_index()
 
 
 def load(a) -> int:
+    """Exit code: 0 all merged, 1 something could not be, 3 merged, but a bar has two values."""
     from stockanalyzer import etf_links, replay, sectors
-    folder = Path(a.hist)
+    folder, asof = Path(a.hist), pd.Timestamp.now(tz=ET)
     folder.mkdir(parents=True, exist_ok=True)
+    if before := archive.adopt(folder):
+        print(f"This folder is older than the archive. As it was: {before}")
     names = {t: {"names": etf_links._NAME_LOOKUP(t)} for t in a.tickers}
-    follows = {etf_links.classify(t, x["names"]).underlying for t, x in names.items()} - {etf_links.UNKNOWN}
-    wanted = {"QQQ", *a.tickers, *follows}
-    for t in sorted(wanted | {b for t in wanted for b in sectors.BENCHMARKS.get(t, ())}):
-        (folder / f"{t}.pkl").write_bytes(pickle.dumps(replay.load_history(t)))
-    for t in a.tickers:
-        (folder / f"{t}.minutes").write_bytes(pickle.dumps(yf_minutes(t)))
     known = folder / "fund-names.json"
     old = json.loads(known.read_text(encoding="utf-8")) if known.exists() else {}
-    known.write_text(json.dumps({**old, **names}, indent=1), encoding="utf-8")
-    print(f"{len(a.tickers)} tickers saved in {folder}")
-    return 0
+    failed = [f"{t}: Yahoo now calls it {names[t]['names']}, the archive keeps {old[t]['names']}"
+              for t in names if t in old and old[t]["names"] != names[t]["names"]]
+    if set(names) - set(old):
+        known.write_text(json.dumps({**names, **old}, indent=1), encoding="utf-8")
+    names |= old
+    follows = {etf_links.classify(t, names[t]["names"]).underlying for t in a.tickers} - {etf_links.UNKNOWN}
+    wanted, disputed = {"QQQ", *a.tickers, *follows}, 0
+    for t in sorted(wanted | {b for t in wanted for b in sectors.BENCHMARKS.get(t, ())}):
+        minutes = None
+        try:                                    # one failed download must not cost the others their bars
+            if t in a.tickers:
+                minutes = yf_minutes(t)
+        except Exception as exc:
+            failed.append(f"{t}, 1-minute bars: {exc}")
+        try:
+            got = archive.keep(folder, t, replay.load_history(t), minutes, asof)
+        except Exception as exc:
+            failed.append(f"{t}: {type(exc).__name__}: {exc}")
+            continue
+        disputed += got["conflicts"]
+        print(f"{t}: new bars " + ", ".join(f"{got['added'].get(k, 0)} {name}" for k, name in (
+            ("i5", "of 5 minutes"), ("i1", "of 1 minute"))) + f", {got['conflicts']} new conflicts")
+    for t in a.tickers:
+        if (folder / f"{t}.pkl").exists():
+            b = _load(folder, t)
+            days = [f"{d:%Y-%m-%d}" for d in b["days"]]
+            seen = minute_coverage(b["i5"], b.get("i1"), days)
+            print(f"{t}: {len(days)} sessions kept, {seen['complete']} with every minute, {seen['partial']} partial")
+    if disputed:
+        print(f"{disputed} bars came with other values than before. The first ones stay, both are in "
+              f"{folder / proof.CONFLICTS}. No window that ends on or after such a bar can be parity evidence.",
+              file=sys.stderr)
+    print("\n".join(f"NOT MERGED {x}" for x in failed), end="\n" if failed else "", file=sys.stderr)
+    return 1 if failed else 3 if disputed else 0
 
 
 def _prepare(folder: Path, ticker: str, links):
@@ -465,8 +522,36 @@ def _links(tickers, given: Path | None):
     return out
 
 
+def missing_minutes(i5, minutes, day: str) -> tuple[int, list[str]]:
+    """(regular-session minutes of ``day``, those without a bar), shortened sessions included. A
+    minute nobody traded in looks the same as one that was never delivered: both count as missing."""
+    from stockanalyzer.data.market_session import regular_bars
+    bars = regular_bars(i5).index.tz_convert(ET)
+    seen = set() if minutes is None else set(minutes.index)
+    slots = [t + pd.Timedelta(minutes=m) for t in bars[bars.strftime("%Y-%m-%d") == day] for m in range(5)]
+    return len(slots), [f"{t:%H:%M}" for t in slots if t not in seen]
+
+
+def minute_coverage(i5, minutes, days):
+    """How many of ``days`` have every minute, some, or none."""
+    counts = Counter()
+    for day in days:
+        due, gone = missing_minutes(i5, minutes, day)
+        counts["absent" if len(gone) == due else "partial" if gone else "complete"] += 1
+    return counts
+
+
 def simulate(a) -> int:
     folder = Path(a.hist)
+    if a.evidence and (a.start.startswith("0000") or a.end.startswith("9999")):
+        raise SystemExit("--evidence needs --from and --to: every session between them has to be there")
+    tree = Path(a.tree) if a.tree else ROOT
+    if a.evidence:
+        folder = archive.freeze(folder)
+        print(f"Bars as they are now: {folder}")
+    # Before the run: an edit while it works makes the file void.
+    bound = {"code": proof.code_id(tree), "data": proof.data_id(folder)} if a.evidence else {}
+    covered = {}
     links = _links(a.tickers, folder / "fund-names.json")
     jobs, skipped = [], []
     for t in a.tickers:
@@ -475,9 +560,11 @@ def simulate(a) -> int:
         mine = days[-a.max_days:] if a.max_days else days
         jobs += [(str(folder), t, d, links, a.step, a.path, a.cache == "live") for d in mine]
         minutes = hist.get("i1") if a.path == "minutes" else None
-        first = None if minutes is None else f"{minutes.index[0]:%Y-%m-%d}"
-        real = sum(first is not None and d >= first for d in mine)
-        skipped.append(f"{t}: {len(mine)} of {len(days)} complete sessions, {real} with 1-minute bars")
+        covered |= {(t, d): missing_minutes(hist["i5"], minutes, d) for d in mine}
+        coverage = minute_coverage(hist["i5"], minutes, mine)
+        skipped.append(f"{t}: {len(mine)} of {len(days)} complete sessions, "
+                       f"{coverage['complete']} with every minute, {coverage['partial']} partial, "
+                       f"{coverage['absent']} without minutes")
     with ProcessPoolExecutor(max_workers=a.jobs) as pool:
         done = list(pool.map(_simulate_one, jobs))
     errors = [f"{t} {d}: {e}" for t, d, _, e in done if e]
@@ -489,7 +576,19 @@ def simulate(a) -> int:
     if errors:
         notes.append(f"**{len(errors)} of these ticker-days failed and are missing below.**")
     report = render(lines, "Worker against replay, on past sessions", notes)
-    _write(a, report, {"lines": lines, "errors": errors})
+    _write(a, report, {"lines": lines, "errors": errors, "coverage": skipped})
+    if a.evidence:
+        proof.write_parity(
+            a.evidence, **bound, hist=str(folder.resolve()), window=[a.start, a.end],
+            tickers={x.etf: x.underlying for x in links},
+            settings={"step": a.step, "path": a.path, "cache": a.cache, "max_days": a.max_days},
+            sessions=[[t, d, *covered[t, d]] for t, d, _, e in done if not e], lines=lines)
+        found = proof.read_parity(a.evidence, tree)
+        print("Parity evidence: " + ("; ".join(found["problems"]) or "complete") + ".")
+        for name in sorted(live_bots()):
+            print(f"- {name}: {proof.unproven(name, found) or 'the replay may be used'}")
+            if found["bots"].get(name, {}).get("matched"):
+                print(f"  {proof.drift_note(name, found)}")
     if errors:
         print("\n".join(f"ERROR {e}" for e in errors), file=sys.stderr)
     return 1 if errors else 0
@@ -519,8 +618,11 @@ def compare(a) -> int:
             if day not in days:
                 notes.append(f"{t} {day}: {len(live)} live trades have no complete 5-minute bars to replay")
                 continue
-            lines += [{"day": day, **x} for x in pair(live, [
-                r for r in replay_day(hist, t, day) if r["horizon_days"] == 1])]
+            replayed = [r for r in replay_day(hist, t, day) if r["horizon_days"] == 1]
+            try:
+                lines += [{"day": day, **x} for x in pair(live, replayed)]
+            except Ambiguous as exc:        # one such day must not hide all the others
+                notes.append(f"{t} {day}: {len(live)} live trades not compared, {exc}")
         # sessions on which the replay trades and the instance booked nothing
         for day in days:
             if (t, day) not in by_day:
@@ -560,6 +662,7 @@ def main(argv=None) -> int:
             p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 3))
             p.add_argument("--cache", choices=("live", "none"), default="live",
                            help="reuse a download as long as the app does, or download at every look")
+            p.add_argument("--evidence", help="also write the file algo_gate.py --parity reads (needs --from, --to)")
         elif name == "compare":
             p.add_argument("export", help="all.json of scripts/fetch_trades.sh")
         p.add_argument("--hist", required=True, help="folder the ``load`` step filled")

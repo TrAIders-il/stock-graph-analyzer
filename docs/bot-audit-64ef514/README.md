@@ -1,6 +1,6 @@
 # Trade bot audit · devel 64ef514
 
-**Latest review of phases 1–3** — [Astra review with Opus findings](astra-opus-review.md). See the [earlier checkpoint](checkpoint.md) for the preceding implementation. The rest of this page covers the original commit.
+**Start with the [Opus implementation review and next cycle](next-cycle.md).** It covers the newer work at `e9cbcaa` and the follow-up corrections. The [answer to it](next-cycle-response.md) judges each point and adds fixes. The [gate evidence report](gate-evidence-report.md) is the newest step and holds the current handoff. Its code has not been run yet. The [previous review](astra-opus-review.md) and [checkpoint](checkpoint.md) document earlier states. The rest of this page covers the original commit.
 
 **Decision for funded use — hold.** Several entries earn too little before costs to cover even the fixed fee. Other apparent winners depend on a single day or a price that could have traded before the signal was known. Keep the inverse-ETF neckline idea in paper research. Do not increase the stake, relax the safety filters or select targets to make the backtest pass. These are modeled results, with no reconciliation to current brokerage statements.
 

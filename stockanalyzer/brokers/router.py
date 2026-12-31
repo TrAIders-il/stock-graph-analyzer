@@ -19,6 +19,11 @@ the same account lock as the entries. When the sale is refused or its outcome is
 the router looks again and puts a new stop on the shares the broker still holds. If it can't
 confirm one, the result is an ``emergency``. Until :meth:`Router.recover` finishes it, no new
 entry is placed. The caller must run ``recover`` at start and on every cycle.
+
+**An order the broker does not list proves nothing.** IBKR lists finished orders for the
+current day only, so the entry of a share held overnight is gone the next morning. The
+executions then say what was bought and sold (``_from_fills``); when they don't either, it is
+an emergency, never "nothing to sell".
 """
 from __future__ import annotations
 
@@ -37,8 +42,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from .. import costs
 from ..data.market_session import Session, classify
 from .base import (
-    Broker, BracketRequest, BrokerError, Fill, OrderNotFound, OrderRequest, OrderStatus, Position,
-    leg_id, round_price,
+    Broker, BracketRequest, BrokerError, Fill, OrderNotFound, OrderRequest, OrderState, OrderStatus,
+    Position, leg_id, round_price,
 )
 from . import ledger
 from .config import RouterSettings
@@ -206,6 +211,9 @@ class _Memory:
     def save_exit(self, record):
         self._exits[record["trade_id"]] = dict(record)
 
+    def drop_exit(self, trade_id):
+        self._exits.pop(trade_id, None)
+
 
 class Router:
     """One user's broker account. ``user_id`` owns the ETF links that say which held tickers
@@ -284,6 +292,7 @@ class Router:
         owed is then only reported."""
         try:
             with self._book() as book:
+                self._remember(book)
                 owed = book.unfinished_exits()
         except _ERRORS as exc:
             return [self._failed({}, exc)]
@@ -392,6 +401,8 @@ class Router:
             if not self._confirm_pending(book):
                 return self._skip("unconfirmed submission requires broker reconciliation")
             fills = ledger.reconcile(book, fills, positions)
+            if any(f.client_order_id == entry_id(trade["id"]) for f in fills):
+                return self._skip("entry already submitted")    # on a day no longer listed
             if any(f.ts > now for f in fills):
                 raise ValueError("future execution timestamp")
             ledger.check_cash(book, acct.cash, fills)
@@ -449,9 +460,17 @@ class Router:
         if rec and rec["kind"] == "exit":
             return self._skip("the trade is being closed")
         attempt = rec["attempt"] if rec else 0
-        orders = self._orders(trade["id"], attempt)
-        if orders["entry"] is None or self._left(orders) <= 0:
+        orders = self._orders(trade["id"], attempt, book)
+        if orders["entry"] is None:
+            if any(orders.values()) or (rec and rec["state"] != "done"):
+                return self._emergency(book, rec or dict(
+                    trade_id=trade["id"], symbol=trade["ticker"], kind="stop", state="started",
+                    stop_price=want, attempt=attempt, detail=""), "entry unavailable during stop move")
+            return self._skip("no open broker stop for this trade")
+        if self._left(orders) <= 0:
             if rec and rec["state"] != "done":
+                if self._held(rec["symbol"]):
+                    return self._emergency(book, rec, "order fills disagree with broker position")
                 return self._done(book, rec, "closed", "already flat at the broker")
             return self._skip("no open broker stop for this trade")
         cover = self._cover(orders)
@@ -477,21 +496,31 @@ class Router:
         rec = book.exit(tid)
         if rec and rec["kind"] == "exit" and rec["state"] == "done":
             return RouteResult("closed", rec["detail"])
-        orders = self._orders(tid, rec["attempt"] if rec else 0)
+        # Owed from here on, before the first question to the broker: if that already fails,
+        # ``recover`` asks again. "asked" = nothing yet shows that this trade was ever placed.
+        if rec is None:
+            rec = dict(trade_id=tid, symbol=symbol, kind="exit", state="asked",
+                       stop_price=round_price(trade["stop"]), attempt=0, detail="")
+        rec = {**rec, "kind": "exit"}
+        book.save_exit(rec)
+        orders = self._orders(tid, rec["attempt"], book)
         entry = orders["entry"]
         if entry is None:
+            if rec["state"] != "asked" or any(orders.values()):
+                return self._emergency(book, rec, "entry unavailable during exit")
             if book.pending == entry_id(tid):
                 raise ValueError("the entry is still unconfirmed, its exit is owed")
+            book.drop_exit(tid)
             return self._skip("trade was never placed at the broker")
         cover = self._cover(orders)
-        rec = dict(trade_id=tid, symbol=symbol, kind="exit", state="started",
-                   stop_price=(cover.stop_price if cover else None)
-                   or (rec["stop_price"] if rec else round_price(trade["stop"])),
-                   attempt=rec["attempt"] if rec else 0, detail="")
+        rec = {**rec, "state": "started", "detail": "",
+               "stop_price": (cover.stop_price if cover else None) or rec["stop_price"]}
         book.save_exit(rec)
         if entry.state.is_open:
             self._cancel_quietly(entry.client_order_id)         # nothing more may be bought
-            orders = self._orders(tid, rec["attempt"])
+            orders = self._orders(tid, rec["attempt"], book)
+            if orders["entry"] is None:
+                return self._emergency(book, rec, "entry cancellation unconfirmed")
             if orders["entry"].state.is_open:
                 return self._skip("awaiting cancel confirmation")
         if any(o.state.is_open for o in _named(orders, "exit")):
@@ -504,18 +533,28 @@ class Router:
         try:
             # The stop goes last: it guards the shares until the sale can be sent.
             for leg in ("target", "stop"):
-                for order in _named(orders, leg):
-                    if order.state.is_open:
-                        self._cancel_quietly(order.client_order_id)
-                orders = self._orders(tid, rec["attempt"])
+                asked = {o.client_order_id for o in _named(orders, leg) if o.state.is_open}
+                for cid in asked:
+                    self._cancel_quietly(cid)
+                orders = self._orders(tid, rec["attempt"], book)
+                if orders["entry"] is None:
+                    return self._emergency(book, rec, f"entry unavailable after cancelling {leg}")
+                if asked - {o.client_order_id for o in _named(orders, leg)}:
+                    return self._emergency(book, rec, f"the {leg} is not listed after its cancel "
+                                                      "and may still work")
                 if any(o.state.is_open for o in _named(orders, leg)):
                     return self._skip("awaiting cancel confirmation")
             left = self._left(orders)                           # a leg may have filled meanwhile
             if not left:
+                if self._held(symbol):
+                    return self._emergency(book, rec, "order fills disagree with broker position")
                 return self._done(book, rec, "closed", "already flat at the broker"
                                   if not _named(orders, "exit") else "exit filled")
             if self._held(symbol) != left:
                 raise ValueError("position mismatch after the cancel")
+            if self._strays(symbol, orders):
+                return self._emergency(book, rec, "another sell order still works, a sale now "
+                                                  "could sell the shares twice")
             rec["attempt"] += 1
             book.save_exit(rec)
             out = self.broker.place(OrderRequest(exit_id(tid, rec["attempt"]), symbol, "sell",
@@ -534,9 +573,11 @@ class Router:
         tid, symbol = rec["trade_id"], rec["symbol"]
         try:
             for may_place in (True, False):
-                orders = self._orders(tid, rec["attempt"])
+                orders = self._orders(tid, rec["attempt"], book)
                 left = self._left(orders)
                 if not left:
+                    if self._held(symbol):
+                        return self._emergency(book, rec, "order fills disagree with broker position")
                     return self._done(book, rec, "closed", "already flat at the broker")
                 selling = [o for o in _named(orders, "exit") if o.state.is_open]
                 if selling:
@@ -552,12 +593,20 @@ class Router:
                 if self._held(symbol) != left:
                     why += "; position mismatch"
                     break
+                if self._strays(symbol, orders):
+                    why += "; another sell order still works"
+                    break
                 rec["attempt"] = max(rec["attempt"], 1) + 1     # attempt 1 is the bracket's own
                 book.save_exit(rec)
                 self.broker.place(OrderRequest(_stop_id(tid, rec["attempt"]), symbol, "sell", left,
                                                "stop", stop_price=rec["stop_price"], tif="gtc"))
         except (BrokerError, ValueError) as exc:
             why += f"; no new stop: {type(exc).__name__}: {exc}"
+        return self._emergency(book, rec, why)
+
+    @staticmethod
+    def _emergency(book, rec, why: str) -> RouteResult:
+        symbol, tid = rec["symbol"], rec["trade_id"]
         book.save_exit({**rec, "state": "emergency", "detail": why})
         log.critical("broker shares without confirmed protection: %s %s: %s", symbol, tid, why)
         return RouteResult("emergency", f"{symbol} may be held without a stop: {why}")
@@ -571,22 +620,63 @@ class Router:
         """Broker state of every order that belongs to ``trade``."""
         with self._book() as book:
             rec = book.exit(trade["id"])
-            return self._orders(trade["id"], rec["attempt"] if rec else 0)
+            return self._orders(trade["id"], rec["attempt"] if rec else 0, book)
 
     # ---- helpers ---------------------------------------------------------
-    def _orders(self, tid: str, attempts: int) -> dict[str, OrderStatus | None]:
+    def _orders(self, tid: str, attempts: int, book) -> dict[str, OrderStatus | None]:
         eid = entry_id(tid)
         ids = {"entry": eid, "stop": leg_id(eid, "stop"), "target": leg_id(eid, "target"),
                "exit": exit_id(tid)}
         for n in range(2, attempts + 1):
             ids |= {f"stop-{n}": _stop_id(tid, n), f"exit-{n}": exit_id(tid, n)}
-        return {k: self.broker.get_order(v) for k, v in ids.items()}
+        found = {k: self.broker.get_order(v) for k, v in ids.items()}
+        return found if found["entry"] else self._from_fills(found, ids, book)
+
+    def _from_fills(self, found, ids, book) -> dict[str, OrderStatus | None]:
+        """The entry is not listed. Complete the finished orders from the executions, the
+        broker's and the ledger's. Without a recorded purchase nothing is made up. Every
+        caller still compares what is left with the position before it sells."""
+        fills = self.broker.fills(0)
+        if book is not self._memory:
+            fills = ledger.store(book, fills)
+        out = dict(found)
+        for key, cid in ids.items():
+            mine = [f for f in fills if f.client_order_id == cid]
+            if found[key] or not mine:
+                continue
+            qty = sum(f.qty for f in mine)
+            if abs(qty - round(qty)) > 1e-6:
+                raise ValueError("fractional shares after a split")
+            out[key] = OrderStatus(
+                client_order_id=cid, broker_order_id="", symbol=mine[0].symbol, side=mine[0].side,
+                qty=round(qty), filled_qty=round(qty), state=OrderState.FILLED, active=False,
+                type={"stop": "stop", "exit": "market"}.get(key.split("-")[0], "limit"),
+                avg_fill_price=sum(f.qty * f.price for f in mine) / qty)
+        return out if out["entry"] else found
+
+    def _remember(self, book) -> None:
+        """Keep today's executions: tomorrow the broker no longer lists them, and an exit
+        needs them. A disagreement is for the entries to refuse, it never stops an exit."""
+        if book is self._memory:
+            return
+        try:
+            ledger.store(book, self.broker.fills(0))
+        except (BrokerError, ValueError) as exc:
+            log.error("broker executions not recorded: %s: %s", type(exc).__name__, exc)
+
+    def _strays(self, symbol: str, orders) -> list[OrderStatus]:
+        """Working sell orders for ``symbol`` that are not among this trade's listed ones."""
+        mine = {o.client_order_id for o in orders.values() if o}
+        return [o for o in self.broker.open_orders()
+                if o.side == "sell" and o.symbol == symbol and o.client_order_id not in mine]
 
     @staticmethod
     def _left(orders) -> int:
         """Shares the entry bought and none of the trade's own orders sold."""
         entry = orders["entry"]
-        left = (entry.filled_qty if entry else 0) - sum(
+        if entry is None:
+            raise ValueError("entry unavailable, remaining quantity unknown")
+        left = entry.filled_qty - sum(
             o.filled_qty for k, o in orders.items() if o and k != "entry")
         if left < 0:
             raise ValueError("exit fills exceed entry")

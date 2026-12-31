@@ -192,6 +192,59 @@ def test_pairs_say_what_differs():
            "1 only live, 1 only in the replay." in text
 
 
+@pytest.mark.parametrize("live, apart", [
+    (_row(at="10:10:01"), "+1 bars apart"), (_row(at="10:09:59"), ""), (_row(entry=100.24), "entry +0.12 R apart")])
+def test_the_next_bar_or_a_different_risk_is_another_trade(live, apart):
+    """301 seconds and 0.24% used to pass as the same trade."""
+    [line] = lp.pair([live], [_row(at="10:05:00")])
+    assert (line["verdict"], line["apart"]) == ("other entry" if apart else "same", apart)
+
+
+def test_minute_coverage_checks_gaps_and_does_not_extrapolate():
+    bars = _bundle()["i5"]
+    days = ["2026-10-19", "2026-10-20", "2026-10-21"]
+    minutes = pd.DataFrame(index=pd.date_range("2026-10-19 09:30", periods=391, freq="min", tz=ET))
+    minutes.loc[:, "close"] = 100.
+    minutes.loc[pd.Timestamp("2026-10-20 10:00", tz=ET)] = 100.
+    assert lp.minute_coverage(bars, minutes, days) == {"complete": 1, "partial": 1, "absent": 1}
+    assert lp.minute_coverage(bars, None, days) == {"absent": 3}
+    assert lp.missing_minutes(bars, minutes, days[0]) == (390, [])
+    due, gone = lp.missing_minutes(bars, minutes, days[1])          # what the parity file records
+    assert (due, len(gone), "10:00" in gone, gone[0], gone[-1]) == (390, 389, False, "09:30", "15:59")
+    assert lp.minute_coverage(bars, minutes.drop(minutes.index[37]), days[:1]) == {"partial": 1}
+    assert lp.missing_minutes(bars, minutes.drop(minutes.index[37]), days[0]) == (390, ["10:07"])
+
+
+def test_same_signal_can_hide_a_stop_gap_and_duplicate_keys_never_overwrite():
+    a = _row(why="stop_hit", exit_price=92)
+    b = _row(why="stop_hit", exit_price=98)
+    [line] = lp.pair([a], [b])
+    assert line["verdict"] == "same" and line["execution"] == "different"
+    assert (line["exit_diff"], line["net_diff"]) == (-6, -60)
+    report = lp.render([{"day": "2026-10-20", **line}], "Report", [])
+    assert "1 differ in exit" in report and "92.0000" in report
+    for left, right in (([a, b], [a]), ([a], [a, b])):
+        with pytest.raises(ValueError, match="ambiguous"):
+            lp.pair(left, right)
+
+
+def test_an_ambiguous_day_is_reported_and_the_others_are_still_compared(tmp_path, monkeypatch, capsys):
+    import json
+    from types import SimpleNamespace
+    twice, once = ({**_row(), "ticker": "TST", "horizon_days": 1} for _ in range(2))
+    once["opened_ts"] = once["activated_ts"] = twice["opened_ts"] + 86400
+    (tmp_path / "TST.pkl").write_bytes(b"")
+    export = tmp_path / "all.json"
+    export.write_text(json.dumps({"bot_history": [twice, twice, once], "bot_positions": []}))
+    monkeypatch.setattr(lp, "_links", lambda *a: [])
+    monkeypatch.setattr(lp, "_prepare", lambda *a: ({}, {}))
+    monkeypatch.setattr(lp, "complete_days", lambda *a: ["2026-10-20", "2026-10-21"])
+    monkeypatch.setattr(lp, "replay_day", lambda hist, t, day: [once] if day == "2026-10-21" else [twice])
+    lp.compare(SimpleNamespace(hist=tmp_path, export=export, start="0", end="9", report=None, json_out=None))
+    text = capsys.readouterr().out
+    assert "TST 2026-10-20: 2 live trades not compared, ambiguous live" in text and "(1 the same" in text
+
+
 def test_only_bots_that_trade_are_compared():
     from stockanalyzer import setup_bots
     assert set(setup_bots.LIVE_VARIANTS) <= lp.live_bots()

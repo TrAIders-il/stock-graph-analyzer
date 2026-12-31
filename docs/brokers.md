@@ -147,6 +147,19 @@ cancelled, and ends in one of these:
 **Whoever connects the router must call `Router.recover()` at start and on every cycle.** It
 finishes what was interrupted. With trading switched off it sends nothing and only reports.
 
+**An order the broker does not list proves nothing.** IBKR lists finished orders of the current day
+only, so the entry of a share held overnight is not listed the next morning. The router then reads
+the purchase from the executions, the broker's and its own ledger's, and still compares the shares
+left with the position before it sells. `recover()` stores the day's executions on every cycle for
+that reason. Without a recorded purchase the operation is an emergency until reconciliation. An
+emergency blocks new orders but cannot guarantee that the broker has a working stop.
+
+- An exit is recorded before the first question to the broker (`asked`), so one that arrives while
+  the connection is down is still done later. If the connection was never up, the account is unknown
+  and nothing can be recorded: the caller must repeat a `failed` exit.
+- A stop that is no longer listed after its cancel may still work. Nothing is sold in that cycle, nor
+  while any sell order for the ticker works that this trade does not know.
+
 ### Completing the record from a statement
 
 IB Gateway lists only today's executions, so a day this program was offline is missing.
@@ -224,3 +237,7 @@ Nothing below has run against a real broker. Do it before any funded trial.
 4. `modify_stop` answers with the new stop price, not the old one.
 5. The commissions reported match `costs.order_fee`, also for a partly filled order.
 6. A real Flex statement imports, and `check` reports no difference afterwards.
+7. Hide an entry during exit recovery. Verify the alert and blocked entries, then reconcile
+   broker positions and executions before resuming.
+8. Hold a share overnight, restart the gateway, and close it the next day. Check which orders and
+   executions IBKR still lists.

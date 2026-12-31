@@ -357,8 +357,8 @@ class BrokerExit(Base):
     cancelled, so a crash or a lost connection never leaves shares nobody is watching.
 
     ``kind``: ``exit`` (sell what is left) | ``stop`` (move the stop).
-    ``state``: ``started``, ``protected`` (it failed, but a confirmed stop works; still owed),
-    ``emergency`` (no confirmed protection), ``done``."""
+    ``state``: ``asked`` (an exit nobody could check yet), ``started``,
+    ``protected`` (it failed, but a confirmed stop works; still owed), ``emergency`` (no confirmed protection), ``done``."""
     __tablename__ = "broker_exits"
     account: Mapped[str] = mapped_column(
         ForeignKey("broker_ledgers.account", ondelete="CASCADE"), primary_key=True)

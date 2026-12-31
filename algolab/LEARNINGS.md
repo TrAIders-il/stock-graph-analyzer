@@ -1530,3 +1530,103 @@ compared with the trades the NUC really booked.
 **How we'll know it worked:** (1) no two funds on one stock are held together; (2) live fills on
 ANTC, ANTQ and SOXL match the replay's fills on the same signals; (3) the registered shadows give
 one verdict after 2027-06-30. Judge bots only on trades opened after this ships.
+
+### 2026-12-30 — Follow-up review of e9cbcaa, execution and gate only
+
+The [review and next cycle](../docs/bot-audit-64ef514/next-cycle.md) supersedes the shadow
+verdict expectation above. Gap and reversal shadows retain their registrations and remain
+exploratory until live timing is reproducible. A matching signal can hide a different exit.
+Record the price and dollar differences. Use completed-bar account results for the improvement
+check and require evidence from tests that actually passed.
+
+The four-fund cache reproduces −$253.81 on 38 usable dates at bot stakes. Only 18 of 121
+first signals clear the separate $300 default order and fresh $30 risk screen. Do not infer
+router results from the bot-stake account. In simulated recovery a missing entry record could
+falsely mark a ten-share position closed after its stop was canceled. Persist an emergency
+and reconcile before retrying. No setup or live deployment changed.
+
+### 2026-12-30 — Answer to the follow-up review: capacity before setups
+
+Details: [next-cycle-response.md](../docs/bot-audit-64ef514/next-cycle-response.md). No live bot
+decides anything differently because of this entry.
+
+- **The replay's shared account and the real broker router agree on all 121 orders** (four funds, 38
+  sessions, `scripts/account_check.py`). Refusals match by reason too.
+- **Account limits decide more than the setups do.** At $300 per order and $30 a day the router takes
+  8 of 121 orders; 103 don't pay the fee. A setup result at $1,000 says nothing about such an account.
+  Fix the owner's limits before any setup experiment. Do not choose limits from this sample.
+- **`xfade-early-1r`:** in 27 of 37 entries the neckline is nearer than the target. A rule that wants
+  that room to pay the costs would keep 13 of 32 at the bots' stake and none at $300. Counted without
+  reading results. It needs about 81 new sessions to reach 30 changed dates.
+- **Which bots a replay may promote:** only those seen to trade like the worker at least five times
+  (`xfade-dbl-bottom`, `xfade-score`, `xfade-early-1r`). "No known mismatch" is not a match.
+- **Both registered shadows can't give a verdict any more** (gap and reversal read the unfinished bar).
+  Correction to the entry above, which said the gap shadow could stay.
+
+**How we'll know it was right:** `account_check.py` keeps reporting 0 differences after changes to
+either side, and the live trades agree with the replay on new `xfade-*` signals.
+
+### 2026-12-30 — What an improvement claim must prove (gate only, not executed yet)
+
+Details: [gate-evidence-report.md](../docs/bot-audit-64ef514/gate-evidence-report.md). No bot, setup or
+parameter changed. **None of this code has been run yet**: the points below follow from reading it.
+
+- **The five-match rule of the entry above is withdrawn.** Five matches leave room for the replay to be
+  wrong on 45% of the trades, and the counts stayed valid after any edit of the bot. A claim now needs a
+  file bound to code, bars and sessions, with 29 independent signals and no trade that differs. No such
+  file exists, so **no bot can be promoted from a replay today**.
+- **A registration date proved nothing.** The rule must be committed and pushed before its first judged
+  session. All sessions up to today are selection data.
+- **One bar late counted as the same trade** (390 seconds), and 0.25% of the price can be over 0.1 R.
+  "29 of 29" was measured that way and has to be measured again.
+- **"All 121 orders agree" compared taken, refused and the reason, not shares, cash or cents per order.**
+  Nor could it see a fault in code that both programs share. Fills were always the replay's own.
+
+**How we'll know it worked:** the negative controls in `tests/test_algo_evidence.py` pass, and the first
+real parity file either proves a bot or names the trades that differ.
+
+### 2026-12-30 — Corrections to the entry above (gate only, not executed yet)
+
+No bot, setup or parameter changed.
+
+- **29 signals are a floor for coverage, not 95% confidence.** Signals of one day move together.
+- **A session with one minute bar counted as seen.** Now one missing minute holds the parity file. Illiquid
+  funds may never reach that, so look at which minutes are missing before planning on a bot.
+- **A test that can't run on the old code proves no repair.** Neither does "0 orders differ" prove equal
+  dollars: half-cent entries cost the broker's side $0.29 on December 9.
+- **After a freeze, a changed rule needs new sessions. A repaired measuring tool needs a new measurement.**
+
+**How we'll know it worked:** the paired controls in the three test files pass, and the first parity run
+says how many sessions of SNXX, SNDQ, NBIZ and SOXL have every minute.
+
+### 2026-12-30 — Archive, trace, account and drift checks (gate only, last fixes not executed yet)
+
+No bot, setup or parameter changed. An improvement now also needs an independent account check and a gain
+larger than the dollars by which worker and replay differ. Corrections need neither.
+
+- **28 failing tests were one gate fault, not old fixtures.** The gate overwrote the independent account
+  check with the replay's own account. Look for the fault in the gate before editing a fixture.
+- **Bars are now collected, not replaced.** 29 signals don't fit into Yahoo's 30 days of 1-minute bars, so
+  `live_parity.py load` has to run at least every three weeks.
+- **Drift is averaged over all exits.** Stops slip more than targets. Look at them apart once there are
+  enough, before trusting a gain that rests on stops.
+
+**How we'll know it worked:** the five test files in the
+[report](../docs/bot-audit-64ef514/gate-evidence-report.md) pass, and one replay goes through account check
+and verdict in one piece.
+
+### 2026-12-30 — Drift per exit, older disputed bars, first parity runs (gate only)
+
+No bot, setup or parameter changed. The five test files of the entry above passed (200, run by Astra). The
+code of this entry has not been run yet.
+
+- **An average over exits hides the rare one.** 29 exact targets and one stop that slipped 0.2 R gave
+  0.02 R a trade, for stops too. Each exit is now charged by its own kind, at the widest gap seen.
+- **A disputed bar from before the window counts too.** The first session reads years of older bars.
+- **Real minutes, December 4, SNXX and SNDQ:** six trades on the same signals with small dollar
+  differences, and one losing `rev-strong-touch` trade that only the worker made. Nothing is promoted.
+- **NBIZ has no session with every minute** in the bars fetched for December 3 to 30. While that rule
+  stands, it can't be parity evidence, and neither can the `etf` universe, which contains it.
+
+**How we'll know it worked:** the tests named in the report pass. Then count how often downloads disagree
+and how far real stops slip before loosening either rule.

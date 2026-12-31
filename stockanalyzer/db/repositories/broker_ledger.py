@@ -3,7 +3,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Iterator
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -106,6 +106,12 @@ class LockedLedger:
 
     def save_exit(self, record: dict) -> None:
         self._session.merge(BrokerExit(account=self.account, updated_at=utcnow(), **record))
+        self._commit()
+
+    def drop_exit(self, trade_id: str) -> None:
+        """Nothing was owed: the trade never reached the broker."""
+        self._session.execute(delete(BrokerExit).where(BrokerExit.account == self.account,
+                                                       BrokerExit.trade_id == trade_id))
         self._commit()
 
 
