@@ -309,7 +309,7 @@ input:focus-visible, [role="radio"]:focus-visible, [role="tab"]:focus-visible,
 .st-key-sa_nav [data-testid="stBaseButton-primary"] {
   color: var(--sa-ink); box-shadow: inset 0 -2px 0 var(--sa-accent);
 }
-/* search row: the main action, under the top bar on every page */
+/* search row: the main action, under the top bar on the Analyzer page */
 .st-key-sa_search { margin: -0.2rem 0 1.1rem; flex-wrap: wrap; row-gap: 0.4rem; }
 .st-key-sa_following { min-width: 0; overflow-x: auto;
   flex-wrap: nowrap; scrollbar-width: none; padding-left: 0.4rem; }
