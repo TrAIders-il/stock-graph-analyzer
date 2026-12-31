@@ -25,6 +25,12 @@ re-blaming a setup whose losses were really one bad market day.
   `murphy_ledger.csv` (textbook rules validated or challenged on the tape) and
   `behavior_ledger.csv` (execution mistakes and good habits, with their cost).
   `python algolab/live/summarize.py` tallies them. See [`live/README.md`](live/README.md).
+- **`shadows.py`**: shadow experiments. A shadow is a bot with exactly one rule changed, run
+  offline beside its parent on the same bars, fills and costs. It trades nothing and has no
+  row in the book. Only the registered design (`DESIGNS`: which shadows, funds and dates) gives a
+  verdict, once, on its last session.
+- **`calibrate.py`**: how often the shadow verdict and the gate are wrong, on invented results whose
+  truth is known. Rerun it after any change to the statistics.
 - **`analyze.py`** — the post-mortem. Run it to see the current state:
   ```
   DATABASE_URL=postgresql+psycopg://... python algolab/analyze.py [--user USERNAME]
@@ -45,12 +51,14 @@ makes a single idea look like a winning (or losing) streak.
   keep?"* — compare bot-GO vs bot-70 vs bot-BRK.
 - **Algorithm view** (`virtualbook.algorithm_correctness`) answers *"were the engine's
   CALLS right?"* It collapses every bot that took one plan into a single **idea**
-  via `cohort_id`, so each decision counts once. **This is the honest sample** for
+  via `idea_id`, so each decision counts once. **This is the honest sample** for
   judging setups and score bands.
 
-`cohort_id` = a stable hash of `(ticker, setup, kind, entry, stop, target, day)`,
-assigned in `db/repositories/trades.py` `_cohort_id` at insert time. Same idea across bots → same
-cohort. Different day or different levels → different cohort.
+`idea_id` = a stable hash of `(underlying, direction, setup, signal time)`, assigned in
+`db/repositories/trades.py` `_idea_id` at insert time. The same signal taken by several bots, at
+slightly different prices, or through a fund and its stock → one idea. The signal time is the
+5-minute bar for a day trade and the day for a swing plan. `cohort_id` is narrower, copies of one
+exact plan (same levels), and only pairs a fixed exit with its managed twin.
 
 ## The development loop
 

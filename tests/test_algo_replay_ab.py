@@ -6,6 +6,8 @@ trip through the harness on the synthetic sessions of tests/test_setups.py.
 """
 from __future__ import annotations
 
+import pytest
+
 from scripts import algo_replay_ab as ab
 
 
@@ -118,11 +120,11 @@ def test_dropping_a_loser_is_progress_and_dropping_a_winner_fails_on_the_book():
     assert reg.startswith("existing-book net R fell +3.00 → +1.00")
 
 
-def test_report_leads_with_regressions_and_lists_errors():
+def test_invalid_coverage_takes_priority_over_performance():
     base = {("TSLA", "d1"): _day("TSLA", "d1", [_trade(r=1.0)], error="no session bars")}
     change = {("TSLA", "d1"): _day("TSLA", "d1", [_trade(r=-1.0)], error="no session bars")}
     report = ab.render(ab.compare(base, change), _CTX)
-    assert report.startswith("# Replay A/B: **REGRESSION")
+    assert report.startswith("# Replay A/B: **INVALID")
     assert "## Regressions (net R + win % rule, after the noise check)" in report
     assert "## Errors" in report and "**Whole book**" in report
 
@@ -139,8 +141,11 @@ def test_setup_trades_come_from_the_harness_with_net_r(monkeypatch):
     hist = {"i5": h["i5"], "daily": {Timeframe.Y1: h["daily"]}, "days": h["days"]}
     [t] = [t for t in ab._setup_trades((setups, harness), hist, 1, "X", Timeframe)
            if t["trader"] == "xfade-dbl-bottom"]
-    assert t["family"] == "setups" and t["in"] == "11:30" and t["entry"] == 98.2
-    assert t["gross_r"] == 1.0 and t["r"] < t["gross_r"]              # the spread is paid
+    assert t["family"] == "setups" and t["in"] == "11:35" and t["entry"] == 98.25
+    risk, shares = 98.25 - 96.903, round(1000 / 98.25, 4)
+    assert t["gross_r"] == round((99.497 - 98.25) / risk, 3)
+    # net of the 10 bp round-trip drag and the $5 fee, on the shares actually held
+    assert t["r"] == pytest.approx((99.497 - 98.25 - 0.09825 - 5 / shares) / risk, abs=1e-3)
     assert ab._setup_trades(None, hist, 1, "X", Timeframe) == []       # tree without setups/
 
 
@@ -181,6 +186,18 @@ def test_parity_flags_any_setup_trade_the_two_judges_disagree_on():
     assert ab.parity(rep, [{**har[0], "gross_r": -1.0}]) == [
         "R differs ('xfade-dbl-bottom', '11:30', 98.2): replay 1.0 vs harness -1.0"]
     assert ab.parity([], har) == ["harness only ('xfade-dbl-bottom', '11:30', 98.2)"]
+    # The old version booked a signal of the last bar. Already left out and named, so no mismatch.
+    late = {**rep[0], "in": "15:55"}
+    assert len(ab.parity([*rep, late], har)) == 1
+    assert ab.parity([*rep, late], har, ["15:55 xfade-dbl-bottom"]) == []
+    assert ab.parity([], har, ["15:55 xfade-dbl-bottom"]) != []
+
+
+def _pair_manifest(folder):
+    from stockanalyzer.etf_links import classify
+    names = {"SNXX": "Tradr 2X Long SNDK Daily ETF", "SNDQ": "Tradr 2X Short SNDK Daily ETF"}
+    return ab.write_manifest({"links": {t: {"link": vars(classify(t, [n]))} for t, n in names.items()}},
+                             folder)
 
 
 def test_portfolio_step_refuses_the_linked_ticker_with_this_trees_rule(tmp_path):
@@ -190,11 +207,10 @@ def test_portfolio_step_refuses_the_linked_ticker_with_this_trees_rule(tmp_path)
             _day("SNDQ", trades=[_trade("rev-a", "rev", "10:15"),
                                  _trade("rev-b", "rev", "10:15")])]
     (tmp_path / "rows.json").write_text(json.dumps(rows))
-    (tmp_path / "names.json").write_text(json.dumps({
-        "SNXX": ["Tradr 2X Long SNDK Daily ETF"], "SNDQ": ["Tradr 2X Short SNDK Daily ETF"]}))
+    manifest = _pair_manifest(tmp_path)
     out = tmp_path / "out.json"
     ab.portfolio_worker(Path(ab.__file__).resolve().parents[1], tmp_path / "rows.json",
-                        tmp_path / "names.json", out)
+                        manifest, out)
     res = json.loads(out.read_text())
     assert res["applied"] and len(res["refused"]) == 1
     assert res["refused"][0]["ticker"] == "SNDQ" and res["refused"][0]["trader"] == "rev-a"
@@ -214,19 +230,22 @@ def test_portfolio_step_frees_the_underlying_at_a_setups_exit_bar(tmp_path):
     from pathlib import Path
     setup = {**_trade("xfade", "setups", "10:00"), "out": None, "held_until": "10:30"}
     late = {**_trade("xfade", "setups", "11:00"), "out": None, "held_until": "11:30"}
+    same_bar = {**_trade("xfade", "setups", "10:30"), "out": None, "held_until": "10:35"}
     early = {**_trade("xfade", "setups", "10:15"), "out": None, "held_until": "10:45"}
     rows = [_day("SNXX", trades=[setup]), _day("SNDQ", trades=[early]),
             _day("SNDQ", day="2026-10-21", trades=[late]),
-            _day("SNXX", day="2026-10-21", trades=[dict(setup)])]
+            _day("SNXX", day="2026-10-21", trades=[dict(setup)]),
+            _day("SNXX", day="2026-10-22", trades=[dict(setup)]),
+            _day("SNDQ", day="2026-10-22", trades=[same_bar])]
     (tmp_path / "rows.json").write_text(json.dumps(rows))
-    (tmp_path / "names.json").write_text(json.dumps({
-        "SNXX": ["Tradr 2X Long SNDK Daily ETF"], "SNDQ": ["Tradr 2X Short SNDK Daily ETF"]}))
+    manifest = _pair_manifest(tmp_path)
     out = tmp_path / "out.json"
     ab.portfolio_worker(Path(ab.__file__).resolve().parents[1], tmp_path / "rows.json",
-                        tmp_path / "names.json", out)
+                        manifest, out)
     refused = json.loads(out.read_text())["refused"]
-    # 10:15 SNDQ is refused (SNXX held till 10:30); 11:00 SNDQ on the 21st is not
-    assert [(t["day"], t["in"]) for t in refused] == [("2026-10-20", "10:15")]
+    # 10:15 SNDQ is refused (SNXX held till 10:30); 11:00 SNDQ on the 21st is not. On the 22nd
+    # SNXX leaves somewhere inside the 10:30 bar, so it was still held when that bar opened.
+    assert [(t["day"], t["in"]) for t in refused] == [("2026-10-20", "10:15"), ("2026-10-22", "10:30")]
 
 
 # --- noise: shock trades, exceptional days, paired exits -------------------- #
@@ -249,8 +268,8 @@ def test_a_drop_from_one_exceptional_date_is_noise_not_a_regression():
     assert any(n.startswith("`bot-gap-fixed` net R fell") and "worst date (d4" in n
                for n in cmp_["noise"])
     report = ab.render(cmp_, _CTX)
-    assert report.startswith("# Replay A/B: **TRADES DIFFER, no regression (a noise-driven")
-    assert "## Noise-driven drops (review, not a regression)" in report
+    assert report.startswith("# Replay A/B: **HOLD")
+    assert "## Full-sample drops requiring review" in report
 
 
 def test_a_drop_spread_over_many_dates_stays_a_regression():
@@ -315,7 +334,7 @@ def _exit_rows(fixed, runner):
     out = {}
     for d in fixed:
         t = dict(_trade(trader="xfade-dbl-bottom", family="setups", r=fixed[d]), stop=99.0)
-        u = dict(_trade(trader="xfade-run", family="setups", r=runner[d]), stop=99.0)
+        u = dict(_trade(trader="xfade-run", family="setups", r=runner[d]), stop=99.0, parent="xfade-dbl-bottom")
         out[("A", d)] = _day("A", d, [t, u])
     return out
 

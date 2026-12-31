@@ -15,26 +15,31 @@ from stockanalyzer import dailyreport, traders
 from stockanalyzer import rangereport as rr
 from stockanalyzer.session import now_et
 from stockanalyzer.ui import activity, theme, trade_list
+from stockanalyzer.ui.trade_story import after_costs
 
 _REPO = dailyreport._REPOSITORY
 _USD = st.column_config.NumberColumn(format="dollar")
 _PCT = st.column_config.NumberColumn(format="%+.2f%%")
 _INT_PCT = st.column_config.NumberColumn(format="%d%%")
 COLUMNS = {
-    "net profit $": st.column_config.NumberColumn(format="dollar", help="Closed trades, after fees"),
+    "net profit $": st.column_config.NumberColumn(format="dollar", help="Closed trades, after fees "
+                                                  "and execution cost"),
     "net %": st.column_config.NumberColumn(format="%+.2f%%", help="Net profit out of the money put "
                                            "into the closed trades"),
     "put in $": _USD, "account %": _PCT,
     "with held $": st.column_config.NumberColumn(format="dollar", help="What these days added, "
                                                  "positions still held included"),
     "result $": _USD, "result %": _PCT, "total $": _USD, "fees $": _USD, "P&L $": _USD,
-    "before fees $": _USD, "fees % of gross": _INT_PCT, "per trade $": _USD, "in range $": _USD, "worst fall $": _USD, "account $": _USD,
-    "P&L %": _PCT, "win %": _INT_PCT,
+    "before costs $": _USD, "execution $": trade_list.EXECUTION, "fees % of gross": _INT_PCT, "per trade $": _USD, "in range $": _USD, "worst fall $": _USD, "account $": _USD,
+    "P&L %": _PCT, "win % (trades)": _INT_PCT, "win % (ideas)": _INT_PCT,
     "won per $1 lost": st.column_config.NumberColumn(
         format="%.2f", help="Money won for every dollar lost. Under 1 loses money."),
-    "likely win %": st.column_config.TextColumn(
-        help="Where the true win rate probably is, judged per idea. A wide range means there "
-             "are too few trades to know."),
+    "ideas": st.column_config.NumberColumn(
+        help="Different opportunities. Several bots, or two funds on the same share, that took "
+             "one signal are one idea."),
+    "likely (ideas)": st.column_config.TextColumn(
+        help="Where the true win rate of the ideas probably is. Ideas of one day share that "
+             "day's market, so many ideas on few days still give a wide range."),
     "judge": st.column_config.TextColumn(
         help=f"Too early: fewer than {rr.MIN_DAYS} different trading days with a closed trade."),
     "day": st.column_config.DateColumn(format="ddd D MMM"),
@@ -72,13 +77,14 @@ def metric_rows(groups: dict[str, dict], label: str, *, account: bool) -> list[d
     """One line per group, best result first. ``account``: each has a $10,000 of its own."""
     return [{
         label: name, "net profit $": m["net_usd"], "net %": m["net_pct"], "closed": m["closed"],
-        "win %": m["win_rate"], "put in $": m["invested_usd"],
+        "win % (trades)": m["win_rate"], "put in $": m["invested_usd"],
         **({"account %": m["range_pct"]} if account else {}), "with held $": m["range_usd"],
-        "likely win %": likely(m), "average R": m["avg_r"], "per trade $": m["avg_usd"],
+        "ideas": m["ideas"], "win % (ideas)": m["idea_win_rate"], "likely (ideas)": likely(m),
+        "average R": m["avg_r"], "per trade $": m["avg_usd"],
         "won per $1 lost": m["profit_factor"], "worst fall $": m["worst_fall_usd"],
-        "longest losing run": m["longest_losing"], "before fees $": m["gross_usd"],
-        "fees $": m["fees_usd"], "fees % of gross": m["fee_share"],
-        "still held": m["held"], "ideas": m["ideas"],
+        "longest losing run": m["longest_losing"], "before costs $": m["gross_usd"],
+        "fees $": m["fees_usd"], "execution $": m["drag_usd"], "fees % of gross": m["fee_share"],
+        "still held": m["held"],
         "judge": "too early" if m["early"] else "enough days",
     } for name, m in sorted(groups.items(), key=lambda kv: -kv[1]["range_usd"])]
 
@@ -192,13 +198,18 @@ def _views(user_id: str, filters: rr.Filters) -> None:
 
 # ----------------------------------------------------------------------------- sections
 def _headline(now: dict, before: dict) -> None:
-    """The bottom line first: the closed trades after fees. Then the accounts, held positions
+    """The bottom line first: the closed trades after costs. Then the accounts, held positions
     included, against as many trading days before."""
     cells = st.columns(6)
     known = bool(before["closed"] or before["held"])
     plain = {"delta_color": "off", "delta_arrow": "off"}
-    cells[0].metric("Net profit", money(now["net_usd"]), f"after {money(now['net_fees_usd'])} fees", **plain,
-                    help="Closed trades only, after the fees of every buy and sell.")
+    cells[0].metric("Net profit", money(now["net_usd"]),
+                    after_costs(now["net_fees_usd"], None if now["drag_unknown"] == now["closed"] > 0
+                                else now["net_drag_usd"]), **plain,
+                    help="Closed trades only, after the fee and the modeled execution cost (spread "
+                         "and slippage) of every buy and sell." + (
+                             f" {now['drag_unknown']} of them were booked before the execution cost "
+                             "was recorded and keep the result they had." if now["drag_unknown"] else ""))
     cells[1].metric("Net % of the trades", percent(now["net_pct"]),
                     f"{dollars(now['invested_usd'])} put in", **plain,
                     help="Net profit out of all the money put into the closed trades. The same "
@@ -246,7 +257,8 @@ def _overview(rng: rr.Range, start: date, end: date) -> None:
     bots = rr.split(rng, "bot")
     if bots:
         st.subheader("Which bot made it")
-        keep = ("bot", "net profit $", "net %", "closed", "win %", "put in $", "fees $", "still held")
+        keep = ("bot", "net profit $", "net %", "closed", "win % (trades)", "put in $", "fees $", "execution $",
+                "still held")
         _table([{k: line[k] for k in keep} for line in metric_rows(bots, "bot", account=True)], "")
     st.subheader("Day by day")
     days = rr.daily(rng)
@@ -316,7 +328,7 @@ def _explore(rng: rr.Range) -> None:
     if table.empty:
         st.caption("No trades with these filters.")
         return
-    middle = {"range_usd": 0.0, "range_pct": 0.0, "avg_r": 0.0, "win_rate": 50.0, "profit_factor": 1.0}.get(value)
+    middle = {"range_usd": 0.0, "range_pct": 0.0, "avg_r": 0.0, "win_rate": 50.0, "idea_win_rate": 50.0, "profit_factor": 1.0}.get(value)
     shown = table.style.format(grid_format(value), na_rep="")
     st.dataframe(shown.map(cell_colors(table, middle)) if middle is not None else shown,
                  width="stretch")

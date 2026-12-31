@@ -180,7 +180,13 @@
   "target1": "233.75",
   "target1_pct": "2.6",
   "target2": "234.93",
-  "trigger": "227.76"
+  "trigger": "227.76",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "aim"
+  ]
  },
  "AAPL|emerging-30|standard": {
   "actionable": false,
@@ -363,7 +369,14 @@
   "target1": "226.62",
   "target1_pct": "1.4",
   "target2": "227.76",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "AAPL|t-0|fast": {
   "actionable": false,
@@ -441,7 +454,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.57",
+    "detail": "1M +0.79",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -483,7 +496,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 94% bullish",
+    "detail": "investor conviction 97% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -530,7 +543,10 @@
   "target1": "357.34",
   "target1_pct": "3.6",
   "target2": null,
-  "trigger": "344.955"
+  "trigger": "344.955",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "AAPL|t-0|standard": {
   "actionable": false,
@@ -608,7 +624,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.57",
+    "detail": "1M +0.79",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -650,7 +666,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 94% bullish",
+    "detail": "investor conviction 97% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -697,7 +713,10 @@
   "target1": "367.57",
   "target1_pct": "6.6",
   "target2": null,
-  "trigger": "344.955"
+  "trigger": "344.955",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "AAPL|t-120|fast": {
   "actionable": false,
@@ -864,7 +883,13 @@
   "target1": "256.46",
   "target1_pct": "0.2",
   "target2": "257.75",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "AAPL|t-120|standard": {
   "actionable": false,
@@ -1031,7 +1056,12 @@
   "target1": "276.39",
   "target1_pct": "3.9",
   "target2": "277.78",
-  "trigger": "266.116"
+  "trigger": "266.116",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "aim"
+  ]
  },
  "AAPL|t-20|fast": {
   "actionable": false,
@@ -1197,7 +1227,13 @@
   "target1": "315.75",
   "target1_pct": "0.7",
   "target2": "317.33",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "AAPL|t-20|standard": {
   "actionable": false,
@@ -1363,7 +1399,13 @@
   "target1": "315.75",
   "target1_pct": "0.7",
   "target2": "317.33",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "AAPL|t-60|fast": {
   "actionable": false,
@@ -1532,7 +1574,10 @@
   "target1": "300.51",
   "target1_pct": "3.9",
   "target2": "303.55",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "ADX against"
+  ]
  },
  "AAPL|t-60|standard": {
   "actionable": false,
@@ -1701,7 +1746,14 @@
   "target1": "302.03",
   "target1_pct": "4.4",
   "target2": "303.55",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "ADX against",
+   "countertrend tier",
+   "R:R",
+   "aim"
+  ]
  },
  "AMD|emerging-30|fast": {
   "actionable": false,
@@ -1884,7 +1936,10 @@
   "target1": "149.77",
   "target1_pct": "5.7",
   "target2": "150.52",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup"
+  ]
  },
  "AMD|emerging-30|standard": {
   "actionable": false,
@@ -2067,7 +2122,11 @@
   "target1": "149.77",
   "target1_pct": "5.7",
   "target2": "150.52",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "R:R"
+  ]
  },
  "AMD|t-0|fast": {
   "actionable": true,
@@ -2145,7 +2204,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.20",
+    "detail": "1M +0.40",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -2187,7 +2246,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 76% bullish",
+    "detail": "investor conviction 79% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -2234,7 +2293,11 @@
   "target1": "675.21",
   "target1_pct": "7.0",
   "target2": null,
-  "trigger": "630.8"
+  "trigger": "630.8",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "AMD|t-0|standard": {
   "actionable": true,
@@ -2312,7 +2375,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.20",
+    "detail": "1M +0.40",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -2354,7 +2417,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 76% bullish",
+    "detail": "investor conviction 79% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -2401,7 +2464,11 @@
   "target1": "711.88",
   "target1_pct": "12.9",
   "target2": null,
-  "trigger": "630.8"
+  "trigger": "630.8",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "AMD|t-120|fast": {
   "actionable": true,
@@ -2567,7 +2634,10 @@
   "target1": "237.81",
   "target1_pct": "7.4",
   "target2": "239.0",
-  "trigger": "221.33"
+  "trigger": "221.33",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "AMD|t-120|standard": {
   "actionable": false,
@@ -2733,7 +2803,11 @@
   "target1": "237.81",
   "target1_pct": "7.4",
   "target2": "239.0",
-  "trigger": "221.33"
+  "trigger": "221.33",
+  "vetoes": [
+   "not immediate",
+   "R:R"
+  ]
  },
  "AMD|t-20|fast": {
   "actionable": false,
@@ -2899,7 +2973,12 @@
   "target1": "514.76",
   "target1_pct": "4.8",
   "target2": "517.35",
-  "trigger": "491.12"
+  "trigger": "491.12",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R"
+  ]
  },
  "AMD|t-20|standard": {
   "actionable": false,
@@ -3065,7 +3144,13 @@
   "target1": "514.76",
   "target1_pct": "4.8",
   "target2": "517.35",
-  "trigger": "491.12"
+  "trigger": "491.12",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "AMD|t-60|fast": {
   "actionable": true,
@@ -3233,7 +3318,10 @@
   "target1": "636.52",
   "target1_pct": "8.9",
   "target2": null,
-  "trigger": "584.73"
+  "trigger": "584.73",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "AMD|t-60|standard": {
   "actionable": true,
@@ -3401,7 +3489,10 @@
   "target1": "672.44",
   "target1_pct": "15.0",
   "target2": null,
-  "trigger": "584.73"
+  "trigger": "584.73",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "BAC|emerging-30|fast": {
   "actionable": false,
@@ -3584,7 +3675,11 @@
   "target1": "42.95",
   "target1_pct": "2.6",
   "target2": "43.17",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "aim"
+  ]
  },
  "BAC|emerging-30|standard": {
   "actionable": false,
@@ -3767,7 +3862,11 @@
   "target1": "45.61",
   "target1_pct": "5.7",
   "target2": null,
-  "trigger": "43.17"
+  "trigger": "43.17",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "BAC|t-0|fast": {
   "actionable": false,
@@ -3936,7 +4035,13 @@
   "target1": "56.42",
   "target1_pct": "0.7",
   "target2": "56.7",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "BAC|t-0|standard": {
   "actionable": false,
@@ -4105,7 +4210,13 @@
   "target1": "56.42",
   "target1_pct": "0.7",
   "target2": "56.7",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "BAC|t-120|fast": {
   "actionable": false,
@@ -4276,7 +4387,13 @@
   "target1": "49.8",
   "target1_pct": "0.9",
   "target2": "50.05",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "BAC|t-120|standard": {
   "actionable": false,
@@ -4447,7 +4564,13 @@
   "target1": "49.8",
   "target1_pct": "0.9",
   "target2": "50.05",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "BAC|t-20|fast": {
   "actionable": false,
@@ -4525,7 +4648,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.32",
+    "detail": "1M +0.63",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -4567,7 +4690,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 65% bullish",
+    "detail": "investor conviction 69% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -4613,7 +4736,12 @@
   "target1": "62.24",
   "target1_pct": "0.0",
   "target2": "62.55",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "BAC|t-20|standard": {
   "actionable": true,
@@ -4691,7 +4819,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.32",
+    "detail": "1M +0.63",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -4733,7 +4861,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 65% bullish",
+    "detail": "investor conviction 69% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -4786,7 +4914,11 @@
   "target1": "64.9",
   "target1_pct": "3.8",
   "target2": "65.23",
-  "trigger": "62.555"
+  "trigger": "62.555",
+  "vetoes": [
+   "not immediate",
+   "aim"
+  ]
  },
  "BAC|t-60|fast": {
   "actionable": false,
@@ -4952,7 +5084,10 @@
   "target1": "58.9",
   "target1_pct": "3.4",
   "target2": "59.2",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "volume"
+  ]
  },
  "BAC|t-60|standard": {
   "actionable": false,
@@ -5118,7 +5253,11 @@
   "target1": "62.97",
   "target1_pct": "6.4",
   "target2": null,
-  "trigger": "59.2"
+  "trigger": "59.2",
+  "vetoes": [
+   "not immediate",
+   "volume"
+  ]
  },
  "CRCL|emerging-30|fast": {
   "actionable": false,
@@ -5305,7 +5444,12 @@
   "target1": "250.63",
   "target1_pct": "12.0",
   "target2": "262.97",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "R:R",
+   "extended"
+  ]
  },
  "CRCL|emerging-30|standard": {
   "actionable": false,
@@ -5492,7 +5636,12 @@
   "target1": "257.35",
   "target1_pct": "15.0",
   "target2": "262.97",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "R:R",
+   "extended"
+  ]
  },
  "CRCL|t-0|fast": {
   "actionable": true,
@@ -5658,7 +5807,8 @@
   "target1": "100.82",
   "target1_pct": "8.4",
   "target2": "101.32",
-  "trigger": null
+  "trigger": null,
+  "vetoes": []
  },
  "CRCL|t-0|standard": {
   "actionable": false,
@@ -5824,7 +5974,10 @@
   "target1": "100.82",
   "target1_pct": "8.4",
   "target2": "101.32",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "R:R"
+  ]
  },
  "CRCL|t-120|fast": {
   "actionable": false,
@@ -5993,7 +6146,11 @@
   "target1": "98.96",
   "target1_pct": "9.6",
   "target2": "99.46",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "ADX against",
+   "R:R"
+  ]
  },
  "CRCL|t-120|standard": {
   "actionable": false,
@@ -6162,7 +6319,11 @@
   "target1": "98.96",
   "target1_pct": "9.6",
   "target2": "99.46",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "ADX against",
+   "R:R"
+  ]
  },
  "CRCL|t-20|fast": {
   "actionable": false,
@@ -6240,7 +6401,7 @@
     "weight": 2
    },
    {
-    "detail": "1M -0.13",
+    "detail": "1M +0.05",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": false,
@@ -6282,10 +6443,10 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 43% bullish",
+    "detail": "investor conviction 46% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
-    "ok": false,
+    "ok": true,
     "weight": 4
    },
    {
@@ -6320,7 +6481,7 @@
   ],
   "risk_pct": "4.6",
   "rr": "0.7",
-  "score": 47,
+  "score": 50,
   "score_label": "Weak — wait",
   "setup": "No setup",
   "stop": "85.8",
@@ -6328,7 +6489,11 @@
   "target1": "92.98",
   "target1_pct": "3.4",
   "target2": "93.45",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "R:R"
+  ]
  },
  "CRCL|t-20|standard": {
   "actionable": false,
@@ -6406,7 +6571,7 @@
     "weight": 2
    },
    {
-    "detail": "1M -0.13",
+    "detail": "1M +0.05",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": false,
@@ -6448,10 +6613,10 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 43% bullish",
+    "detail": "investor conviction 46% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
-    "ok": false,
+    "ok": true,
     "weight": 4
    },
    {
@@ -6486,7 +6651,7 @@
   ],
   "risk_pct": "7.5",
   "rr": "0.5",
-  "score": 47,
+  "score": 50,
   "score_label": "Weak — wait",
   "setup": "No setup",
   "stop": "86.4",
@@ -6494,7 +6659,13 @@
   "target1": "97.15",
   "target1_pct": "4.0",
   "target2": "97.64",
-  "trigger": "93.45"
+  "trigger": "93.45",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "CRCL|t-60|fast": {
   "actionable": false,
@@ -6661,7 +6832,13 @@
   "target1": "70.15",
   "target1_pct": "12.0",
   "target2": "76.88",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "ADX against",
+   "MACD against",
+   "R:R"
+  ]
  },
  "CRCL|t-60|standard": {
   "actionable": false,
@@ -6828,7 +7005,13 @@
   "target1": "72.02",
   "target1_pct": "15.0",
   "target2": "76.88",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "ADX against",
+   "MACD against",
+   "R:R"
+  ]
  },
  "INTC|emerging-30|fast": {
   "actionable": false,
@@ -7011,7 +7194,13 @@
   "target1": "24.12",
   "target1_pct": "2.3",
   "target2": "24.24",
-  "trigger": "23.58"
+  "trigger": "23.58",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "INTC|emerging-30|standard": {
   "actionable": false,
@@ -7194,7 +7383,11 @@
   "target1": "27.88",
   "target1_pct": "13.0",
   "target2": null,
-  "trigger": "24.65999984741211"
+  "trigger": "24.65999984741211",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "INTC|t-0|fast": {
   "actionable": false,
@@ -7272,7 +7465,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.20",
+    "detail": "1M +0.40",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -7314,7 +7507,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 63% bullish",
+    "detail": "investor conviction 66% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -7361,7 +7554,13 @@
   "target1": "127.39",
   "target1_pct": "0.0",
   "target2": "128.94",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "INTC|t-0|standard": {
   "actionable": true,
@@ -7439,7 +7638,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.20",
+    "detail": "1M +0.40",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -7481,7 +7680,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 63% bullish",
+    "detail": "investor conviction 66% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -7528,7 +7727,11 @@
   "target1": "141.19",
   "target1_pct": "9.5",
   "target2": "141.9",
-  "trigger": "128.9433"
+  "trigger": "128.9433",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "INTC|t-120|fast": {
   "actionable": false,
@@ -7695,7 +7898,10 @@
   "target1": "54.33",
   "target1_pct": "7.8",
   "target2": "54.6",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "outside the 2-sigma band"
+  ]
  },
  "INTC|t-120|standard": {
   "actionable": false,
@@ -7862,7 +8068,11 @@
   "target1": "54.33",
   "target1_pct": "7.8",
   "target2": "54.6",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "outside the 2-sigma band",
+   "R:R"
+  ]
  },
  "INTC|t-20|fast": {
   "actionable": false,
@@ -8028,7 +8238,12 @@
   "target1": "92.01",
   "target1_pct": "4.3",
   "target2": "92.47",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "MACD against",
+   "R:R"
+  ]
  },
  "INTC|t-20|standard": {
   "actionable": false,
@@ -8194,7 +8409,13 @@
   "target1": "100.96",
   "target1_pct": "5.9",
   "target2": "101.46",
-  "trigger": "95.35"
+  "trigger": "95.35",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "MACD against",
+   "R:R"
+  ]
  },
  "INTC|t-60|fast": {
   "actionable": true,
@@ -8361,7 +8582,11 @@
   "target1": "157.96",
   "target1_pct": "11.3",
   "target2": null,
-  "trigger": "141.9"
+  "trigger": "141.9",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "INTC|t-60|standard": {
   "actionable": true,
@@ -8528,7 +8753,11 @@
   "target1": "163.19",
   "target1_pct": "15.0",
   "target2": null,
-  "trigger": "141.9"
+  "trigger": "141.9",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "JPM|emerging-30|fast": {
   "actionable": false,
@@ -8606,7 +8835,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.19",
+    "detail": "1M +0.60",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -8648,7 +8877,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 60% bullish",
+    "detail": "investor conviction 65% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -8713,7 +8942,11 @@
   "target1": "233.15",
   "target1_pct": "3.0",
   "target2": null,
-  "trigger": "226.335"
+  "trigger": "226.335",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "JPM|emerging-30|standard": {
   "actionable": false,
@@ -8791,7 +9024,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.19",
+    "detail": "1M +0.60",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -8833,7 +9066,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 60% bullish",
+    "detail": "investor conviction 65% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -8898,7 +9131,11 @@
   "target1": "238.79",
   "target1_pct": "5.5",
   "target2": null,
-  "trigger": "226.335"
+  "trigger": "226.335",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "JPM|t-0|fast": {
   "actionable": false,
@@ -9066,7 +9303,13 @@
   "target1": "339.14",
   "target1_pct": "0.2",
   "target2": "340.85",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "MACD against",
+   "R:R",
+   "aim"
+  ]
  },
  "JPM|t-0|standard": {
   "actionable": false,
@@ -9234,7 +9477,14 @@
   "target1": "339.14",
   "target1_pct": "0.2",
   "target2": "340.85",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "MACD against",
+   "countertrend tier",
+   "R:R",
+   "aim"
+  ]
  },
  "JPM|t-120|fast": {
   "actionable": false,
@@ -9400,7 +9650,12 @@
   "target1": "307.01",
   "target1_pct": "2.6",
   "target2": "308.55",
-  "trigger": "299.2"
+  "trigger": "299.2",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "aim"
+  ]
  },
  "JPM|t-120|standard": {
   "actionable": false,
@@ -9566,7 +9821,13 @@
   "target1": "320.45",
   "target1_pct": "3.9",
   "target2": "322.06",
-  "trigger": "308.5517"
+  "trigger": "308.5517",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "JPM|t-20|fast": {
   "actionable": false,
@@ -9739,7 +10000,11 @@
   "target1": "377.1",
   "target1_pct": "2.9",
   "target2": null,
-  "trigger": "366.5"
+  "trigger": "366.5",
+  "vetoes": [
+   "not immediate",
+   "aim"
+  ]
  },
  "JPM|t-20|standard": {
   "actionable": false,
@@ -9912,7 +10177,10 @@
   "target1": "385.85",
   "target1_pct": "5.3",
   "target2": null,
-  "trigger": "366.5"
+  "trigger": "366.5",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "JPM|t-60|fast": {
   "actionable": false,
@@ -10078,7 +10346,12 @@
   "target1": "333.72",
   "target1_pct": "2.0",
   "target2": "335.4",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "JPM|t-60|standard": {
   "actionable": false,
@@ -10244,7 +10517,10 @@
   "target1": "366.12",
   "target1_pct": "6.6",
   "target2": null,
-  "trigger": "343.45"
+  "trigger": "343.45",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "KO|emerging-30|fast": {
   "actionable": false,
@@ -10427,7 +10703,14 @@
   "target1": "66.25",
   "target1_pct": "1.3",
   "target2": "66.58",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "KO|emerging-30|standard": {
   "actionable": false,
@@ -10610,7 +10893,14 @@
   "target1": "66.25",
   "target1_pct": "1.3",
   "target2": "66.58",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "KO|t-0|fast": {
   "actionable": false,
@@ -10783,7 +11073,11 @@
   "target1": "92.03",
   "target1_pct": "2.4",
   "target2": "92.49",
-  "trigger": "89.86"
+  "trigger": "89.86",
+  "vetoes": [
+   "not immediate",
+   "aim"
+  ]
  },
  "KO|t-0|standard": {
   "actionable": false,
@@ -10949,7 +11243,12 @@
   "target1": "89.41",
   "target1_pct": "1.5",
   "target2": "89.86",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "KO|t-120|fast": {
   "actionable": false,
@@ -11115,7 +11414,13 @@
   "target1": "76.08",
   "target1_pct": "0.0",
   "target2": "78.42",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "KO|t-120|standard": {
   "actionable": false,
@@ -11281,7 +11586,13 @@
   "target1": "76.08",
   "target1_pct": "0.0",
   "target2": "78.42",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "KO|t-20|fast": {
   "actionable": true,
@@ -11359,7 +11670,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.21",
+    "detail": "1M +0.43",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -11401,7 +11712,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 68% bullish",
+    "detail": "investor conviction 71% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -11447,7 +11758,11 @@
   "target1": "95.18",
   "target1_pct": "2.9",
   "target2": null,
-  "trigger": "92.49"
+  "trigger": "92.49",
+  "vetoes": [
+   "not immediate",
+   "aim"
+  ]
  },
  "KO|t-20|standard": {
   "actionable": true,
@@ -11525,7 +11840,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.21",
+    "detail": "1M +0.43",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -11567,7 +11882,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 68% bullish",
+    "detail": "investor conviction 71% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -11613,7 +11928,10 @@
   "target1": "97.4",
   "target1_pct": "5.3",
   "target2": null,
-  "trigger": "92.49"
+  "trigger": "92.49",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "KO|t-60|fast": {
   "actionable": true,
@@ -11787,7 +12105,11 @@
   "target1": "86.3",
   "target1_pct": "2.9",
   "target2": null,
-  "trigger": "83.83"
+  "trigger": "83.83",
+  "vetoes": [
+   "not immediate",
+   "aim"
+  ]
  },
  "KO|t-60|standard": {
   "actionable": true,
@@ -11961,7 +12283,10 @@
   "target1": "88.34",
   "target1_pct": "5.4",
   "target2": null,
-  "trigger": "83.83"
+  "trigger": "83.83",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "MSFT|emerging-30|fast": {
   "actionable": false,
@@ -12039,7 +12364,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.28",
+    "detail": "1M +0.66",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -12081,7 +12406,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 47% bullish",
+    "detail": "investor conviction 65% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -12145,7 +12470,11 @@
   "target1": "421.92",
   "target1_pct": "2.5",
   "target2": "424.04",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "aim"
+  ]
  },
  "MSFT|emerging-30|standard": {
   "actionable": false,
@@ -12223,7 +12552,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.28",
+    "detail": "1M +0.66",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -12265,7 +12594,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 47% bullish",
+    "detail": "investor conviction 65% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -12329,7 +12658,13 @@
   "target1": "421.92",
   "target1_pct": "2.5",
   "target2": "424.04",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "MSFT|t-0|fast": {
   "actionable": false,
@@ -12495,7 +12830,12 @@
   "target1": "508.83",
   "target1_pct": "2.2",
   "target2": "511.39",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "MSFT|t-0|standard": {
   "actionable": false,
@@ -12661,7 +13001,10 @@
   "target1": "550.95",
   "target1_pct": "6.4",
   "target2": "553.72",
-  "trigger": "517.780029296875"
+  "trigger": "517.780029296875",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "MSFT|t-120|fast": {
   "actionable": false,
@@ -12827,7 +13170,14 @@
   "target1": "373.46",
   "target1_pct": "0.0",
   "target2": "377.85",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "MSFT|t-120|standard": {
   "actionable": false,
@@ -12993,7 +13343,14 @@
   "target1": "373.46",
   "target1_pct": "0.0",
   "target2": "377.85",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "MSFT|t-20|fast": {
   "actionable": true,
@@ -13159,7 +13516,12 @@
   "target1": "511.16",
   "target1_pct": "2.8",
   "target2": "513.73",
-  "trigger": "497.4"
+  "trigger": "497.4",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "aim"
+  ]
  },
  "MSFT|t-20|standard": {
   "actionable": false,
@@ -13325,7 +13687,11 @@
   "target1": "550.95",
   "target1_pct": "7.2",
   "target2": "553.72",
-  "trigger": "513.72998046875"
+  "trigger": "513.72998046875",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "MSFT|t-60|fast": {
   "actionable": false,
@@ -13492,7 +13858,13 @@
   "target1": "378.6",
   "target1_pct": "1.5",
   "target2": "380.5",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "MSFT|t-60|standard": {
   "actionable": false,
@@ -13659,7 +14031,12 @@
   "target1": "410.29",
   "target1_pct": "5.1",
   "target2": "412.36",
-  "trigger": "390.4214"
+  "trigger": "390.4214",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R"
+  ]
  },
  "NKE|emerging-30|fast": {
   "actionable": false,
@@ -13842,7 +14219,13 @@
   "target1": "78.16",
   "target1_pct": "0.2",
   "target2": "78.55",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "NKE|emerging-30|standard": {
   "actionable": false,
@@ -14025,7 +14408,12 @@
   "target1": "83.68",
   "target1_pct": "4.1",
   "target2": "84.11",
-  "trigger": "80.365"
+  "trigger": "80.365",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "aim"
+  ]
  },
  "NKE|t-0|fast": {
   "actionable": false,
@@ -14191,7 +14579,14 @@
   "target1": "36.85",
   "target1_pct": "2.4",
   "target2": "37.04",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "NKE|t-0|standard": {
   "actionable": false,
@@ -14357,7 +14752,12 @@
   "target1": "39.68",
   "target1_pct": "7.1",
   "target2": "39.88",
-  "trigger": "37.04"
+  "trigger": "37.04",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against"
+  ]
  },
  "NKE|t-120|fast": {
   "actionable": false,
@@ -14524,7 +14924,12 @@
   "target1": "46.6",
   "target1_pct": "5.5",
   "target2": "52.18",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "ADX against",
+   "MACD against"
+  ]
  },
  "NKE|t-120|standard": {
   "actionable": false,
@@ -14691,7 +15096,12 @@
   "target1": "48.6",
   "target1_pct": "10.0",
   "target2": "52.18",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "ADX against",
+   "MACD against"
+  ]
  },
  "NKE|t-20|fast": {
   "actionable": false,
@@ -14859,7 +15269,13 @@
   "target1": "38.59",
   "target1_pct": "0.0",
   "target2": "40.53",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "MACD against",
+   "R:R",
+   "aim"
+  ]
  },
  "NKE|t-20|standard": {
   "actionable": false,
@@ -15027,7 +15443,14 @@
   "target1": "38.59",
   "target1_pct": "0.0",
   "target2": "40.53",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "MACD against",
+   "countertrend tier",
+   "R:R",
+   "aim"
+  ]
  },
  "NKE|t-60|fast": {
   "actionable": false,
@@ -15193,7 +15616,11 @@
   "target1": "44.23",
   "target1_pct": "3.7",
   "target2": "44.45",
-  "trigger": "42.65"
+  "trigger": "42.65",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "NKE|t-60|standard": {
   "actionable": false,
@@ -15359,7 +15786,13 @@
   "target1": "46.52",
   "target1_pct": "4.7",
   "target2": "46.76",
-  "trigger": "44.45"
+  "trigger": "44.45",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "NOK|emerging-30|fast": {
   "actionable": false,
@@ -15437,7 +15870,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.11",
+    "detail": "1M +0.54",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -15479,7 +15912,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 55% bullish",
+    "detail": "investor conviction 61% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -15542,7 +15975,13 @@
   "target1": "4.8",
   "target1_pct": "1.8",
   "target2": "4.82",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "NOK|emerging-30|standard": {
   "actionable": false,
@@ -15620,7 +16059,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.11",
+    "detail": "1M +0.54",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -15662,7 +16101,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 55% bullish",
+    "detail": "investor conviction 61% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -15725,7 +16164,11 @@
   "target1": "5.29",
   "target1_pct": "6.9",
   "target2": null,
-  "trigger": "4.949999809265137"
+  "trigger": "4.949999809265137",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "NOK|t-0|fast": {
   "actionable": false,
@@ -15891,7 +16334,10 @@
   "target1": "10.8",
   "target1_pct": "3.6",
   "target2": "10.86",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "R:R"
+  ]
  },
  "NOK|t-0|standard": {
   "actionable": false,
@@ -16057,7 +16503,12 @@
   "target1": "10.8",
   "target1_pct": "3.6",
   "target2": "10.86",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "NOK|t-120|fast": {
   "actionable": false,
@@ -16225,7 +16676,14 @@
   "target1": "8.82",
   "target1_pct": "0.0",
   "target2": null,
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "outside the 2-sigma band",
+   "R:R",
+   "aim"
+  ]
  },
  "NOK|t-120|standard": {
   "actionable": false,
@@ -16393,7 +16851,14 @@
   "target1": "8.82",
   "target1_pct": "0.0",
   "target2": null,
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "outside the 2-sigma band",
+   "R:R",
+   "aim"
+  ]
  },
  "NOK|t-20|fast": {
   "actionable": false,
@@ -16559,7 +17024,10 @@
   "target1": "11.07",
   "target1_pct": "6.4",
   "target2": "11.13",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup"
+  ]
  },
  "NOK|t-20|standard": {
   "actionable": false,
@@ -16725,7 +17193,11 @@
   "target1": "11.07",
   "target1_pct": "6.4",
   "target2": "11.13",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "R:R"
+  ]
  },
  "NOK|t-60|fast": {
   "actionable": false,
@@ -16892,7 +17364,13 @@
   "target1": "13.35",
   "target1_pct": "0.5",
   "target2": "13.42",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "NOK|t-60|standard": {
   "actionable": false,
@@ -17059,7 +17537,12 @@
   "target1": "14.73",
   "target1_pct": "9.8",
   "target2": "14.8",
-  "trigger": "13.4167"
+  "trigger": "13.4167",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R"
+  ]
  },
  "NVDA|emerging-30|fast": {
   "actionable": false,
@@ -17244,7 +17727,11 @@
   "target1": "152.16",
   "target1_pct": "5.4",
   "target2": null,
-  "trigger": "144.4199981689453"
+  "trigger": "144.4199981689453",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "NVDA|emerging-30|standard": {
   "actionable": false,
@@ -17429,7 +17916,11 @@
   "target1": "158.55",
   "target1_pct": "9.8",
   "target2": null,
-  "trigger": "144.4199981689453"
+  "trigger": "144.4199981689453",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "NVDA|t-0|fast": {
   "actionable": false,
@@ -17595,7 +18086,11 @@
   "target1": "230.58",
   "target1_pct": "2.7",
   "target2": "231.74",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "R:R",
+   "aim"
+  ]
  },
  "NVDA|t-0|standard": {
   "actionable": false,
@@ -17761,7 +18256,10 @@
   "target1": "256.62",
   "target1_pct": "8.5",
   "target2": null,
-  "trigger": "236.5399932861328"
+  "trigger": "236.5399932861328",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "NVDA|t-120|fast": {
   "actionable": false,
@@ -17928,7 +18426,13 @@
   "target1": "187.94",
   "target1_pct": "2.4",
   "target2": "188.88",
-  "trigger": "183.4733"
+  "trigger": "183.4733",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "NVDA|t-120|standard": {
   "actionable": false,
@@ -18095,7 +18599,13 @@
   "target1": "179.93",
   "target1_pct": "1.4",
   "target2": "180.84",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "NVDA|t-20|fast": {
   "actionable": false,
@@ -18268,7 +18778,12 @@
   "target1": "226.78",
   "target1_pct": "4.9",
   "target2": "227.92",
-  "trigger": "216.2"
+  "trigger": "216.2",
+  "vetoes": [
+   "not immediate",
+   "MACD against",
+   "volume"
+  ]
  },
  "NVDA|t-20|standard": {
   "actionable": false,
@@ -18434,7 +18949,14 @@
   "target1": "226.78",
   "target1_pct": "4.9",
   "target2": "227.92",
-  "trigger": "216.2"
+  "trigger": "216.2",
+  "vetoes": [
+   "not immediate",
+   "MACD against",
+   "R:R",
+   "aim",
+   "volume"
+  ]
  },
  "NVDA|t-60|fast": {
   "actionable": false,
@@ -18512,7 +19034,7 @@
     "weight": 2
    },
    {
-    "detail": "1M -0.70",
+    "detail": "1M -0.59",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": false,
@@ -18554,7 +19076,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 46% bullish",
+    "detail": "investor conviction 48% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -18600,7 +19122,10 @@
   "target1": "207.74",
   "target1_pct": "3.8",
   "target2": "208.78",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup"
+  ]
  },
  "NVDA|t-60|standard": {
   "actionable": false,
@@ -18678,7 +19203,7 @@
     "weight": 2
    },
    {
-    "detail": "1M -0.70",
+    "detail": "1M -0.59",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": false,
@@ -18720,7 +19245,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 46% bullish",
+    "detail": "investor conviction 48% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -18766,7 +19291,11 @@
   "target1": "231.12",
   "target1_pct": "7.7",
   "target2": "232.28",
-  "trigger": "214.51"
+  "trigger": "214.51",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "O|emerging-30|fast": {
   "actionable": false,
@@ -18886,7 +19415,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 37% bullish",
+    "detail": "investor conviction 43% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": false,
@@ -18949,7 +19478,12 @@
   "target1": "60.55",
   "target1_pct": "2.9",
   "target2": "61.1",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "ADX against",
+   "aim"
+  ]
  },
  "O|emerging-30|standard": {
   "actionable": false,
@@ -19069,7 +19603,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 37% bullish",
+    "detail": "investor conviction 43% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": false,
@@ -19132,7 +19666,13 @@
   "target1": "60.79",
   "target1_pct": "3.4",
   "target2": "61.1",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "aim"
+  ]
  },
  "O|t-0|fast": {
   "actionable": false,
@@ -19298,7 +19838,14 @@
   "target1": "55.89",
   "target1_pct": "0.9",
   "target2": "56.17",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "O|t-0|standard": {
   "actionable": true,
@@ -19464,7 +20011,13 @@
   "target1": "58.61",
   "target1_pct": "4.3",
   "target2": "58.9",
-  "trigger": "56.1743"
+  "trigger": "56.1743",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "aim"
+  ]
  },
  "O|t-120|fast": {
   "actionable": true,
@@ -19630,7 +20183,13 @@
   "target1": "63.62",
   "target1_pct": "2.7",
   "target2": "63.94",
-  "trigger": "61.97"
+  "trigger": "61.97",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "aim"
+  ]
  },
  "O|t-120|standard": {
   "actionable": false,
@@ -19796,7 +20355,14 @@
   "target1": "61.88",
   "target1_pct": "0.0",
   "target2": "63.94",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "O|t-20|fast": {
   "actionable": false,
@@ -19962,7 +20528,13 @@
   "target1": "63.09",
   "target1_pct": "0.4",
   "target2": "63.41",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "O|t-20|standard": {
   "actionable": false,
@@ -20128,7 +20700,13 @@
   "target1": "63.09",
   "target1_pct": "0.4",
   "target2": "63.41",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "O|t-60|fast": {
   "actionable": false,
@@ -20136,11 +20714,11 @@
   "bias": "bullish",
   "checks": [
    {
-    "detail": "Support test (uptrend)",
+    "detail": "Trend-change reversal (early) — countertrend, scalp tier",
     "na": false,
     "name": "Valid setup found",
     "ok": true,
-    "weight": 15
+    "weight": 8
    },
    {
     "detail": "R:R 0.7:1",
@@ -20206,7 +20784,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.68",
+    "detail": "1M +0.90",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -20248,7 +20826,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 83% bullish",
+    "detail": "investor conviction 86% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -20273,16 +20851,19 @@
   "daily_atr_pct": "1.6",
   "emerging": null,
   "entry": "63.04",
-  "entry_note": "the workable ceiling $65.39 is +4% away — beyond this horizon's ~3% reach",
+  "entry_note": "bounce room to $63.84 is only +1.3% — too small",
   "fast_mover": false,
   "go": false,
-  "guidance": "No swing here (the workable ceiling $65.39 is +4% away — beyond this horizon's ~3% reach). Watch a break above $63.84 or a slide under $62.88.",
+  "guidance": "No swing here (bounce room to $63.84 is only +1.3% — too small). Watch a break above $63.84 or a slide under $62.88.",
   "horizon": "1–3 days",
   "kind": "no_trade",
   "light": "forming",
   "reasons": [
    "✓ Hammer — long lower shadow, potential bullish reversal.",
    "✓ Double bottom near 60.22; close broke neckline 62.97 — bullish reversal.",
+   "✓ Hammer — long lower shadow, potential bullish reversal.",
+   "✓ Double bottom near 60.22; close broke neckline 62.97 — bullish reversal.",
+   "⚠️ Countertrend setup — a bounce scalp against the prevailing move; first-wall target only, size small.",
    "Daily volatility ~1.6%/day (from 6M daily bars) sizes the stop.",
    "Entry $63.04 · Stop $62.32 (-1.1%) · Target $63.52 (+0.8%) · R:R 0.7:1."
   ],
@@ -20290,13 +20871,18 @@
   "rr": "0.7",
   "score": 40,
   "score_label": "Weak — wait",
-  "setup": "Support test (uptrend)",
+  "setup": "Trend-change reversal (early)",
   "stop": "62.32",
   "stop_pct": "-1.1",
   "target1": "63.52",
   "target1_pct": "0.8",
   "target2": "63.84",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "O|t-60|standard": {
   "actionable": false,
@@ -20304,11 +20890,11 @@
   "bias": "bullish",
   "checks": [
    {
-    "detail": "Support test (uptrend)",
+    "detail": "Trend-change reversal (early) — countertrend, scalp tier",
     "na": false,
     "name": "Valid setup found",
     "ok": true,
-    "weight": 15
+    "weight": 8
    },
    {
     "detail": "R:R 0.4:1",
@@ -20374,7 +20960,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.68",
+    "detail": "1M +0.90",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -20416,7 +21002,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 83% bullish",
+    "detail": "investor conviction 86% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -20441,16 +21027,19 @@
   "daily_atr_pct": "1.6",
   "emerging": null,
   "entry": "63.04",
-  "entry_note": "the workable ceiling $67.28 is +7% away — beyond this horizon's ~5% reach",
+  "entry_note": "bounce room to $63.84 is only +1.3% — too small",
   "fast_mover": false,
   "go": false,
-  "guidance": "No swing here (the workable ceiling $67.28 is +7% away — beyond this horizon's ~5% reach). Watch a break above $63.84 or a slide under $62.88.",
+  "guidance": "No swing here (bounce room to $63.84 is only +1.3% — too small). Watch a break above $63.84 or a slide under $62.88.",
   "horizon": "days to ~2 weeks",
   "kind": "no_trade",
   "light": "forming",
   "reasons": [
    "✓ Hammer — long lower shadow, potential bullish reversal.",
    "✓ Double bottom near 60.22; close broke neckline 62.97 — bullish reversal.",
+   "✓ Hammer — long lower shadow, potential bullish reversal.",
+   "✓ Double bottom near 60.22; close broke neckline 62.97 — bullish reversal.",
+   "⚠️ Countertrend setup — a bounce scalp against the prevailing move; first-wall target only, size small.",
    "Daily volatility ~1.6%/day (from 6M daily bars) sizes the stop.",
    "Entry $63.04 · Stop $61.80 (-2.0%) · Target $63.52 (+0.8%) · R:R 0.4:1."
   ],
@@ -20458,13 +21047,18 @@
   "rr": "0.4",
   "score": 40,
   "score_label": "Weak — wait",
-  "setup": "Support test (uptrend)",
+  "setup": "Trend-change reversal (early)",
   "stop": "61.8",
   "stop_pct": "-2.0",
   "target1": "63.52",
   "target1_pct": "0.8",
   "target2": "63.84",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "PFE|emerging-30|fast": {
   "actionable": true,
@@ -20647,7 +21241,13 @@
   "target1": "28.86",
   "target1_pct": "2.4",
   "target2": "29.01",
-  "trigger": "28.1933"
+  "trigger": "28.1933",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "aim"
+  ]
  },
  "PFE|emerging-30|standard": {
   "actionable": false,
@@ -20830,7 +21430,14 @@
   "target1": "28.05",
   "target1_pct": "0.2",
   "target2": "28.19",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "PFE|t-0|fast": {
   "actionable": false,
@@ -20996,7 +21603,11 @@
   "target1": "30.12",
   "target1_pct": "3.1",
   "target2": null,
-  "trigger": "29.209999084472656"
+  "trigger": "29.209999084472656",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "PFE|t-0|standard": {
   "actionable": false,
@@ -21162,7 +21773,11 @@
   "target1": "30.87",
   "target1_pct": "5.7",
   "target2": null,
-  "trigger": "29.209999084472656"
+  "trigger": "29.209999084472656",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "PFE|t-120|fast": {
   "actionable": false,
@@ -21240,7 +21855,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.20",
+    "detail": "1M +0.40",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -21282,7 +21897,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 78% bullish",
+    "detail": "investor conviction 80% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -21329,7 +21944,14 @@
   "target1": "28.55",
   "target1_pct": "0.0",
   "target2": null,
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "outside the 2-sigma band",
+   "R:R",
+   "aim"
+  ]
  },
  "PFE|t-120|standard": {
   "actionable": false,
@@ -21407,7 +22029,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.20",
+    "detail": "1M +0.40",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -21449,7 +22071,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 78% bullish",
+    "detail": "investor conviction 80% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -21496,7 +22118,14 @@
   "target1": "28.55",
   "target1_pct": "0.0",
   "target2": null,
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "outside the 2-sigma band",
+   "R:R",
+   "aim"
+  ]
  },
  "PFE|t-20|fast": {
   "actionable": true,
@@ -21663,7 +22292,10 @@
   "target1": "29.62",
   "target1_pct": "3.6",
   "target2": null,
-  "trigger": "28.59"
+  "trigger": "28.59",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "PFE|t-20|standard": {
   "actionable": true,
@@ -21830,7 +22462,10 @@
   "target1": "30.47",
   "target1_pct": "6.6",
   "target2": null,
-  "trigger": "28.59"
+  "trigger": "28.59",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "PFE|t-60|fast": {
   "actionable": false,
@@ -21997,7 +22632,13 @@
   "target1": "24.94",
   "target1_pct": "2.3",
   "target2": "25.06",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "PFE|t-60|standard": {
   "actionable": false,
@@ -22164,7 +22805,13 @@
   "target1": "24.94",
   "target1_pct": "2.3",
   "target2": "25.06",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "PLTR|emerging-30|fast": {
   "actionable": false,
@@ -22350,7 +22997,14 @@
   "target1": "51.32",
   "target1_pct": "0.4",
   "target2": "51.58",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "outside the 2-sigma band",
+   "R:R",
+   "aim",
+   "extended"
+  ]
  },
  "PLTR|emerging-30|standard": {
   "actionable": false,
@@ -22536,7 +23190,14 @@
   "target1": "51.32",
   "target1_pct": "0.4",
   "target2": "51.58",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "outside the 2-sigma band",
+   "R:R",
+   "aim",
+   "extended"
+  ]
  },
  "PLTR|t-0|fast": {
   "actionable": true,
@@ -22614,7 +23275,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.20",
+    "detail": "1M +0.43",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -22656,10 +23317,10 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 44% bullish",
+    "detail": "investor conviction 48% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
-    "ok": false,
+    "ok": true,
     "weight": 4
    },
    {
@@ -22694,7 +23355,7 @@
   ],
   "risk_pct": "2.5",
   "rr": "2.1",
-  "score": 77,
+  "score": 81,
   "score_label": "Strong",
   "setup": "Support test (uptrend)",
   "stop": "191.24",
@@ -22702,7 +23363,10 @@
   "target1": "206.48",
   "target1_pct": "5.3",
   "target2": "207.52",
-  "trigger": "196.1633"
+  "trigger": "196.1633",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "PLTR|t-0|standard": {
   "actionable": false,
@@ -22780,7 +23444,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.20",
+    "detail": "1M +0.43",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -22822,10 +23486,10 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 44% bullish",
+    "detail": "investor conviction 48% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
-    "ok": false,
+    "ok": true,
     "weight": 4
    },
    {
@@ -22860,7 +23524,7 @@
   ],
   "risk_pct": "4.3",
   "rr": "1.2",
-  "score": 66,
+  "score": 70,
   "score_label": "Good",
   "setup": "Support test (uptrend)",
   "stop": "187.72",
@@ -22868,7 +23532,11 @@
   "target1": "206.48",
   "target1_pct": "5.3",
   "target2": "207.52",
-  "trigger": "196.1633"
+  "trigger": "196.1633",
+  "vetoes": [
+   "not immediate",
+   "R:R"
+  ]
  },
  "PLTR|t-120|fast": {
   "actionable": true,
@@ -23035,7 +23703,11 @@
   "target1": "159.4",
   "target1_pct": "7.3",
   "target2": "160.2",
-  "trigger": "148.56"
+  "trigger": "148.56",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "PLTR|t-120|standard": {
   "actionable": false,
@@ -23202,7 +23874,12 @@
   "target1": "159.4",
   "target1_pct": "7.3",
   "target2": "160.2",
-  "trigger": "148.56"
+  "trigger": "148.56",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R"
+  ]
  },
  "PLTR|t-20|fast": {
   "actionable": false,
@@ -23280,7 +23957,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.13",
+    "detail": "1M +0.40",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -23322,7 +23999,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 61% bullish",
+    "detail": "investor conviction 65% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -23369,7 +24046,14 @@
   "target1": "180.4",
   "target1_pct": "1.6",
   "target2": "181.31",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "MACD against",
+   "R:R",
+   "aim"
+  ]
  },
  "PLTR|t-20|standard": {
   "actionable": false,
@@ -23447,7 +24131,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.13",
+    "detail": "1M +0.40",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -23489,7 +24173,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 61% bullish",
+    "detail": "investor conviction 65% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -23536,7 +24220,12 @@
   "target1": "206.48",
   "target1_pct": "11.3",
   "target2": "207.52",
-  "trigger": "185.4567"
+  "trigger": "185.4567",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "MACD against"
+  ]
  },
  "PLTR|t-60|fast": {
   "actionable": true,
@@ -23703,7 +24392,11 @@
   "target1": "126.02",
   "target1_pct": "5.8",
   "target2": "126.65",
-  "trigger": "119.08"
+  "trigger": "119.08",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "PLTR|t-60|standard": {
   "actionable": false,
@@ -23870,7 +24563,12 @@
   "target1": "126.02",
   "target1_pct": "5.8",
   "target2": "126.65",
-  "trigger": "119.08"
+  "trigger": "119.08",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R"
+  ]
  },
  "RIVN|emerging-30|fast": {
   "actionable": false,
@@ -24053,7 +24751,14 @@
   "target1": "10.84",
   "target1_pct": "2.3",
   "target2": "10.89",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "RIVN|emerging-30|standard": {
   "actionable": false,
@@ -24236,7 +24941,12 @@
   "target1": "11.78",
   "target1_pct": "8.2",
   "target2": "11.84",
-  "trigger": "10.8917"
+  "trigger": "10.8917",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against"
+  ]
  },
  "RIVN|t-0|fast": {
   "actionable": false,
@@ -24407,7 +25117,12 @@
   "target1": "15.44",
   "target1_pct": "1.0",
   "target2": "15.52",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "RIVN|t-0|standard": {
   "actionable": false,
@@ -24578,7 +25293,13 @@
   "target1": "15.44",
   "target1_pct": "1.0",
   "target2": "15.52",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "countertrend tier",
+   "R:R",
+   "aim"
+  ]
  },
  "RIVN|t-120|fast": {
   "actionable": false,
@@ -24744,7 +25465,10 @@
   "target1": "16.98",
   "target1_pct": "6.4",
   "target2": "17.07",
-  "trigger": "15.96"
+  "trigger": "15.96",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "RIVN|t-120|standard": {
   "actionable": false,
@@ -24910,7 +25634,11 @@
   "target1": "16.98",
   "target1_pct": "6.4",
   "target2": "17.07",
-  "trigger": "15.96"
+  "trigger": "15.96",
+  "vetoes": [
+   "not immediate",
+   "R:R"
+  ]
  },
  "RIVN|t-20|fast": {
   "actionable": false,
@@ -24988,10 +25716,10 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.00",
+    "detail": "1M +0.46",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
-    "ok": false,
+    "ok": true,
     "weight": 6
    },
    {
@@ -25030,7 +25758,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 48% bullish",
+    "detail": "investor conviction 55% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -25068,7 +25796,7 @@
   ],
   "risk_pct": "3.2",
   "rr": "1.8",
-  "score": 69,
+  "score": 74,
   "score_label": "Good",
   "setup": "No setup",
   "stop": "16.81",
@@ -25076,7 +25804,11 @@
   "target1": "18.34",
   "target1_pct": "5.7",
   "target2": "18.44",
-  "trigger": "17.3625"
+  "trigger": "17.3625",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "RIVN|t-20|standard": {
   "actionable": false,
@@ -25154,10 +25886,10 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.00",
+    "detail": "1M +0.46",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
-    "ok": false,
+    "ok": true,
     "weight": 6
    },
    {
@@ -25196,7 +25928,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 48% bullish",
+    "detail": "investor conviction 55% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -25234,7 +25966,7 @@
   ],
   "risk_pct": "5.4",
   "rr": "1.0",
-  "score": 58,
+  "score": 64,
   "score_label": "Good",
   "setup": "No setup",
   "stop": "16.42",
@@ -25242,7 +25974,12 @@
   "target1": "18.34",
   "target1_pct": "5.7",
   "target2": "18.44",
-  "trigger": "17.3625"
+  "trigger": "17.3625",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R"
+  ]
  },
  "RIVN|t-60|fast": {
   "actionable": false,
@@ -25320,7 +26057,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.33",
+    "detail": "1M +0.69",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -25362,7 +26099,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 78% bullish",
+    "detail": "investor conviction 82% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -25409,7 +26146,12 @@
   "target1": "17.69",
   "target1_pct": "1.9",
   "target2": "17.77",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "RIVN|t-60|standard": {
   "actionable": false,
@@ -25487,7 +26229,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.33",
+    "detail": "1M +0.69",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -25529,7 +26271,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 78% bullish",
+    "detail": "investor conviction 82% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -25576,7 +26318,10 @@
   "target1": "20.85",
   "target1_pct": "14.3",
   "target2": "20.95",
-  "trigger": "18.2308"
+  "trigger": "18.2308",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "SMCI|emerging-30|fast": {
   "actionable": false,
@@ -25759,7 +26504,12 @@
   "target1": "31.02",
   "target1_pct": "12.0",
   "target2": "38.57",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "ADX against",
+   "R:R"
+  ]
  },
  "SMCI|emerging-30|standard": {
   "actionable": false,
@@ -25942,7 +26692,12 @@
   "target1": "31.86",
   "target1_pct": "15.0",
   "target2": "38.57",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "ADX against",
+   "R:R"
+  ]
  },
  "SMCI|t-0|fast": {
   "actionable": false,
@@ -26020,7 +26775,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.59",
+    "detail": "1M +1.00",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -26062,10 +26817,10 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 43% bullish",
+    "detail": "investor conviction 49% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
-    "ok": false,
+    "ok": true,
     "weight": 4
    },
    {
@@ -26108,7 +26863,12 @@
   "target1": "41.51",
   "target1_pct": "0.0",
   "target2": "42.69",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "SMCI|t-0|standard": {
   "actionable": false,
@@ -26186,7 +26946,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.59",
+    "detail": "1M +1.00",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -26228,10 +26988,10 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 43% bullish",
+    "detail": "investor conviction 49% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
-    "ok": false,
+    "ok": true,
     "weight": 4
    },
    {
@@ -26274,7 +27034,12 @@
   "target1": "41.51",
   "target1_pct": "0.0",
   "target2": "42.69",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "SMCI|t-120|fast": {
   "actionable": false,
@@ -26445,7 +27210,13 @@
   "target1": "23.66",
   "target1_pct": "1.9",
   "target2": "23.78",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "SMCI|t-120|standard": {
   "actionable": false,
@@ -26616,7 +27387,13 @@
   "target1": "23.66",
   "target1_pct": "1.9",
   "target2": "23.78",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "SMCI|t-20|fast": {
   "actionable": false,
@@ -26782,7 +27559,10 @@
   "target1": "41.69",
   "target1_pct": "11.5",
   "target2": "42.31",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup"
+  ]
  },
  "SMCI|t-20|standard": {
   "actionable": false,
@@ -26948,7 +27728,10 @@
   "target1": "42.1",
   "target1_pct": "12.6",
   "target2": "42.31",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup"
+  ]
  },
  "SMCI|t-60|fast": {
   "actionable": false,
@@ -27116,7 +27899,13 @@
   "target1": "29.48",
   "target1_pct": "0.5",
   "target2": "29.63",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "SMCI|t-60|standard": {
   "actionable": false,
@@ -27284,7 +28073,13 @@
   "target1": "29.48",
   "target1_pct": "0.5",
   "target2": "29.63",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "SNOW|emerging-30|fast": {
   "actionable": false,
@@ -27469,7 +28264,10 @@
   "target1": "120.58",
   "target1_pct": "3.5",
   "target2": "121.19",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup"
+  ]
  },
  "SNOW|emerging-30|standard": {
   "actionable": false,
@@ -27654,7 +28452,13 @@
   "target1": "126.36",
   "target1_pct": "4.3",
   "target2": "126.99",
-  "trigger": "121.19"
+  "trigger": "121.19",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "SNOW|t-0|fast": {
   "actionable": false,
@@ -27820,7 +28624,13 @@
   "target1": "335.52",
   "target1_pct": "0.5",
   "target2": "337.21",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "MACD against",
+   "R:R",
+   "aim"
+  ]
  },
  "SNOW|t-0|standard": {
   "actionable": true,
@@ -27993,7 +28803,11 @@
   "target1": "382.64",
   "target1_pct": "13.5",
   "target2": "384.56",
-  "trigger": "337.2067"
+  "trigger": "337.2067",
+  "vetoes": [
+   "not immediate",
+   "MACD against"
+  ]
  },
  "SNOW|t-120|fast": {
   "actionable": false,
@@ -28159,7 +28973,13 @@
   "target1": "154.16",
   "target1_pct": "0.7",
   "target2": "154.93",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "SNOW|t-120|standard": {
   "actionable": false,
@@ -28325,7 +29145,13 @@
   "target1": "154.16",
   "target1_pct": "0.7",
   "target2": "154.93",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "SNOW|t-20|fast": {
   "actionable": false,
@@ -28491,7 +29317,10 @@
   "target1": "340.09",
   "target1_pct": "7.3",
   "target2": "341.95",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "MACD against"
+  ]
  },
  "SNOW|t-20|standard": {
   "actionable": false,
@@ -28657,7 +29486,11 @@
   "target1": "340.24",
   "target1_pct": "7.3",
   "target2": "341.95",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "MACD against",
+   "R:R"
+  ]
  },
  "SNOW|t-60|fast": {
   "actionable": true,
@@ -28735,10 +29568,10 @@
     "weight": 2
    },
    {
-    "detail": "1M -0.05",
+    "detail": "1M +0.20",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
-    "ok": false,
+    "ok": true,
     "weight": 6
    },
    {
@@ -28777,7 +29610,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 48% bullish",
+    "detail": "investor conviction 51% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -28815,7 +29648,7 @@
   ],
   "risk_pct": "3.9",
   "rr": "2.5",
-  "score": 65,
+  "score": 70,
   "score_label": "Good",
   "setup": "Support test (uptrend)",
   "stop": "244.23",
@@ -28823,7 +29656,10 @@
   "target1": "279.11",
   "target1_pct": "9.8",
   "target2": "280.51",
-  "trigger": "254.2595"
+  "trigger": "254.2595",
+  "vetoes": [
+   "not immediate"
+  ]
  },
  "SNOW|t-60|standard": {
   "actionable": false,
@@ -28901,10 +29737,10 @@
     "weight": 2
    },
    {
-    "detail": "1M -0.05",
+    "detail": "1M +0.20",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
-    "ok": false,
+    "ok": true,
     "weight": 6
    },
    {
@@ -28943,7 +29779,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 48% bullish",
+    "detail": "investor conviction 51% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -28981,15 +29817,19 @@
   ],
   "risk_pct": "6.8",
   "rr": "1.4",
-  "score": 54,
-  "score_label": "Weak — wait",
+  "score": 59,
+  "score_label": "Good",
   "setup": "Support test (uptrend)",
   "stop": "237.06",
   "stop_pct": "-6.8",
   "target1": "279.11",
   "target1_pct": "9.8",
   "target2": "280.51",
-  "trigger": "254.2595"
+  "trigger": "254.2595",
+  "vetoes": [
+   "not immediate",
+   "R:R"
+  ]
  },
  "TSLA|emerging-30|fast": {
   "actionable": false,
@@ -29067,7 +29907,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.46",
+    "detail": "1M +1.00",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -29109,10 +29949,10 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 39% bullish",
+    "detail": "investor conviction 63% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
-    "ok": false,
+    "ok": true,
     "weight": 4
    },
    {
@@ -29172,7 +30012,10 @@
   "target1": "267.85",
   "target1_pct": "6.5",
   "target2": "269.2",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup"
+  ]
  },
  "TSLA|emerging-30|standard": {
   "actionable": false,
@@ -29250,7 +30093,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.46",
+    "detail": "1M +1.00",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -29292,10 +30135,10 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 39% bullish",
+    "detail": "investor conviction 63% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
-    "ok": false,
+    "ok": true,
     "weight": 4
    },
    {
@@ -29355,7 +30198,11 @@
   "target1": "267.85",
   "target1_pct": "6.5",
   "target2": "269.2",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "R:R"
+  ]
  },
  "TSLA|t-0|fast": {
   "actionable": false,
@@ -29433,7 +30280,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.18",
+    "detail": "1M +0.41",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -29475,7 +30322,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 62% bullish",
+    "detail": "investor conviction 65% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -29521,7 +30368,13 @@
   "target1": "383.42",
   "target1_pct": "1.5",
   "target2": "385.35",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "TSLA|t-0|standard": {
   "actionable": false,
@@ -29599,7 +30452,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.18",
+    "detail": "1M +0.41",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -29641,7 +30494,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 62% bullish",
+    "detail": "investor conviction 65% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -29687,7 +30540,11 @@
   "target1": "411.28",
   "target1_pct": "6.7",
   "target2": "413.34",
-  "trigger": "385.35"
+  "trigger": "385.35",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "TSLA|t-120|fast": {
   "actionable": false,
@@ -29853,7 +30710,12 @@
   "target1": "383.15",
   "target1_pct": "6.3",
   "target2": "387.14",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "ADX against",
+   "MACD against"
+  ]
  },
  "TSLA|t-120|standard": {
   "actionable": false,
@@ -30019,7 +30881,13 @@
   "target1": "385.2",
   "target1_pct": "6.8",
   "target2": "387.14",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "ADX against",
+   "MACD against",
+   "R:R"
+  ]
  },
  "TSLA|t-20|fast": {
   "actionable": false,
@@ -30185,7 +31053,10 @@
   "target1": "360.04",
   "target1_pct": "4.1",
   "target2": "361.85",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup"
+  ]
  },
  "TSLA|t-20|standard": {
   "actionable": false,
@@ -30351,7 +31222,12 @@
   "target1": "385.16",
   "target1_pct": "5.1",
   "target2": "387.09",
-  "trigger": "366.5"
+  "trigger": "366.5",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R"
+  ]
  },
  "TSLA|t-60|fast": {
   "actionable": false,
@@ -30519,7 +31395,12 @@
   "target1": "430.64",
   "target1_pct": "2.4",
   "target2": "432.81",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "TSLA|t-60|standard": {
   "actionable": false,
@@ -30687,7 +31568,12 @@
   "target1": "430.64",
   "target1_pct": "2.4",
   "target2": "432.81",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "WMT|emerging-30|fast": {
   "actionable": false,
@@ -30765,7 +31651,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.47",
+    "detail": "1M +0.73",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -30807,7 +31693,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 93% bullish",
+    "detail": "investor conviction 96% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -30872,7 +31758,12 @@
   "target1": "85.44",
   "target1_pct": "2.1",
   "target2": null,
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "ADX against",
+   "aim"
+  ]
  },
  "WMT|emerging-30|standard": {
   "actionable": false,
@@ -30950,7 +31841,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.47",
+    "detail": "1M +0.73",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -30992,7 +31883,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 93% bullish",
+    "detail": "investor conviction 96% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -31057,7 +31948,12 @@
   "target1": "86.89",
   "target1_pct": "3.8",
   "target2": null,
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "ADX against",
+   "aim"
+  ]
  },
  "WMT|t-0|fast": {
   "actionable": false,
@@ -31135,7 +32031,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.43",
+    "detail": "1M +0.72",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -31177,7 +32073,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 69% bullish",
+    "detail": "investor conviction 73% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -31223,7 +32119,12 @@
   "target1": "113.08",
   "target1_pct": "2.8",
   "target2": "113.64",
-  "trigger": "109.9925"
+  "trigger": "109.9925",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "aim"
+  ]
  },
  "WMT|t-0|standard": {
   "actionable": false,
@@ -31301,7 +32202,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.43",
+    "detail": "1M +0.72",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -31343,7 +32244,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 69% bullish",
+    "detail": "investor conviction 73% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -31389,7 +32290,13 @@
   "target1": "107.8",
   "target1_pct": "0.2",
   "target2": "108.34",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "WMT|t-120|fast": {
   "actionable": false,
@@ -31555,7 +32462,13 @@
   "target1": "126.42",
   "target1_pct": "0.5",
   "target2": "127.06",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "R:R",
+   "aim"
+  ]
  },
  "WMT|t-120|standard": {
   "actionable": true,
@@ -31721,7 +32634,11 @@
   "target1": "134.02",
   "target1_pct": "5.5",
   "target2": "134.69",
-  "trigger": "127.0575"
+  "trigger": "127.0575",
+  "vetoes": [
+   "not immediate",
+   "no setup"
+  ]
  },
  "WMT|t-20|fast": {
   "actionable": false,
@@ -31799,7 +32716,7 @@
     "weight": 2
    },
    {
-    "detail": "1M -0.57",
+    "detail": "1M -0.43",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": false,
@@ -31841,7 +32758,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 24% bullish",
+    "detail": "investor conviction 26% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": false,
@@ -31888,7 +32805,14 @@
   "target1": "105.08",
   "target1_pct": "0.7",
   "target2": "105.6",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "MACD against",
+   "R:R",
+   "aim"
+  ]
  },
  "WMT|t-20|standard": {
   "actionable": false,
@@ -31966,7 +32890,7 @@
     "weight": 2
    },
    {
-    "detail": "1M -0.57",
+    "detail": "1M -0.43",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": false,
@@ -32008,7 +32932,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 24% bullish",
+    "detail": "investor conviction 26% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": false,
@@ -32055,7 +32979,14 @@
   "target1": "105.08",
   "target1_pct": "0.7",
   "target2": "105.6",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "MACD against",
+   "R:R",
+   "aim"
+  ]
  },
  "WMT|t-60|fast": {
   "actionable": false,
@@ -32221,7 +33152,12 @@
   "target1": "116.36",
   "target1_pct": "2.7",
   "target2": "116.94",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup",
+   "MACD against",
+   "aim"
+  ]
  },
  "WMT|t-60|standard": {
   "actionable": false,
@@ -32387,7 +33323,14 @@
   "target1": "116.36",
   "target1_pct": "2.7",
   "target2": "116.94",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "MACD against",
+   "R:R",
+   "aim"
+  ]
  },
  "XOM|emerging-30|fast": {
   "actionable": false,
@@ -32572,7 +33515,14 @@
   "target1": "119.37",
   "target1_pct": "0.3",
   "target2": "119.97",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "R:R",
+   "aim"
+  ]
  },
  "XOM|emerging-30|standard": {
   "actionable": true,
@@ -32757,7 +33707,13 @@
   "target1": "124.67",
   "target1_pct": "3.9",
   "target2": "125.3",
-  "trigger": "119.9667"
+  "trigger": "119.9667",
+  "vetoes": [
+   "not immediate",
+   "no setup",
+   "ADX against",
+   "aim"
+  ]
  },
  "XOM|t-0|fast": {
   "actionable": false,
@@ -32923,7 +33879,12 @@
   "target1": "163.92",
   "target1_pct": "1.1",
   "target2": "164.75",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "XOM|t-0|standard": {
   "actionable": false,
@@ -33089,7 +34050,12 @@
   "target1": "163.92",
   "target1_pct": "1.1",
   "target2": "164.75",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "not immediate",
+   "R:R",
+   "aim"
+  ]
  },
  "XOM|t-120|fast": {
   "actionable": false,
@@ -33167,7 +34133,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.11",
+    "detail": "1M +0.55",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -33209,7 +34175,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 88% bullish",
+    "detail": "investor conviction 94% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -33263,7 +34229,10 @@
   "target1": "167.34",
   "target1_pct": "4.1",
   "target2": "176.41",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "volume"
+  ]
  },
  "XOM|t-120|standard": {
   "actionable": false,
@@ -33341,7 +34310,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.11",
+    "detail": "1M +0.55",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -33383,7 +34352,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 88% bullish",
+    "detail": "investor conviction 94% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -33437,7 +34406,10 @@
   "target1": "172.75",
   "target1_pct": "7.4",
   "target2": "176.41",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "volume"
+  ]
  },
  "XOM|t-20|fast": {
   "actionable": false,
@@ -33515,7 +34487,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.15",
+    "detail": "1M +0.57",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -33557,7 +34529,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 68% bullish",
+    "detail": "investor conviction 74% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -33610,7 +34582,11 @@
   "target1": "166.89",
   "target1_pct": "3.9",
   "target2": "168.64",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "MACD against",
+   "volume"
+  ]
  },
  "XOM|t-20|standard": {
   "actionable": false,
@@ -33688,7 +34664,7 @@
     "weight": 2
    },
    {
-    "detail": "1M +0.15",
+    "detail": "1M +0.57",
     "na": false,
     "name": "Engine bias agrees (1D/5D/1M)",
     "ok": true,
@@ -33730,7 +34706,7 @@
     "weight": 5
    },
    {
-    "detail": "investor conviction 68% bullish",
+    "detail": "investor conviction 74% bullish",
     "na": false,
     "name": "No conflict with the long-term read",
     "ok": true,
@@ -33783,7 +34759,13 @@
   "target1": "175.53",
   "target1_pct": "4.1",
   "target2": "176.41",
-  "trigger": "168.64"
+  "trigger": "168.64",
+  "vetoes": [
+   "not immediate",
+   "MACD against",
+   "aim",
+   "volume"
+  ]
  },
  "XOM|t-60|fast": {
   "actionable": false,
@@ -33949,7 +34931,10 @@
   "target1": "142.22",
   "target1_pct": "4.5",
   "target2": "144.71",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup"
+  ]
  },
  "XOM|t-60|standard": {
   "actionable": false,
@@ -34115,6 +35100,9 @@
   "target1": "143.99",
   "target1_pct": "5.8",
   "target2": "144.71",
-  "trigger": null
+  "trigger": null,
+  "vetoes": [
+   "no setup"
+  ]
  }
 }

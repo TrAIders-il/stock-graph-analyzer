@@ -7,8 +7,8 @@ breakout / gap-and-go / volume setups, did it fire — and if not, **which gate
 blocked it**.
 
 Fidelity notes (parity with the live radar):
-- The live 1D frame is only the last ~2 days of 5-min bars, so each as-of slice is
-  trailing-2-days up to the bar (`_asof_intraday`).
+- The live 1D frame is the 5-min bars of the last two trading days, so each as-of slice is
+  yesterday's session and today's up to the bar (`_asof_intraday`).
 - The swing guards (`overext`/`leg_spent`, "no chase", ADX, Bollinger) read the
   DAILY frame, whose last bar live is *today's partial bar*. We rebuild that partial
   bar from the session so far (`_asof_daily`) — this is what makes a +8% gap trip the
@@ -98,7 +98,7 @@ def _eval_bar(reports, orange, price, t) -> BarTrace | None:
     if plan is None:
         return None
     gap = orb.gap_and_go_signal(orange, reports.get(Timeframe.D1).df if reports.get(Timeframe.D1) else None,
-                                price, t)
+                                price, asof.decision_at(t))
     earned, denom, lost = _score_breakdown(plan)
     return BarTrace(
         t=t.strftime("%H:%M"), price=round(price, 2), setup=plan.setup,
@@ -239,7 +239,7 @@ def _variant_trade(v: Variant, intraday5, prev_close, day) -> dict | None:
     if sess.empty or prev_close is None:
         return None
     or_win = sess.between_time(_REG_START, _OR_END, inclusive="left")
-    if or_win.empty:
+    if list(or_win.index.strftime("%H:%M")) != ["09:30", "09:35", "09:40"]:
         return None
     or_high, or_low = float(or_win["high"].max()), float(or_win["low"].min())
     day_open = float(sess["open"].iloc[0])
@@ -254,15 +254,21 @@ def _variant_trade(v: Variant, intraday5, prev_close, day) -> dict | None:
         rvol = relative_volume(_asof_intraday(intraday5, t, days=2))   # 2-day frame, like live
         if rvol is not None and rvol < v.rvol_min:
             continue
-        entry = or_high                              # fill at the breakout level
+        rest = sess[sess.index > t]
+        if rest.empty or rest.index[0] != t + pd.Timedelta(minutes=5):
+            continue
+        entry = float(rest.open.iloc[0])
         stop = round(or_low * (1 - orb.ORB_STOP_BUFFER), 4)
         if stop >= entry:
             return None
-        target = round(entry + v.rr_floor * (entry - stop), 4)
-        rest = sess[sess.index > t]
+        planned = float(row["close"])
+        target = round(planned + v.rr_floor * (planned - stop), 4)
+        if not costs.entry_check(entry, stop, target).ok:
+            continue
         status, r = _judge_intraday(rest, entry, stop, target, v.rr_floor)
-        return {"t": t.strftime("%H:%M"), "entry": entry, "stop": stop,
-                "target": round(target, 2), "rr": v.rr_floor, "status": status,
+        r = costs.net_r(entry, stop, r)
+        return {"t": rest.index[0].strftime("%H:%M"), "entry": entry, "stop": stop,
+                "target": target, "rr": (target - entry) / (entry - stop), "status": status,
                 "r": r, "rvol": rvol}
     return None
 
@@ -291,7 +297,7 @@ def run_variants(tickers, per_ticker_data) -> None:
         exp = f"{np.mean([t['r'] for t in done]):+.2f}" if done else "n/a"
         print(f"{v.name:<34}{len(trades):>6}{len(wins):>6}{wr:>6}{exp:>7}   "
               + " · ".join(detail[:4]))
-    print("\nEntry = ORB-high break; stop = OR-low; target set at the HARD rr_floor. "
+    print("\nEntry = next open after ORB break; stop = OR-low; target set at the HARD rr_floor. "
           "'baseline' = the current live ORB (rr 2, rvol 1.5, gap 2%, 11:30 cutoff).")
 
 
@@ -330,13 +336,20 @@ def _reversal_contexts(i5, i30, daily, prev_close, day):
 def _reversal_trade(cfg, sess, contexts, prev_close) -> dict | None:
     """First bar where ``cfg`` fires wins; judge over the rest of the session."""
     for t, price, card, htrend, idf in contexts:
-        dec = reversal.reversal_signal(card, idf, price, htrend, prev_close, t, cfg)
-        if not dec.fired or not costs.entry_check(dec.entry, dec.stop, dec.target).ok:
+        dec = reversal.reversal_signal(card, idf, price, htrend, prev_close,
+                                       asof.decision_at(t), cfg)
+        if not dec.fired:
             continue                       # like the live bots: skip what the fee eats
         rest = sess[sess.index > t]
-        status, r = _judge_intraday(rest, dec.entry, dec.stop, dec.target, dec.rr)
-        return {"t": t.strftime("%H:%M"), "entry": dec.entry, "stop": dec.stop,
-                "target": round(dec.target, 2), "rr": dec.rr, "status": status,
+        if rest.empty or rest.index[0] != t + pd.Timedelta(minutes=5):
+            continue
+        entry = float(rest.open.iloc[0])
+        if not costs.entry_check(entry, dec.stop, dec.target).ok:
+            continue
+        status, r = _judge_intraday(rest, entry, dec.stop, dec.target, dec.rr)
+        r = costs.net_r(entry, dec.stop, r)
+        return {"t": rest.index[0].strftime("%H:%M"), "entry": entry, "stop": dec.stop,
+                "target": dec.target, "rr": (dec.target - entry) / (entry - dec.stop), "status": status,
                 "r": r, "conf": dec.support_conf}
     return None
 
@@ -373,7 +386,7 @@ def run_reversal_variants(tickers, per_ticker_data) -> None:
         exp = f"{np.mean([t['r'] for t in done]):+.2f}" if done else "n/a"
         print(f"{cfg.name:<20}{len(trades):>6}{len(wins):>6}{wr:>6}{exp:>7}   "
               + " · ".join(detail[:4]))
-    print("\nEntry = reversal at support; stop = support×(1−0.2%); target = ~3% "
+    print("\nEntry = next open after reversal; stop = support×(1−0.2%); target = ~3% "
           "capped under the nearest resistance. touch = first tag of support; "
           "confirmed = a bullish reclaim. strong_support takes any daily trend when "
           "the level is proven (≥2 confirmations).")

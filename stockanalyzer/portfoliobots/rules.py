@@ -18,8 +18,8 @@ Two kinds of bot:
   **Momentum 3 Markets** does that in the S&P 500, the S&P 400 and Tel Aviv, a third
   of the account each, reset to thirds at each part's re-pick.
 
-Costs: the broker fee of the whole app, ``costs.ORDER_FEE`` ($2.50) on every order: a buy,
-a sale, a top-up or a trim, in every market; no other slippage. A buy's fee comes out of
+Costs: $0.01 per unit, $2.50 minimum on every order: a buy,
+a sale, a top-up or a trim, for US shares. Other markets retain their $2.50 assumption. A buy's fee comes out of
 the money set aside for it, so ``size`` is what the position cost and its P&L is net of
 both fees. (The history from before the accounts were added here paid $0.02 a share on US
 sales instead, and stays as it was.)
@@ -34,7 +34,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from stockanalyzer.costs import ORDER_FEE
+from stockanalyzer.costs import ORDER_FEE, order_fee, shares_with_fee
 
 STOP_ATR, TRAIL_ATR, MAX_DAYS = 2.0, 3.0, 20
 MAX_FEE_SHARE = 0.02           # fees may take at most this share of an order's money
@@ -74,7 +74,7 @@ def spy_r20(spy: pd.DataFrame) -> pd.Series:
 
 # ----------------------------------------------------------------------------- shared
 def _sell(st: dict, p: dict, day: str, px: float, why: str, ev: list) -> None:
-    got = p["shares"] * px - ORDER_FEE
+    got = p["shares"] * px - order_fee(p["shares"])
     st["cash"] += got
     t = dict(tk=p["tk"], signal_day=p.get("signal_day", ""), buy_day=p["buy_day"], buy_px=p["entry"],
              sell_day=day, sell_px=px, size=p["size"], why=why,
@@ -95,6 +95,49 @@ def is_month_end(day: pd.Timestamp) -> bool:
     return (day + pd.offsets.BDay(1)).month != day.month
 
 
+def traded(df: pd.DataFrame) -> pd.Series:
+    """Days with a usable bar: every price there, some volume, and a range that holds the open
+    and the close. Nothing can be bought or sold on any other day."""
+    px, oc = df[["open", "high", "low", "close"]], df[["open", "close"]]
+    return (((px > 0) & np.isfinite(px)).all(axis=1) & (df["volume"] > 0)
+            & (df["low"] <= oc.min(axis=1) * (1 + 1e-6)) & (df["high"] >= oc.max(axis=1) * (1 - 1e-6)))
+
+
+def _open(bar, tk: str) -> float | None:
+    b = bar(tk)
+    return b["open"] if b and b["open"] > 0 else None
+
+
+def _hold(p: dict, last_day: str, ev: list, **extra) -> None:
+    """The stock did not trade: keep its last price, and remember which day that is."""
+    p.setdefault("priced", last_day)
+    ev.append(dict(kind="unpriced", tk=p["tk"], since=p["priced"], last=p.get("last", p["entry"]), **extra))
+
+
+_FLOWS = {"buy": lambda e: -e["size"], "topup": lambda e: -e["size"],
+          "sell": lambda e: e["size"] + e["pnl"], "trim": lambda e: e["size"] - e.get("fee", ORDER_FEE),
+          "dividend": lambda e: e["amount"]}
+
+
+def money(st: dict) -> float:
+    """Cash, with what is set aside for tomorrow's buys."""
+    return st["cash"] + sum(q["size"] for q in st.get("plan", []))
+
+
+def reconcile(st: dict, before: float, events: list) -> None:
+    """The day's own events must explain every dollar that moved. Raises, so the day is not
+    stored and the account stays where it was, when they do not."""
+    moved = sum(_FLOWS[e["kind"]](e) for e in events if e["kind"] in _FLOWS)
+    after = money(st)
+    held = [p for pt in st["parts"].values() for p in pt["positions"]] if "parts" in st else st["positions"]
+    if not abs(before + moved - after) < 0.01:
+        raise ValueError(f"cash does not reconcile: {before:.2f} {moved:+.2f} is not {after:.2f}")
+    if st["cash"] < -0.01 or any(not 0 < p["shares"] < float("inf") for p in held):
+        raise ValueError("overdrawn account or impossible holding")
+    if not 0 < equity(st) < float("inf"):
+        raise ValueError("account value is not a number")
+
+
 def _pay_dividends(st: dict, positions: list, div, ev: list, usd=lambda x: x, mkt: str | None = None) -> None:
     for p in positions:
         d = div(p["tk"])
@@ -107,8 +150,9 @@ def _pay_dividends(st: dict, positions: list, div, ev: list, usd=lambda x: x, mk
 # ----------------------------------------------------------------------------- rebound
 def step_rebound(st: dict, day: str, bar, div) -> list[dict]:
     """One finished day: dividends, yesterday's planned buys at today's open, then stops,
-    the trailing stop and the time limit. bar(tk) -> dict(open, high, low, close, atr);
-    div(tk) -> cash dividend per share going ex today. Returns the day's events."""
+    the trailing stop and the time limit. bar(tk) -> dict(open, high, low, close, atr), or
+    None when the stock did not trade; div(tk) -> cash dividend per share going ex today.
+    Returns the day's events."""
     ev: list[dict] = []
     _pay_dividends(st, st["positions"], div, ev)
     for q in st["plan"]:
@@ -121,7 +165,7 @@ def step_rebound(st: dict, day: str, bar, div) -> list[dict]:
         size = q["size"]
         stop = entry - STOP_ATR * q["atr"]
         st["positions"].append(dict(tk=q["tk"], signal_day=q["signal_day"], buy_day=day,
-                                    entry=entry, shares=(size - ORDER_FEE) / entry, size=size,
+                                    entry=entry, shares=shares_with_fee(size, entry), size=size,
                                     stop=stop, init_stop=stop, hi_close=entry, days=-1,
                                     score=q.get("rank"), why_in=q.get("why", ""),
                                     trail=TRAIL_ATR, max_days=MAX_DAYS))
@@ -131,6 +175,11 @@ def step_rebound(st: dict, day: str, bar, div) -> list[dict]:
     for p in st["positions"]:
         b = bar(p["tk"])
         p["days"] += 1
+        if b is None:                                 # nothing traded: no stop, no sale
+            _hold(p, st["last_day"], ev)
+            keep.append(p)
+            continue
+        p.pop("priced", None)
         px = why = None
         if b["low"] <= p["stop"]:
             px = min(b["open"], p["stop"])
@@ -191,26 +240,29 @@ def rebound_candidates(frames: dict, day, sig: str = "B_g3") -> list[dict]:
 def step_momentum(st: dict, day: str, bar, div) -> list[dict]:
     """One finished day: dividends, then at the open the planned sales (leavers), the cash
     split evenly over the newcomers (or, on any day, idle cash above 1% of the account
-    spread over all holdings), then the closes."""
+    spread over all holdings), then the closes. A stock that did not trade (bar -> None) is
+    left alone: a planned sale waits for its next bar, a planned buy is dropped."""
     ev: list[dict] = []
     _pay_dividends(st, st["positions"], div, ev)
     mp = st.get("mom_plan")
-    new = []
+    new, wait = [], []
     if mp:
         keep = []
         for p in st["positions"]:
+            if p["tk"] in mp["sell"] and _open(bar, p["tk"]):
+                _sell(st, p, day, _open(bar, p["tk"]), "dropped out of the top list (sold at the open)", ev)
+                continue
             if p["tk"] in mp["sell"]:
-                _sell(st, p, day, bar(p["tk"])["open"], "dropped out of the top list (sold at the open)", ev)
-            else:
-                keep.append(p)
+                wait.append(p["tk"])
+            keep.append(p)
         st["positions"] = keep
-        held = {p["tk"] for p in st["positions"]}
-        new = [tk for tk in mp["buy"] if tk not in held and bar(tk)["open"] > 0]
-        st["mom_plan"] = None
-    eq0 = st["cash"] + sum(p["shares"] * bar(p["tk"])["open"] for p in st["positions"])
+        new = _newcomers(mp, {p["tk"] for p in keep}, bar, ev)
+        st["mom_plan"] = dict(mp, sell=wait, buy=[]) if wait else None
+    opens = {p["tk"]: _open(bar, p["tk"]) for p in st["positions"]}
+    eq0 = st["cash"] + sum(p["shares"] * (opens[p["tk"]] or p.get("last", p["entry"])) for p in st["positions"])
     if new or (st["positions"] and st["cash"] > MOM_CASH * eq0):
-        got = new or [p["tk"] for p in st["positions"]]
-        each = st["cash"] / len(got)
+        got = new or [tk for tk, px in opens.items() if px and tk not in wait]
+        each = st["cash"] / len(got) if got else 0.0
         if each < (MIN_BUY if new else MIN_ADJUST):   # too small for its fees: the cash waits
             got = []
         for tk in got:
@@ -219,35 +271,49 @@ def step_momentum(st: dict, day: str, bar, div) -> list[dict]:
             if p is None:
                 info = (mp or {}).get("why", {}).get(tk, "")
                 st["positions"].append(dict(tk=tk, signal_day=(mp or {}).get("day", ""), buy_day=day, entry=px,
-                                            shares=(each - ORDER_FEE) / px, size=each, last=px, days=0, why_in=info))
+                                            shares=shares_with_fee(each, px), size=each, last=px, days=0, why_in=info))
                 ev.append(dict(kind="buy", tk=tk, price=px, size=each, why=info))
             else:                                     # top-up: average the entry price
-                more = (each - ORDER_FEE) / px
+                more = shares_with_fee(each, px)
                 p["entry"] = (p["shares"] * p["entry"] + more * px) / (p["shares"] + more)
                 p["shares"] += more
                 p["size"] += each
                 ev.append(dict(kind="topup", tk=tk, price=px, size=each))
         st["cash"] -= each * len(got)
     for p in st["positions"]:
-        p["last"] = bar(p["tk"])["close"]
         p["days"] = p.get("days", 0) + (p["buy_day"] != day)
+        b = bar(p["tk"])
+        if b is None:
+            _hold(p, st["last_day"], ev)
+            continue
+        p.pop("priced", None)
+        p["last"] = b["close"]
     return ev
+
+
+def _newcomers(mp: dict, held: set, bar, ev: list, **extra) -> list[str]:
+    """The planned buys that can be bought at today's open."""
+    new = [tk for tk in mp["buy"] if tk not in held]
+    ev += [dict(kind="skip", tk=tk, why="no opening price", **extra) for tk in new if not _open(bar, tk)]
+    return [tk for tk in new if _open(bar, tk)]
 
 
 def momentum_scores(frames: dict, day, look: int = LOOK) -> list[tuple[float, str]]:
     """(gain over `look` trading days, ticker), biggest first; only stocks that traded in
-    the last 5 days and have the full look-back."""
+    the last 5 days and have the full look-back. On a day without a bar the last close
+    before it counts: one hole must not throw a stock out of the ranking."""
     out = []
     for tk, df in frames.items():
         if tk == "SPY" or day not in df.index:
             continue
         j = df.index.get_loc(day)
-        c = df["close"].to_numpy(float)
+        real = df["close"].notna().to_numpy()
+        c = df["close"].ffill().to_numpy(float)
         if j < look or not (c[j] > 0 and c[j - look] > 0):
             continue
         h, lo_ = df["high"].to_numpy(float), df["low"].to_numpy(float)
         lo = max(j - 4, 1)
-        if not ((h[lo:j + 1] != lo_[lo:j + 1]) | (c[lo:j + 1] != c[lo - 1:j])).any():
+        if not (real[lo:j + 1] & ((h[lo:j + 1] != lo_[lo:j + 1]) | (c[lo:j + 1] != c[lo - 1:j]))).any():
             continue
         out.append((c[j] / c[j - look] - 1, tk))
     return sorted(out, reverse=True)
@@ -265,11 +331,12 @@ def plan_momentum(st: dict, day: str, ranked: list[tuple[float, str]], top: int 
     st["ranking"] = [dict(tk=tk, gain=x * 100) for x, tk in ranked[:top + 10]]
 
 
-def momentum_repick(st: dict, day: pd.Timestamp, ranked: list[tuple[float, str]], top: int = TOP) -> None:
+def momentum_repick(st: dict, day: pd.Timestamp, ranked: list[tuple[float, str]], top: int = TOP,
+                    *, month_end=None) -> None:
     """Re-pick at the last close of each month, or the first close after a missed month end."""
     month = day.to_period("M")
     missed = pd.Period(st["pick_for"], "M") < month - 1
-    end = is_month_end(day)
+    end = is_month_end(day) if month_end is None else month_end
     if st.get("need_pick") or end or missed:
         plan_momentum(st, day.strftime("%Y-%m-%d"), ranked, top)
         st["pick_for"] = str(month if end else month - 1)
@@ -309,19 +376,33 @@ def part_value(part: dict) -> float:
     return sum(p["shares"] * p["last_usd"] for p in part["positions"])
 
 
-def step_part(st: dict, mkt: str, day: str, bar, div, usd) -> list[dict]:
+def step_part(st: dict, mkt: str, day: str, bar, div, usd, *, defer_marks=False) -> list[dict]:
     """One market of Momentum 3 Markets, one day: dividends; at the open after a re-pick
     sell the leavers and reset the part to a third of the account (stayers scaled,
-    newcomers split the rest); then the closes. usd(local price) -> account dollars."""
+    newcomers split the rest); then the closes. usd(local price) -> account dollars.
+    A stock that did not trade (bar -> None) is left alone: a planned sale waits for its next
+    bar and the reset is done again then, a planned buy is dropped."""
     part, ev = st["parts"][mkt], []
+
+    def commission(qty):
+        return ORDER_FEE if mkt == "ta" else order_fee(qty)
+
+    def units(budget, price):
+        return (budget - ORDER_FEE) / price if mkt == "ta" else shares_with_fee(budget, price)
+
     _pay_dividends(st, part["positions"], div, ev, usd, mkt)
     mp = part.get("mom_plan")
+    if mp and mp.get("waiting") and not any(_open(bar, tk) for tk in mp["sell"]):
+        mp = None                                        # the plan is done but for these sales
     if mp:
-        keep, proceeds = [], 0.0
+        keep, stuck, proceeds = [], [], 0.0
         for p in part["positions"]:
             if p["tk"] in mp["sell"]:
-                px = bar(p["tk"])["open"]
-                got = p["shares"] * usd(px) - ORDER_FEE
+                px = _open(bar, p["tk"])
+                if px is None:
+                    stuck.append(p)
+                    continue
+                got = p["shares"] * usd(px) - commission(p["shares"])
                 st["cash"] += got
                 proceeds += got
                 t = dict(mkt=mkt, tk=p["tk"], buy_day=p["buy_day"], buy_px=p["entry"], sell_day=day, sell_px=px,
@@ -331,24 +412,26 @@ def step_part(st: dict, mkt: str, day: str, bar, div, usd) -> list[dict]:
                 ev.append(dict(kind="sell", **t))
             else:
                 keep.append(p)
-        part["positions"] = keep
-        held = {p["tk"] for p in keep}
-        new = [tk for tk in mp["buy"] if tk not in held and bar(tk)["open"] > 0]
-        val = {p["tk"]: p["shares"] * usd(bar(p["tk"])["open"]) for p in keep}
+        part["positions"] = keep + stuck
+        new = _newcomers(mp, {p["tk"] for p in keep + stuck}, bar, ev, mkt=mkt)
+        val = {p["tk"]: p["shares"] * (usd(_open(bar, p["tk"])) if _open(bar, p["tk"]) else p["last_usd"])
+               for p in keep}
         stay = sum(val.values())
+        left = sum(p["shares"] * p["last_usd"] for p in stuck)     # still part of this third
         others = sum(part_value(pt) for m, pt in st["parts"].items() if m != mkt)
         # never more than the cash can pay, the stayers' own fees included
-        target = min((st["cash"] + stay + others) / 3, stay + st["cash"] - ORDER_FEE * len(keep))
+        target = max(0.0, min((st["cash"] + stay + left + others) / 3 - left,
+                              stay + st["cash"] - sum(commission(p["shares"]) for p in keep)))
         f = target / (stay + proceeds) if new and stay + proceeds > 0 else (target / stay if stay > 0 else 0.0)
         stay_now = stay
         for p in keep:                                   # stayers to f x their value
-            px = bar(p["tk"])["open"]
+            px = _open(bar, p["tk"])
             delta = val[p["tk"]] * (f - 1)
-            if abs(delta) < MIN_ADJUST:                  # too small for its fee
+            if px is None or abs(delta) < MIN_ADJUST:    # no trade today, or too small for its fee
                 continue
             stay_now += delta
             if delta > 0:
-                more = (delta - ORDER_FEE) / usd(px)
+                more = units(delta, usd(px))
                 p["entry"] = (p["shares"] * p["entry"] + more * px) / (p["shares"] + more)
                 p["shares"] += more
                 p["size"] += delta
@@ -358,22 +441,36 @@ def step_part(st: dict, mkt: str, day: str, bar, div, usd) -> list[dict]:
                 cut = -delta / usd(px)
                 p["size"] *= 1 - cut / p["shares"]
                 p["shares"] -= cut
-                st["cash"] += cut * usd(px) - ORDER_FEE
-                ev.append(dict(kind="trim", mkt=mkt, tk=p["tk"], size=-delta))
+                st["cash"] += cut * usd(px) - commission(cut)
+                ev.append(dict(kind="trim", mkt=mkt, tk=p["tk"], size=-delta, fee=commission(cut)))
         # what the stayers left for each newcomer; a skipped trim leaves less cash
         each = min(target - stay_now, st["cash"]) / len(new) if new else 0.0
         if each >= MIN_BUY:
             for tk in new:
                 px = bar(tk)["open"]
                 info = mp.get("why", {}).get(tk, "")
-                part["positions"].append(dict(tk=tk, buy_day=day, entry=px, shares=(each - ORDER_FEE) / usd(px),
+                part["positions"].append(dict(tk=tk, buy_day=day, entry=px, shares=units(each, usd(px)),
                                               size=each,
                                               last=px, last_usd=usd(px), days=0, why_in=info))
                 st["cash"] -= each
                 ev.append(dict(kind="buy", mkt=mkt, tk=tk, price=px, size=each, why=info))
-        part["mom_plan"] = None
+        part["mom_plan"] = (dict(mp, sell=[p["tk"] for p in stuck], buy=[], waiting=True)
+                            if stuck else None)
+    if not defer_marks:
+        ev += mark_part(part, day, bar, usd, mkt=mkt)
+    return ev
+
+
+def mark_part(part, day, bar, usd, **extra) -> list[dict]:
+    """The closes. A stock that did not trade keeps its last local price at today's rate."""
+    ev: list[dict] = []
     for p in part["positions"]:
-        p["last"] = bar(p["tk"])["close"]
-        p["last_usd"] = usd(p["last"])
         p["days"] = p.get("days", 0) + (p["buy_day"] != day)
+        b = bar(p["tk"])
+        if b is None:
+            _hold(p, part["last_day"], ev, **extra)
+        else:
+            p.pop("priced", None)
+            p["last"] = b["close"]
+        p["last_usd"] = usd(p["last"])
     return ev

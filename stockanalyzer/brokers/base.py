@@ -143,6 +143,7 @@ class OrderStatus:
     type: OrderType
     limit_price: float | None = None
     stop_price: float | None = None
+    active: bool = True
 
 
 @dataclass(frozen=True)
@@ -152,8 +153,9 @@ class Fill:
     side: Side
     qty: int
     price: float
-    commission: float
+    commission: float | None
     ts: float
+    execution_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -161,6 +163,7 @@ class Position:
     symbol: str
     qty: int
     avg_cost: float
+    mark: float | None = None      # the broker's current price, None when it gives none
 
 
 @dataclass(frozen=True)

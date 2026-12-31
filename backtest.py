@@ -71,31 +71,7 @@ def judge_close_fill(bars, entry_plan, stop, target, trigger, horizon_days,
     rule the guidance actually states), at that close. Stop/target keep the
     plan's absolute levels; result % measured from the actual fill.
     wait_days controls how long the armed order stays valid (default horizon)."""
-    if trigger is None:
-        return judge_outcome(bars, entry_plan, stop, target, None, horizon_days)
-    wait_days = wait_days or horizon_days
-    waited = 0
-    entry = None
-    active_days = 0
-    for high, low, close in bars:
-        if entry is None:
-            if close >= trigger:
-                entry = close                      # filled at the trigger close
-            else:
-                waited += 1
-                if waited >= wait_days:
-                    return "not_triggered", 0.0
-                continue
-            active_days += 1                       # fill bar counts; judge next bars
-            continue
-        if low <= stop:
-            return "stop_hit", round((stop / entry - 1) * 100, 1)
-        if high >= target:
-            return "target_hit", round((target / entry - 1) * 100, 1)
-        active_days += 1
-        if active_days >= horizon_days:
-            return "expired", round((close / entry - 1) * 100, 1)
-    return ("open", 0.0) if entry is None else ("open", round((bars[-1][2] / entry - 1) * 100, 1))
+    return judge_outcome(bars, entry_plan, stop, target, trigger, horizon_days, wait_days)
 
 
 def as_of_reports(df, t: int) -> dict:
@@ -128,7 +104,8 @@ def evaluate_point(df, t: int, label: str) -> dict | None:
     net = float(df["close"].iloc[t + HORIZON]) / c - 1
 
     # Judge the plan as a real trade (breakout plans need their trigger first).
-    bars = list(zip(df["high"].iloc[t + 1:t + 1 + 3 * HORIZON].astype(float),
+    bars = list(zip(df["open"].iloc[t + 1:t + 1 + 3 * HORIZON].astype(float),
+                    df["high"].iloc[t + 1:t + 1 + 3 * HORIZON].astype(float),
                     df["low"].iloc[t + 1:t + 1 + 3 * HORIZON].astype(float),
                     df["close"].iloc[t + 1:t + 1 + 3 * HORIZON].astype(float)))
     status, result = judge_outcome(bars, plan.entry, plan.stop, plan.target1,
@@ -145,11 +122,9 @@ def evaluate_point(df, t: int, label: str) -> dict | None:
     # Was the advice right?
     acted = plan.go or plan.kind == "breakout_wait"
     if plan.go:
-        verdict = "WIN" if result > 0 else ("LOSS" if status == "stop_hit" else
-                                            "WIN" if status == "target_hit" else
-                                            ("WIN" if result > 0 else "LOSS"))
+        verdict = "OK-PASS" if status == "invalid_fill" else "WIN" if result > 0 else "LOSS"
     elif plan.kind == "breakout_wait":
-        if status == "not_triggered":
+        if status in ("not_triggered", "invalid_fill"):
             verdict = "MISS" if fwd_up >= 0.08 else "OK-PASS"
         else:
             verdict = "WIN" if result > 0 else "LOSS"

@@ -1,0 +1,24 @@
+registered ['me', 'bot-GO', 'bot-70', 'bot-gap-mgd', 'rev-trend-confirm', 'rev-strong-touch', 'rev-trend-vol', 'rev-strong-vol', 'sb-am-bias', 'sb-mkt', 'xfade-dbl-bottom', 'xfade-chop', 'xfade-early-1r', 'bot-gap-score', 'xfade-score', 'lvl-52w-s2']
+unclassified ['stockanalyzer/costs.py', 'stockanalyzer/scored_bots.py', 'stockanalyzer/sectors.py', 'stockanalyzer/replay_scan.py', 'stockanalyzer/db/repositories/trades.py', 'stockanalyzer/portfoliobots/rules.py', 'stockanalyzer/portfoliobots/engine.py', 'stockanalyzer/brokers/router.py', 'stockanalyzer/etf_links.py', 'stockanalyzer/bot_switches.py', 'stockanalyzer/bar_archive.py']
+error replay exit 0 errors 1 regressions []
+stake replay exit 0 errors 0 regressions []
+stop replay exit 0 errors 0 regressions []
+no rows replay exit 0 errors 0 regressions []
+losing addition replay exit 1 errors 0 regressions []
+paired stats {'pairs': 2, 'dates': 2, 'delta': 2.1, 'mean': 1.05, 't': 21.0, 'p': 0.49175, 'best_day': '2026-10-21', 'best': 1.1, 'worst_day': '2026-10-20', 'worst': 1.0, 'shock_pairs': 0, 'half1': 1.0, 'half2': 1.1, 'no_best': 1.0, 'no_worst': 1.1, 'no_shock': 2.1, 'reading': 'better'}
+tail ({'n': 3, 'wins': 3, 'r': 3.0}, {'n': 3, 'wins': 2, 'r': 0.0}) [] ['existing-book net R fell +3.00 → +0.00 (without shock trades Δ -3.00, and without the worst date (2026-10-20, -5.00) Δ +2.00; 3 changed dates: noise-driven, review the days below)', '`bot-gap-mgd` net R fell +3.00 → +0.00 (without shock trades Δ -3.00, and without the worst date (2026-10-20, -5.00) Δ +2.00; 3 changed dates: noise-driven, review the days below)', '`bot-gap-mgd` win % fell 100% → 67% (more than 5 points) (without shock trades Δ -3.00, and without the worst date (2026-10-20, -5.00) Δ +2.00; 3 changed dates: noise-driven, review the days below)']
+managed reconstruction (0.92, 1.02)
+one low [100] votes 2
+bad geometry EntryCheck(ok=True, fee=5.0, net_target=15.000000000000018, net_risk=-5.000000000000009, reason='target pays $20.00, $15.00 after the $5.00 fee (at least the $10.00 minimum)')
+price BE on 10 shares 100.02 -4.8
+gap ('stop', -1.0)
+loss before/after reopening -40.0 0.0
+volume prefix/full 100.0 300.0
+probe {} 200 {'points': 200, 'traded': 32, 'win_rate': 75.0, 'avg_result': 1.9, 'total_result': 60.8, 'rallies_missed': 52, 'rallies_caught': 22, 'drops_caught_long': 2, 'chop_passed': 56}
+immediate non-GO 45
+armed ['bot-GO']
+rebound_select_50 2026-10-27 2026-12-22 40 4.07 -12.69 SPY -5.32
+momentum_10 2026-11-03 2026-12-22 35 4.49 -15.7 SPY -3.4
+momentum_3m 2026-11-13 2026-12-22 28 6.18 -6.93 SPY -3.03
+09:45 replay vs reconstructed {'open': 470.0, 'high': 479.1299133300781, 'low': 467.3965148925781, 'close': 476.67498779296875, 'volume': 2839591.0}
+09:45 replay vs reconstructed {'open': 470.0, 'high': 479.1299133300781, 'low': 467.3965148925781, 'close': 478.010009765625, 'volume': 2351820.0}

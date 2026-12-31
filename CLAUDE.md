@@ -40,7 +40,7 @@ re-deriving the same wrong conclusions each session.
 **Statistical discipline (the recurring trap):** the book copies one plan across
 several bots, so raw row counts overstate the sample. Judge the *algorithm* on the
 deduped **idea-level** view (`virtualbook.algorithm_correctness`, grouped by
-`cohort_id`), and the *bots* on `virtualbook.stats`. Do not re-weight the score or
+`idea_id`), and the *bots* on `virtualbook.stats`. Do not re-weight the score or
 kill a setup on a single session's data — see the guardrails in `LEARNINGS.md`.
 
 ## Pull requests that change the algorithm — mark them `[ALGO]` (mandatory)

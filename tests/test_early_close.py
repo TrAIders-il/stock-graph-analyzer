@@ -123,12 +123,12 @@ def _epoch(d: date, h: int, m: int) -> float:
 def test_live_day_trade_flattens_before_the_early_close():
     row = NS(trader="bot-gap-mgd", horizon_days=1, hold_weekend=False)
     filled = _epoch(HALF, 10, 15)
-    assert not trades._day_trade_due(row, filled, _epoch(HALF, 12, 57))
-    assert trades._day_trade_due(row, filled, _epoch(HALF, 12, 58))
-    # an ordinary day keeps 15:58
+    assert not trades._day_trade_due(row, filled, _epoch(HALF, 12, 54))
+    assert trades._day_trade_due(row, filled, _epoch(HALF, 12, 55))
+    # an ordinary day uses 15:55
     filled = _epoch(FULL, 10, 15)
     assert not trades._day_trade_due(row, filled, _epoch(FULL, 12, 58))
-    assert trades._day_trade_due(row, filled, _epoch(FULL, 15, 58))
+    assert trades._day_trade_due(row, filled, _epoch(FULL, 15, 55))
 
 
 def test_live_setup_context_ignores_after_hours_bars_on_a_half_day():
@@ -136,9 +136,10 @@ def test_live_setup_context_ignores_after_hours_bars_on_a_half_day():
     df = _bars(FULL, HALF)
     now = pd.Timestamp(f"{HALF} 14:30", tz=ET)
     ctx = setup_bots.live_context(df, None, 1.0, now)
-    assert ctx is not None
-    assert ctx.session.index[-1].strftime("%H:%M") == "12:55"
-    assert len(ctx.session) == 42
+    assert ctx is None  # stale after close
+    fresh = setup_bots.live_context(df, None, 1.0, pd.Timestamp(f"{HALF} 13:00", tz=ET))
+    assert fresh.session.index[-1].strftime("%H:%M") == "12:55"
+    assert len(fresh.session) == 42
 
 
 def test_harness_keeps_a_complete_half_day_and_skips_a_thin_one():

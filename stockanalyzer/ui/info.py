@@ -50,6 +50,9 @@ def worker_summary(status: dict | None, now: datetime | None = None) -> dict:
                 "lines": ["The worker reports here once it runs this version."]}
     phase = _PHASE_LABELS.get(status.get("phase") or "", "unknown")
     lines = [f"Market: {phase}"]
+    if status.get("unwatched") and phase != "closed":
+        lines.append(f"No fresh price for {', '.join(status['unwatched'])}: open positions "
+                     "there are not being checked against their stops.")
     if phase == "closed":
         lines.append("Idle until pre-market; no analysis cycle runs while the market is closed.")
     if state == "stale":

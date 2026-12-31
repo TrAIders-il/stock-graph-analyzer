@@ -35,18 +35,19 @@ def test_manage_trades_ratchets_and_logs(owner):
     # +1R at 102 → breakeven move to spread-adjusted entry + $0.02 = 100.02.
     vb.manage("AAA", 102.0, None, None, now=1_000_100.0, user_id=owner)
     row = {t["id"]: t for t in vb.load(user_id=owner)}[pos["id"]]
-    assert row["stop"] == round(100.0 + 0.02, 4)
+    assert row["stop"] == 100.60
     assert (row["stop_moves"] or 0) >= 1
     assert "move_stop_breakeven" in _event_kinds(pos["id"])
 
 
 def test_manage_trades_never_widens(owner):
     pos = vb.open_position(ticker="BBB", trader="bot-gap-mgd", entry=100.0,
-                           stop=101.0, target=110.0, managed=True, init_stop=98.0,
+                           stop=98.0, target=110.0, managed=True, init_stop=98.0,
                            snapshot=_GAP, now=1_000_000.0, user_id=owner)
+    vb.manage("BBB", 102.0, None, None, now=1_000_050.0, user_id=owner)
     vb.manage("BBB", 103.0, None, None, now=1_000_100.0, user_id=owner)   # +2.5R, no candidate beats 101
     row = {t["id"]: t for t in vb.load(user_id=owner)}[pos["id"]]
-    assert row["stop"] == 101.0
+    assert row["stop"] >= 100.60
 
 
 def test_manage_does_not_touch_unmanaged(owner):
@@ -67,7 +68,7 @@ def test_weekend_flat_applies_spread(owner):
     assert changed and changed[0]["close_reason"] == "weekend_flat"
     row = {t["id"]: t for t in vb.load(user_id=owner)}[pos["id"]]
     # flat $0.02/share haircut, then the $5 round-trip fee on the $1,000 stake
-    expected = round(((105.0 - 0.02) / 100.0 - 1) * 100 - 0.5, 2)
+    expected = round(((105.0 - 0.10) / 100.0 - 1) * 100 - 0.5, 2)
     assert row["pnl_pct"] == expected
     assert "weekend_flat" in _event_kinds(pos["id"])
 
@@ -103,11 +104,12 @@ def test_a_managed_only_idea_counts_on_its_managed_trade(owner):
 
 
 def test_mark_trades_baseline_unchanged(owner):
-    # Regression: a plain managed=False position still stops out at the stop with
-    # NO spread haircut (mark() closes with the default spread=0.0), only the
-    # $5 round-trip fee on the $1,000 stake.
+    # Regression: a plain managed=False position still stops out with NO haircut in its
+    # exit price; the $5 round-trip fee and $0.02 a share of execution cost are charged
+    # beside the fill, once.
     vb.open_position(ticker="HHH", trader="me", entry=14.0, stop=13.3, target=14.8,
                      snapshot={"setup": "x"}, now=1_000_000.0, user_id=owner)
     changed = vb.mark("HHH", 13.2, now=1_000_100.0, user_id=owner)
     assert changed[0]["close_reason"] == "stop_hit"
-    assert changed[0]["pnl_pct"] == round((13.3 / 14.0 - 1) * 100 - 0.5, 2)
+    assert changed[0]["exit_price"] == 13.2
+    assert changed[0]["pnl_pct"] == round((13.2 / 14.0 - 1) * 100 - 0.5 - 0.02 / 14.0 * 100, 2)

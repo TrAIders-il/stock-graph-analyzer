@@ -13,10 +13,12 @@ from stockanalyzer import costs, dailyreport, traders
 from stockanalyzer.bar_archive import last_finished_session
 from stockanalyzer.session import now_et
 from stockanalyzer.ui import range_reports, trade_list
+from stockanalyzer.ui.trade_story import after_costs
 
 _USD = st.column_config.NumberColumn(format="dollar")
 _COLUMNS = {
-    "realized $": _USD, "open P&L $": _USD, "fees $": _USD, "P&L $": _USD,
+    "realized $": _USD, "open P&L $": _USD, "fees $": _USD, "execution $": trade_list.EXECUTION,
+    "P&L $": _USD,
     "account $": _USD, "invested $": _USD,
     "day $": _USD, "money traded $": _USD, "most in use $": _USD,
     "day %": st.column_config.NumberColumn(
@@ -43,7 +45,7 @@ def group_rows(groups: dict[str, dict], label: str) -> list[dict]:
              "day $": t["day_usd"], "% of traded": t["traded_pct"],
              "money traded $": t["traded_usd"], "opened": t["opened"], "closed": t["closed"],
              "win %": t["win_rate"], "realized $": t["realized_usd"], "R": t["realized_r"],
-             "fees $": t["fees_usd"], "still held": t["held"],
+             "fees $": t["fees_usd"], "execution $": t.get("drag_usd"), "still held": t["held"],
              "open P&L $": (None if t["held"] and t["unpriced"] == t["held"]
                             else t["unrealized_usd"]),
              "most in use $": t["peak_usd"]}
@@ -91,7 +93,8 @@ def _portfolios(portfolios: list[dict]) -> None:
         return
     st.subheader("Long-term portfolio bots")
     st.caption("Separate \\$100,000 accounts, not in the totals above. Day % is the change of the "
-               "whole account that day, out of the \\$100,000 it started with.")
+               "whole account that day, out of the \\$100,000 it started with. They pay the order "
+               "fee; spread and slippage are not modeled for them.")
     rows = portfolio_rows(portfolios)
     if rows:
         _table(rows, "")
@@ -131,7 +134,8 @@ def render_day(user_id: str) -> None:
     line = trade_list.net(closed)
     first = st.columns(5)
     first[0].metric("Net profit, closed trades", money(line["usd"] or 0.0),
-                    f"after {money(line['fees'])} fees", delta_color="off", delta_arrow="off")
+                    after_costs(line["fees"], None if line["older"] == line["closed"]
+                                else line["drag"]), delta_color="off", delta_arrow="off")
     first[1].metric("Net % of those trades", percent(line["pct"]),
                     f"{money(line['invested'])} put in", delta_color="off", delta_arrow="off")
     first[2].metric("Day result", percent(t["day_pct"]),
@@ -153,8 +157,14 @@ def render_day(user_id: str) -> None:
     notes = [f"Day result: each bot is a {money(dailyreport.ACCOUNT_USD)} portfolio, and the "
              f"total is out of the {len(report['bots'])} that held or traded that day. A "
              "position held overnight counts from the previous close.",
-             f"P&L is after fees: {money(costs.ORDER_FEE)} per buy and "
+             f"P&L includes commission from {money(costs.ORDER_FEE)} per buy and "
              f"{money(costs.ORDER_FEE)} per sell, {money(t['fees_usd'])} paid this day."]
+    if t.get("drag_usd"):
+        notes.append("It is also after the modeled spread and slippage of each order: "
+                     f"{money(t['drag_usd'])} this day.")
+    if older := t.get("drag_unknown", len(report["closed"]) + len(report["held"])):
+        notes.append(f"{older} of these trades were booked before that execution cost was "
+                     "recorded, and keep the result they had.")
     if t["ideas_closed"] < t["closed"]:
         notes.append(f"Several bots can trade one plan: {t['closed']} closed trades came "
                      f"from {t['ideas_closed']} separate ideas.")

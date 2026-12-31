@@ -50,7 +50,7 @@ def test_cycle_scans_saved_radars_without_a_streamlit_session():
         FakeRepository([("user-a", "AAPL"), ("user-b", "AAPL"), ("user-b", "MSFT")]),
         analyze=analyze,
         process=process,
-        asof=datetime(2026, 7, 22, 14, 0, tzinfo=timezone.utc),
+        clock=lambda: datetime(2026, 7, 22, 14, 0, tzinfo=timezone.utc),
     )
 
     assert analyzed == ["AAPL", "MSFT"]
@@ -64,6 +64,29 @@ def test_cycle_scans_saved_radars_without_a_streamlit_session():
     assert report.failures == 0
 
 
+def test_each_decision_uses_the_time_it_is_made():
+    """Three tickers at 40 seconds each: the third is decided two minutes after the start, and
+    the first is not kept waiting for the others."""
+    from stockanalyzer.radar_worker import run_cycle
+
+    now, steps = [0.0], []
+
+    def analyze(ticker):
+        now[0] += 40
+        if ticker == "BAD":
+            raise RuntimeError("no data")
+        return ticker
+    report = run_cycle(
+        FakeRepository([("a", "T1"), ("b", "BAD"), ("b", "T1"), ("a", "T3")]), analyze=analyze,
+        process=lambda user, ticker, result, asof: steps.append((user, ticker, asof)),
+        clock=lambda: now[0])
+    assert steps == [("a", "T1", 40), ("b", "T1", 40), ("a", "T3", 120)]
+    assert (report.assignments, report.tickers_analyzed, report.failures) == (4, 2, 1)
+
+
+_ASOF = datetime(2026, 7, 22, 14, 0, tzinfo=timezone.utc)      # the scan these tests run
+
+
 def test_process_analysis_scopes_all_persistence_to_radar_owner(monkeypatch):
     import stockanalyzer.radar_worker as worker
 
@@ -73,7 +96,7 @@ def test_process_analysis_scopes_all_persistence_to_radar_owner(monkeypatch):
         entry=100.0, stop=95.0, target1=110.0, rr=2.0, trigger=None,
         guidance="buy", actionable=True,
     )
-    result = NS(reports={"frame": object()}, quote=NS(price=101.0))
+    result = NS(reports={"frame": object()}, quote=NS(price=101.0, observed_ts=_ASOF.timestamp()))
     calls: list[tuple] = []
 
     monkeypatch.setattr(worker, "build_radar_plan", lambda _result: plan)
@@ -162,7 +185,7 @@ def test_disabled_user_is_revalidated_at_worker_write_boundary(monkeypatch):
     assert report == worker.ProcessReport(None, False, 0, 0)
 
 
-def test_open_position_only_swallows_integrity_errors(monkeypatch):
+def test_open_position_only_swallows_integrity_errors(db, monkeypatch):
     import pytest
     import stockanalyzer.radar_worker as worker
 
@@ -245,7 +268,7 @@ def test_worker_write_phase_rolls_back_notice_and_paper_when_later_write_fails(d
         entry=100.0, stop=95.0, target1=110.0, rr=2.0, trigger=None,
         guidance="buy", actionable=True,
     )
-    result = NS(reports={}, quote=NS(price=101.0))
+    result = NS(reports={}, quote=NS(price=101.0, observed_ts=_ASOF.timestamp()))
     monkeypatch.setattr(worker, "build_radar_plan", lambda _result: plan)
     monkeypatch.setattr(worker, "opening_range", lambda *_args: None)
     monkeypatch.setattr(worker, "run_automatic_bots", lambda *_args: [])
@@ -263,6 +286,53 @@ def test_worker_write_phase_rolls_back_notice_and_paper_when_later_write_fails(d
 
     assert swingwatch.get_notice_level("AAPL", user_id=owner.id) == 0
     assert PaperTradeRepository().list(owner.id) == []
+
+
+def test_a_failed_later_write_rolls_back_entries_but_keeps_the_protective_exit(db, monkeypatch):
+    """Notice, paper trade and a bot's entry are one unit. The stop closed before them is not."""
+    import stockanalyzer.radar_worker as worker
+    from stockanalyzer import virtualbook
+
+    owner = AuthService().create_user("owner", "correct horse battery staple")
+    swingwatch.add("AAPL", user_id=owner.id)
+    held = virtualbook.open_position(
+        ticker="AAPL", trader="bot-GO", entry=110.0, stop=105.0, target=130.0,
+        horizon_days=3, user_id=owner.id)
+    plan = NS(
+        score=70, score_label="good", kind="immediate", setup="momentum",
+        entry=100.0, stop=95.0, target1=110.0, rr=2.0, trigger=None,
+        guidance="buy", actionable=True,
+    )
+    result = NS(reports={}, quote=NS(price=101.0, observed_ts=_ASOF.timestamp()))
+    monkeypatch.setattr(worker, "build_radar_plan", lambda _result: plan)
+    monkeypatch.setattr(worker, "opening_range", lambda *_args: None)
+    monkeypatch.setattr(worker, "run_automatic_bots", lambda user_id, ticker, *_args: [
+        worker._open_position(user_id, ticker=ticker, trader="bot-70", entry=101.0, stop=95.0,
+                              target=115.0, horizon_days=3)])
+    monkeypatch.setattr(worker, "run_reversal_bots", lambda *_args: [])
+    written = []
+
+    def fail_after_the_writes(user_id, *_args):
+        written.append({t["trader"]: t["status"] for t in virtualbook.load(user_id=user_id)})
+        raise RuntimeError("later write failed")
+
+    monkeypatch.setattr(worker, "run_setup_bots", fail_after_the_writes)
+    asof = datetime(2026, 7, 22, 14, 0, tzinfo=timezone.utc)
+    with pytest.raises(RuntimeError, match="later write failed"):
+        worker.process_analysis(owner.id, "AAPL", result, asof)
+
+    assert written == [{"bot-GO": "closed", "bot-70": "open"}]     # the entry had been written
+    assert swingwatch.get_notice_level("AAPL", user_id=owner.id) == 0
+    assert PaperTradeRepository().list(owner.id) == []
+    [row] = virtualbook.load(user_id=owner.id)
+    assert (row["id"], row["status"], row["close_reason"]) == (held["id"], "closed", "stop_hit")
+
+    # Without the failure the same call writes all three, so the check above can fail.
+    monkeypatch.setattr(worker, "run_setup_bots", lambda *_args: [])
+    worker.process_analysis(owner.id, "AAPL", result, asof)
+    assert swingwatch.get_notice_level("AAPL", user_id=owner.id) > 0
+    assert len(PaperTradeRepository().list(owner.id)) == 1
+    assert {t["trader"] for t in virtualbook.load(user_id=owner.id)} == {"bot-GO", "bot-70"}
 
 
 def test_worker_heartbeat_reports_stale_or_missing_process(tmp_path):
@@ -345,12 +415,71 @@ def test_postgres_worker_lease_prevents_duplicate_worker_instances():
     assert calls[-1] == "close"
 
 
+@pytest.mark.parametrize("crash", [False, True])
+def test_the_lease_is_given_up_only_after_the_protection_pass_ended(monkeypatch, tmp_path, crash):
+    """Stopped, or crashed, while a pass is still marking: the next worker may take the lease
+    only once this one can no longer write."""
+    import stockanalyzer.radar_worker as worker
+    from stockanalyzer import config, pipeline  # noqa: F401  (run_forever imports it)
+    from stockanalyzer.db import session as db_session
+
+    events, handlers = [], {}
+    in_pass, let_go = threading.Event(), threading.Event()
+
+    @contextmanager
+    def lease(_engine):
+        events.append("lease taken")
+        try:
+            yield True
+        finally:
+            events.append("lease released")
+
+    def slow_pass():
+        in_pass.set()
+        assert let_go.wait(10)
+        events.append("mark written")
+        return []
+
+    def first_look(_now):
+        """The radar loop's first question, asked while the pass is under way."""
+        assert in_pass.wait(10)
+        threading.Timer(0.3, let_go.set).start()
+        if crash:
+            raise RuntimeError("radar loop died")
+        handlers[worker.signal.SIGTERM](None, None)
+        return "closed"
+
+    monkeypatch.setenv("RADAR_WORKER_HEARTBEAT", str(tmp_path / "heartbeat"))
+    monkeypatch.setattr(config.Settings, "from_env", lambda: NS(database_url="unused"))
+    monkeypatch.setattr(db_session, "configure_engine", lambda _url: None)
+    monkeypatch.setattr(worker, "worker_lease", lease)
+    monkeypatch.setattr(worker, "protection_pass", slow_pass)
+    monkeypatch.setattr(worker.market_session, "market_phase", first_look)
+    monkeypatch.setattr(worker.signal, "signal", handlers.__setitem__)
+    monkeypatch.setattr(worker.workerstatus, "coverage", lambda _blind: None)
+    monkeypatch.setattr(worker.workerstatus, "beat_in_background", lambda: None)
+
+    if crash:
+        with pytest.raises(RuntimeError, match="radar loop died"):
+            worker.run_forever()
+    else:
+        assert worker.run_forever() == 0
+    assert events == ["lease taken", "mark written", "lease released"]
+    assert not any(t.name == "position-protection" for t in threading.enumerate())
+    assert worker.protection_heartbeat(tmp_path / "heartbeat").exists()
+
+
 def test_healthcheck_cli_uses_worker_heartbeat(tmp_path, monkeypatch):
-    from stockanalyzer.radar_worker import main, write_heartbeat
+    from stockanalyzer.radar_worker import main, protection_heartbeat, write_heartbeat
 
     path = tmp_path / "heartbeat"
     monkeypatch.setenv("RADAR_WORKER_HEARTBEAT", str(path))
     monkeypatch.setenv("RADAR_WORKER_HEALTH_MAX_AGE_SECONDS", "60")
     assert main(["--healthcheck"]) == 1
     write_heartbeat(path)
+    # The radar alone is not enough: the thread that services open exits must run too.
+    assert main(["--healthcheck"]) == 1
+    write_heartbeat(protection_heartbeat(path))
     assert main(["--healthcheck"]) == 0
+    write_heartbeat(protection_heartbeat(path), now=100.0)
+    assert main(["--healthcheck"]) == 1

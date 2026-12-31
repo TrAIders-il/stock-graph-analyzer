@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
+from stockanalyzer import etf_links
 from stockanalyzer import virtualbook as vb
 from stockanalyzer.db.models import TradeIndicator
 from stockanalyzer.db.session import session_scope
+from tests.conftest import looked_up
 
 
 def _snap(score=70, setup="Support test (uptrend)", **ind):
@@ -42,6 +44,29 @@ def test_same_idea_across_bots_is_one_cohort(owner):
     assert ac["totals"]["win_rate"] == 50      # NOT 33 (the inflated per-trade rate)
 
 
+def test_one_signal_is_one_idea_whatever_took_it(owner):
+    """Two bots at two prices, or the share and its leveraged fund: one market opinion."""
+    def opened(ticker, trader, minute, entry=100.0, setup="level_fade", horizon=1, **snap):
+        now = 1_798_037_100.0 + minute * 60                     # 2026-12-23 09:45 ET
+        row = vb.open_position(ticker=ticker, trader=trader, entry=entry, stop=entry * .97,
+                               target=entry * 1.05, horizon_days=horizon, now=now, user_id=owner,
+                               snapshot={"setup": setup, "score": 60, **snap})
+        return {t["id"]: t for t in vb.load(user_id=owner)}[row["id"]]["idea_id"]
+
+    etf_links.set_link("SNXX", "SNDK", 2, user_id=owner)
+    etf_links.set_link("SNDQ", "SNDK", -2, user_id=owner)
+    first = opened("SNDK", "xfade-chop", 0)
+    assert opened("SNDK", "xfade-dbl-bottom", 3, entry=100.4) == first
+    assert opened("SNXX", "xfade-early-1r", 4, entry=31.0) == first
+    # five minutes later, or another setup, is another idea; so is the inverse fund
+    assert opened("SNXX", "sb-am-bias", 5, entry=31.0) != first
+    assert opened("SNDK", "sb-mkt", 0, setup="silver_bullet") != first
+    assert opened("SNDQ", "me", 0, entry=20.0) != first
+    # a swing plan is one idea all day
+    swing = opened("MU", "bot-GO", 0, setup="Pullback to 20-EMA", horizon=10)
+    assert opened("MU", "bot-70", 120, setup="Pullback to 20-EMA", horizon=10) == swing
+
+
 def test_full_indicator_set_is_persisted(owner):
     vb.open_position(ticker="MU", trader="me", entry=100.0, stop=95.0, target=110.0,
                      snapshot=_snap(adx=30.0, plus_di=25.0, minus_di=10.0,
@@ -71,6 +96,7 @@ def test_losing_trade_patterns_aggregate_checks_signals_and_indicators(owner):
         {"name": "Engine bias agrees", "ok": False, "weight": 2},
         {"name": "Info only", "ok": False, "weight": 0},
         {"name": "R:R >= 2", "ok": True, "weight": 3}]
+    looked_up(owner, "AMD", "MU")
     loser = vb.open_position(ticker="AMD", trader="bot-GO", entry=100.0, stop=95.0,
                              target=110.0, snapshot=snap, now=1_000_000.0,
                              user_id=owner)

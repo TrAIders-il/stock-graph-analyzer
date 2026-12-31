@@ -7,7 +7,9 @@ Reads straight from the database the app uses and writes three tables:
   bot_positions   live virtual positions (open + pending)
   bot_history     closed virtual trades (bot + manual)
 
-Every row keeps all stored fields; the columns the app shows come first.
+Every row keeps all stored fields; the columns the app shows come first. ``pnl_usd`` of a
+closed trade is its net: ``gross_usd - fee_usd - drag_usd``. ``cost_basis`` says which costs it
+was booked with (``stockanalyzer.costs``); an empty ``drag_usd`` is an unknown cost, not zero.
 
 Usage (on the server, output streams to stdout so the read-only container needs
 no writable folder):
@@ -37,7 +39,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 
-from stockanalyzer import papertrade, virtualbook
+from stockanalyzer import costs, papertrade, virtualbook
 from stockanalyzer.config import Settings
 from stockanalyzer.db.models import User
 from stockanalyzer.db.session import configure_engine, session_scope
@@ -48,7 +50,8 @@ SWING_COLS = ["date", "ticker", "level", "score", "kind", "setup", "entry", "sto
 POSITION_COLS = ["ticker", "trader", "status", "opened_ts", "stake", "entry", "stop",
                  "target", "trigger"]
 HISTORY_COLS = ["closed_ts", "ticker", "trader", "close_reason", "stake", "entry",
-                "exit_price", "pnl_pct", "pnl_usd", "score", "setup"]
+                "exit_price", "pnl_pct", "pnl_usd", "gross_usd", "fee_usd", "drag_usd",
+                "net_r", "cost_basis", "score", "setup"]
 TABLES = ("swing_journal", "bot_positions", "bot_history")
 
 
@@ -74,6 +77,12 @@ def _flatten_bot(p: dict) -> dict:
     if isinstance(snap, dict):
         row.setdefault("score", snap.get("score"))
         row.setdefault("setup", snap.get("setup"))
+    if row.get("status") == "closed":
+        pnl = costs.booked_pnl(row)                     # None: cancelled, never filled
+        for key in ("gross_usd", "drag_usd", "net_r"):
+            value = getattr(pnl, key, None)
+            row[key] = None if value is None else round(value, 4)
+        row["cost_basis"] = getattr(pnl, "basis", None)
     for key in list(row):
         if key.endswith("_ts") or key in ("opened", "closed"):
             row[key] = _iso(row[key])

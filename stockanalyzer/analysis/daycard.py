@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from ..data.market_session import is_intraday, regular_open
+from ..data.market_session import is_intraday, premarket_bars, regular_bars, regular_open
 from ..data.schema import Timeframe
 
 
@@ -49,6 +49,10 @@ class DayCard:
     n_session_bars: int = 0
     intraday: bool = False                 # whether the session frame is true intraday
     session_open: float | None = None      # 09:30 regular open — the gap reference
+    # Extended hours apart from the session, so a reader can tell which one it uses.
+    premarket_high: float | None = None
+    premarket_low: float | None = None
+    regular_only: bool = False             # every number above comes from 09:30 on
 
 
 # Frames preferred for the intraday session view, shortest first.
@@ -171,8 +175,15 @@ def _bias_label(bull_pct: float | None, day_change_pct: float | None) -> str:
     return "—"
 
 
-def build_day_card(reports: dict, current_price: float | None = None) -> DayCard | None:
+def build_day_card(reports: dict, current_price: float | None = None,
+                   regular_only: bool = False) -> DayCard | None:
     """Assemble the day-trader card from already-computed timeframe reports.
+
+    By default the range, bias and battle zones cover the whole printed day, pre-market
+    included: that is what the live reversal bots have always read, and it stays theirs.
+    ``regular_only`` builds the same card from 09:30 on, for the shadow variants that test
+    the difference (``algolab/shadows.py``). ``premarket_high`` / ``premarket_low`` are
+    always reported apart.
 
     Returns ``None`` only when there is no usable price/level data at all.
     """
@@ -185,12 +196,20 @@ def build_day_card(reports: dict, current_price: float | None = None) -> DayCard
     intr = _intraday_frame(reports)
     session_high = session_low = session_range_pct = range_position_pct = None
     day_change_pct = bull_pct = bear_pct = session_open = None
+    premarket_high = premarket_low = None
     battle: list[BattleZone] = []
     n_bars = 0
     intraday = False
 
     if intr is not None and len(intr):
         day = _session_bars(intr)
+        if is_intraday(intr):
+            before = premarket_bars(day)
+            if len(before):
+                premarket_high = round(float(before["high"].max()), 2)
+                premarket_low = round(float(before["low"].min()), 2)
+            if regular_only:
+                day = regular_bars(day)
         if len(day):
             intraday = is_intraday(intr)
             session_high = round(float(day["high"].max()), 2)
@@ -232,4 +251,7 @@ def build_day_card(reports: dict, current_price: float | None = None) -> DayCard
         n_session_bars=n_bars,
         session_open=session_open,
         intraday=intraday,
+        premarket_high=premarket_high,
+        premarket_low=premarket_low,
+        regular_only=regular_only,
     )

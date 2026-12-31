@@ -47,9 +47,13 @@ class ManageAction:
     r_multiple: float | None = None
 
 
-def breakeven_stop(entry: float) -> float:
-    """Breakeven that nets ~flat AFTER the spread (entry plus the flat per-share fee)."""
-    return round(entry + _SPREAD_PER_SHARE, 4)
+def breakeven_stop(entry: float, shares=None, fee=0.0) -> float:
+    """Estimated cost recovery, rounded up to a cent. Gaps can still lose money."""
+    import math
+    from . import costs
+    if not shares:
+        return round(entry + _SPREAD_PER_SHARE, 4)  # old snapshots without sizing
+    return math.ceil((entry + costs.round_trip_cost(entry) + fee / shares) * 100 - 1e-9) / 100
 
 
 # ── intraday readouts (shared with TradeRepository.manage) ──────────────────── #
@@ -135,6 +139,7 @@ def assess_position(position: dict, price: float, reports, verdict,
                 f"{why} — tightening to test the move, not dumping.",
                 new_stop=test_stop, r_multiple=round(r_now, 2)))
 
+    recovery = breakeven_stop(entry, position.get("shares"), position.get("fee_usd") or 0)
     # 2) Dynamic trail once the trade is paying well: ride the tighter of the
     #    5-min EMA8 and the 3×ATR chandelier. Ratchet-only.
     if r_now >= _TRAIL_START_R:
@@ -147,13 +152,13 @@ def assess_position(position: dict, price: float, reports, verdict,
         trail = max(cands)
         if trail > cur_stop:
             out.append(ManageAction("trail_stop", "info",
-                "Trailing under the 5-min EMA8 / 3×ATR — locking in the win.",
+                "Trailing under the 5-min EMA8 / 3×ATR.",
                 new_stop=trail, r_multiple=round(r_now, 2)))
-    # 3) Spread-adjusted breakeven once the trade reaches +1R — no localized loss.
-    elif r_now >= _BE_TRIGGER_R and cur_stop < breakeven_stop(entry):
+    # 3) Spread-adjusted breakeven once the trade reaches +1R.
+    elif r_now >= _BE_TRIGGER_R and cur_stop < recovery < price:
         out.append(ManageAction("move_stop_breakeven", "good",
-            "+1R — stop to spread-adjusted breakeven; the trade can't lose now.",
-            new_stop=breakeven_stop(entry), r_multiple=round(r_now, 2)))
+            "+1R — estimated cost recovery. Slippage and gaps can still cause losses.",
+            new_stop=recovery, r_multiple=round(r_now, 2)))
 
     return out
 

@@ -83,7 +83,8 @@ def opening_range(intraday_df: pd.DataFrame | None, prev_close: float | None,
         return None
     hhmm = [_to_et(t).strftime("%H:%M") for t in sess.index]
     win = sess[[_OR_START_HHMM <= t < _OR_END_HHMM for t in hhmm]]
-    if win.empty:
+    if ([_to_et(x).strftime("%H:%M") for x in win.index] != ["09:30", "09:35", "09:40"]
+            or _to_et(win.index[0]).date() != _to_et(asof_ts).date()):
         return None
     # The 09:30 open, not sess["open"].iloc[0] — that is the 04:00 pre-market
     # open when the feed includes extended hours.

@@ -99,7 +99,9 @@ def signal(ctx: SetupContext, cfg: SilverBulletConfig) -> SetupDecision:
     above = sorted(x for x in liquidity if x - ce >= MIN_RR * risk - 1e-9)
     if not above:
         return no(cfg, NAME, "no buy-side liquidity ≥ 1R above the CE")
-    if cfg.need_market and not market_agrees(ctx):
+    # A resting order must have been authorized before the fill interval.
+    from dataclasses import replace
+    if cfg.need_market and not market_agrees(replace(ctx, session=s.iloc[:-1])):
         return no(cfg, NAME, "QQQ is not on this trade's side of its open (or no QQQ data)")
     return fire(cfg, NAME, f"filled the FVG CE ${ce:.2f} (gap at {t[k]}), "
                 f"aim at liquidity ${above[0]:.2f}",

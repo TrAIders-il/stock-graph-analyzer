@@ -111,9 +111,12 @@ def test_paper_trade_stats_exclude_not_triggered_from_win_rate():
         {"status": "expired", "result_pct": 2},
         {"status": "not_triggered", "result_pct": 0},
         {"status": "open", "result_pct": 0},
+        {"status": "invalid_fill", "result_pct": 0},
     ])
 
     assert stats == {"decided": 3, "wins": 2, "win_rate": 67, "not_triggered": 1}
+    # a stored "target hit" that lost money is a loss
+    assert history._paper_trade_stats([{"status": "target_hit", "result_pct": -2.8}])["wins"] == 0
 
 
 def test_record_status_filters_match_real_paper_and_virtual_states():

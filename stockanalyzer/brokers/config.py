@@ -94,6 +94,9 @@ class RouterSettings:
     max_order_usd: float = 300.0
     daily_loss_limit_usd: float = 30.0
     allow_outside_rth: bool = False
+    # How far below its stop a sale is assumed to fill when the loss limit is checked (0.02 =
+    # 2%). 0 assumes it fills at the stop, so a gap can then lose more than the limit.
+    gap_stress: float = 0.0
 
     @classmethod
     def from_env(cls, env=None) -> "RouterSettings":
@@ -103,13 +106,16 @@ class RouterSettings:
         try:
             max_usd = float(str(env.get("BROKER_MAX_ORDER_USD", "300")).strip() or 300)
             loss = float(str(env.get("BROKER_DAILY_LOSS_LIMIT_USD", "30")).strip() or 30)
+            gap = float(str(env.get("BROKER_GAP_STRESS_PCT", "0")).strip() or 0) / 100
         except ValueError as exc:
             raise BrokerConfigError(f"broker limits must be numbers: {exc}") from exc
         if max_usd <= 0 or loss <= 0:
             raise BrokerConfigError("BROKER_MAX_ORDER_USD and BROKER_DAILY_LOSS_LIMIT_USD must be > 0")
+        if not 0 <= gap < 1:
+            raise BrokerConfigError("BROKER_GAP_STRESS_PCT must be from 0 to below 100")
         return cls(enabled=_flag("BROKER_TRADING_ENABLED", env), traders=traders,
                    max_order_usd=max_usd, daily_loss_limit_usd=loss,
-                   allow_outside_rth=_flag("BROKER_ALLOW_OUTSIDE_RTH", env))
+                   allow_outside_rth=_flag("BROKER_ALLOW_OUTSIDE_RTH", env), gap_stress=gap)
 
     @classmethod
     def from_account(cls, account: dict, env=None) -> "RouterSettings":
@@ -125,5 +131,5 @@ class RouterSettings:
             daily_loss_limit_usd=min(float(account.get("daily_loss_limit_usd")
                                            or server.daily_loss_limit_usd),
                                      server.daily_loss_limit_usd),
-            allow_outside_rth=server.allow_outside_rth,
+            allow_outside_rth=server.allow_outside_rth, gap_stress=server.gap_stress,
         )

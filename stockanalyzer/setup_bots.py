@@ -15,7 +15,8 @@ frame (``Timeframe.D1``: two days with pre/post-market bars):
   regular session in the frame, ``premarket`` = today's 04:00–09:25 bars;
 - ``daily`` = daily bars strictly before today; ``prev_close`` from the quote;
 - ``market`` = QQQ's completed regular bars today (``sb-mkt`` only), ``market_sign``
-  = −1 for an inverse ETF (``harness.fund_sign``, the harness's own rule).
+  = −1 for an inverse ETF, 0 (agrees with nothing) while its side is unknown
+  (``etf_links``, the same links as the overlap rule and the replay).
 
 A setup fires only when its trigger is the latest completed bar, so a radar that
 polls at least once per 5-minute bar sees every trigger once. Execution mirrors
@@ -25,7 +26,6 @@ closed at the stop at once (stop-first, as the harness judges the fill bar).
 """
 from __future__ import annotations
 
-import functools
 import logging
 from datetime import timedelta
 
@@ -33,6 +33,7 @@ import pandas as pd
 
 from .analysis import asof as _asof
 from .data.market_session import regular_bars
+from .data.schema import Print
 from .setups import SETUPS
 from .setups.base import SetupContext, SetupDecision
 
@@ -92,7 +93,7 @@ def live_context(frame: pd.DataFrame | None, daily: pd.DataFrame | None,
                  prev_close: float | None, now, market: pd.DataFrame | None = None,
                  market_sign: int = 1, ref_frame: pd.DataFrame | None = None,
                  ref_daily: pd.DataFrame | None = None,
-                 ref_leverage: float | None = None) -> SetupContext | None:
+                 ref_leverage: float | None = None, reference_required=False) -> SetupContext | None:
     """The as-of ``SetupContext`` for ``now`` from live frames, or None when there is
     no completed regular bar today or the tape is too thin (``MIN_COVERAGE``).
     ``ref_*``: the linked underlying's live frame and daily bars, and this ticker's
@@ -109,7 +110,9 @@ def live_context(frame: pd.DataFrame | None, daily: pd.DataFrame | None,
         return None
     slots = int((session.index[-1] - session.index[-1].normalize()
                  - pd.Timedelta(hours=9, minutes=30)) / BAR) + 1
-    if len(session) < MIN_COVERAGE * slots:
+    if (len(session) < MIN_COVERAGE * slots or not session.index.is_unique
+            or not session.index.is_monotonic_increasing or session.index[0].strftime("%H:%M") != "09:30"
+            or now - session.index[-1] >= 2 * BAR):
         return None
     prior = sorted({d for d in dates if d < today})
     prev = _regular(bars[dates == prior[-1]]) if prior else None
@@ -131,9 +134,40 @@ def live_context(frame: pd.DataFrame | None, daily: pd.DataFrame | None,
         if len(rsess) and len(rdly):
             ref = {"ref_session": rsess, "ref_daily": rdly,
                    "ref_leverage": float(ref_leverage)}
+    if ref_leverage is not None:
+        market_sign = -1 if ref_leverage < 0 else 1
+    elif reference_required:
+        market_sign = 0                       # nobody knows which side of the market it is on
     return SetupContext(session, prev if prev is not None and len(prev) else None,
                         pre if len(pre) else None, prev_close, dly,
-                        market=mkt, market_sign=market_sign, **ref)
+                        market=mkt, market_sign=market_sign,
+                        reference_required=reference_required or ref_leverage is not None, **ref)
+
+
+def current_price(quote, now):
+    """The quote's price when it is fresh, else None: under 60 seconds old, or 300 for one
+    ``derived`` from bars, whose time is its bar's start. A quote that does not say when it
+    was observed is never fresh, whatever its source. The price keeps that time (``Print``)."""
+    stamp = getattr(quote, "observed_ts", None)
+    if stamp is None:
+        return None
+    elapsed = _now_et(now).timestamp() - stamp
+    if not -1 <= elapsed < (300 if getattr(quote, "source", "") == "derived" else 60):
+        return None
+    px = getattr(quote, "price", None)
+    return Print(px, stamp) if px and 0 < float(px) < float("inf") else None
+
+
+def live_fill(dec, ctx, quote, now):
+    """A historical touch is a signal. Only a fresh subsequent quote may fill it."""
+    from .setups.base import executable
+    when = _now_et(now)
+    if not dec.fired or ctx is None or not ctx.decision_at <= when < ctx.decision_at + BAR:
+        return None
+    ts = getattr(quote, "observed_ts", None)
+    if ts is not None and ts < ctx.decision_at.timestamp():
+        return None
+    return executable(dec, current_price(quote, when), when)
 
 
 def decisions(ctx: SetupContext | None, opening_range: bool = False) -> list[SetupDecision]:
@@ -188,19 +222,23 @@ REF_REFRESH_S = 30.0        # one underlying read per radar cycle, not one per c
 def reference(ticker: str, user_id: str, provider=None, clock=None) -> dict:
     """``live_context`` keywords for ``ticker``'s underlying: ``{ref_frame,
     ref_daily, ref_leverage}`` when the user's ETF links name one (an auto-detected
-    or typed-in link, ``etf_links``), else ``{}`` (the ticker is its own reference).
-    The underlying's frames are re-read at most every ``REF_REFRESH_S`` seconds."""
+    or typed-in link, ``etf_links``), ``{}`` for a verified ordinary ticker (its own
+    reference). A ticker nobody could look up yet, or a geared fund with an unknown
+    underlying, only gets ``reference_required``: the level setups stand aside instead of
+    reading the fund's own levels. The underlying's frames are re-read at most every ``REF_REFRESH_S`` seconds."""
     import time
-    if not needs_reference():
-        return {}
     try:
         from . import etf_links
         link = next((x for x in etf_links.load(user_id=user_id)
                      if x.etf == ticker.upper()), None)
     except Exception:
-        log.warning("no ETF links for %s; it is its own reference", ticker)
-        return {}
-    if link is None or link.underlying == ticker.upper():
+        log.warning("ETF links unavailable for %s", ticker)
+        return {"reference_required": True}
+    if link is None:
+        return {"reference_required": True}
+    if link.underlying == etf_links.UNKNOWN or not needs_reference():
+        return {"reference_required": True, "ref_leverage": link.leverage}
+    if not link.follows:
         return {}
     now = (clock or time.monotonic)()
     memo = _REF_MEMO.get(link.underlying)
@@ -214,29 +252,10 @@ def reference(ticker: str, user_id: str, provider=None, clock=None) -> dict:
         except Exception:
             log.warning("no frames for %s (the underlying of %s); level setups stand aside",
                         link.underlying, ticker)
-            return {}
+            return {"reference_required": True, "ref_leverage": link.leverage}
         memo = (now, frame, daily)
         _REF_MEMO[link.underlying] = memo
     return {"ref_frame": memo[1], "ref_daily": memo[2], "ref_leverage": link.leverage}
-
-
-@functools.lru_cache(maxsize=256)
-def market_sign(ticker: str) -> int:
-    """−1 for an inverse ETF (from its fund name, the harness's rule), else 1."""
-    from .setups.harness import fund_sign
-    return fund_sign(ticker)
-
-
-def prewarm_signs(tickers) -> None:
-    """Look up ``market_sign`` for several tickers at once. Each lookup is a
-    network read of the fund name (~0.7 s) that is then kept for the process, so
-    the first scan after a start pays them side by side instead of in a row."""
-    from concurrent.futures import ThreadPoolExecutor
-    todo = list(dict.fromkeys(tickers))
-    if len(todo) < 2:
-        return
-    with ThreadPoolExecutor(max_workers=min(8, len(todo))) as pool:
-        list(pool.map(market_sign, todo))
 
 
 _MARKET_MEMO: dict = {"at": 0.0, "df": None}

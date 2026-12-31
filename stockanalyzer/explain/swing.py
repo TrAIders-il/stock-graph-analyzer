@@ -110,6 +110,17 @@ class SwingPlan:
     actionable: bool = True         # False → show watch framing, not broker orders
     emerging: EmergingScore | None = None  # low-history demand read (IPOs etc.); when
     #                                        set, score/score_label come from it
+    vetoes: tuple[str, ...] = ()    # every GO gate this plan failed, by name; () = GO.
+    #                                 For reports and shadow research. No bot reads it.
+
+
+# A GO needs every gate. The hard ones say the trade is unsafe, whatever its score. The soft
+# ones say it is not good enough yet. ``algolab/shadows.py`` measures the plans that only a
+# soft one stopped; nothing trades them.
+HARD_VETOES = frozenset({
+    "not immediate", "no setup", "strong downtrend", "earnings", "crash rebound",
+    "outside the 2-sigma band", "ADX against", "MACD against", "extended"})
+SOFT_VETOES = frozenset({"countertrend tier", "R:R", "aim", "volume"})
 
 
 def is_extended(plan) -> bool:
@@ -654,7 +665,7 @@ def _swing_score(bias: Direction, setup: str | None, setup_present: bool,
     if rsi_dec is not None:
         ok = (rsi_dec <= 70 and (rsi_m1 is None or rsi_m1 <= 75)) if bull else \
              (rsi_dec >= 30 and (rsi_m1 is None or rsi_m1 >= 25))
-        detail = f"decision RSI {rsi_dec:.0f}" + (f" · 1M RSI {rsi_m1:.0f}" if rsi_m1 else "")
+        detail = f"decision RSI {rsi_dec:.0f}" + (f" · 1M RSI {rsi_m1:.0f}" if rsi_m1 is not None else "")
         checks.append(SwingCheck("RSI not at an extreme", ok, detail, 4))
 
     # No chase: a ≥5% daily move in the last 3 daily bars = post-news spike risk.
@@ -860,6 +871,7 @@ def _apply_emerging(plan: SwingPlan, all_reports, df, context: dict) -> None:
     # vetoes the entry. An extended name is never an order ticket (no GO, no
     # armed breakout), only a watch.
     if es.extended:
+        plan.vetoes = (*plan.vetoes, "extended")
         plan.actionable = False
         if plan.go or plan.light == "go":
             plan.go = False
@@ -891,7 +903,7 @@ def _detect_long_setup(report, price, df, names, atr_abs, ind_df=None) -> str | 
     sma50 = _last(ind, "sma50")
     sma200 = _last(ind, "sma200")
     ema20 = _last(ind, "ema20")
-    rsi = _last(df, "rsi") or _last(ind, "rsi") or 50.0
+    rsi = _last(df, "rsi", _last(ind, "rsi", 50.0))          # 0 is a reading, not a gap
     supports = sorted((lv.price for lv in report.levels if lv.price < price), reverse=True)
     resistances = sorted(lv.price for lv in report.levels if lv.price > price)
     s1 = supports[0] if supports else None
@@ -920,7 +932,7 @@ def _detect_long_setup(report, price, df, names, atr_abs, ind_df=None) -> str | 
 def _detect_short_setup(report, price, df, names, atr_abs, ind_df=None) -> str | None:
     ind = ind_df if ind_df is not None else df
     sma50 = _last(ind, "sma50")
-    rsi = _last(df, "rsi") or _last(ind, "rsi") or 50.0
+    rsi = _last(df, "rsi", _last(ind, "rsi", 50.0))
     resistances = sorted(lv.price for lv in report.levels if lv.price > price)
     r1 = resistances[0] if resistances else None
     downtrend = sma50 is not None and price <= sma50
@@ -1027,6 +1039,13 @@ def _build_side(report, price, df, names, fast, tuning: PaceTuning, all_reports,
           and not overext and not adverse_trend and not macd_against)
     light = "go" if go else ("forming" if (setup_present or geom.kind == "breakout_wait")
                              else "no")
+    vetoes = tuple(name for name, passed in (
+        ("not immediate", geom.kind == "immediate"), ("no setup", setup_present),
+        ("strong downtrend", not strong_downtrend), ("earnings", not earnings_block),
+        ("crash rebound", not crash_block), ("outside the 2-sigma band", not overext),
+        ("ADX against", not adverse_trend), ("MACD against", not macd_against),
+        ("countertrend tier", tier_ok), ("R:R", rr >= _MIN_RR),
+        ("aim", aim >= tuning.min_move), ("volume", vol_ok)) if not passed)
 
     # --- guidance: the one-line expert sentence ---
     d = "short" if short else "long"
@@ -1128,7 +1147,7 @@ def _build_side(report, price, df, names, fast, tuning: PaceTuning, all_reports,
         score=score, score_label=score_label, checks=checks,
         kind=geom.kind, guidance=guidance, trigger=geom.trigger,
         daily_atr_pct=round(atr_frac * 100, 1), atr_source=atr_src,
-        actionable=actionable,
+        actionable=actionable, vetoes=vetoes,
     )
 
 

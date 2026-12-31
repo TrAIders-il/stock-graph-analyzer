@@ -263,7 +263,7 @@ def test_managed_trade_repository_is_user_scoped_and_logs_stop_moves(db):
         owner.id, "AAA", 102.0, now=1_000_100.0, friday_flat=False)
 
     assert len(changed) == 1
-    assert changed[0]["stop"] == 100.02
+    assert changed[0]["stop"] == 100.1             # entry + 10 bp of drag; this row has no fee
     assert changed[0]["stop_moves"] == 1
     assert repo.list(other.id)[0]["stop"] == 98.0
     with session_scope() as session:

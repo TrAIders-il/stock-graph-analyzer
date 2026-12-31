@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import date
+from threading import Barrier, Event, Timer
 
 import pandas as pd
 import pytest
@@ -11,6 +13,8 @@ from sqlalchemy.exc import IntegrityError
 
 from scripts import archive_bars
 from stockanalyzer.auth import AuthError, AuthService
+from stockanalyzer.brokers import ledger
+from stockanalyzer.brokers.base import Fill, Position
 from stockanalyzer.db.models import Base
 from stockanalyzer.db.repositories.bar_archive import BarArchiveRepository
 from stockanalyzer.db.repositories.ohlcv import OhlcvRepository
@@ -186,7 +190,9 @@ def test_postgres_virtual_book_lifecycle_and_analytics(postgres_database):
                                snapshot={"setup": "gap_and_go_orb"}, now=1_000_000.0,
                                user_id=owner)
     vb.manage("AAA", 102.0, now=1_000_100.0, friday_flat=False, user_id=owner)
-    assert {t["id"]: t for t in vb.load(user_id=owner)}[managed["id"]]["stop"] == 100.02
+    # +1R moves the stop to where ten shares get their costs back: $5 fee + 10 x $0.10
+    # execution = $6, so $0.60 a share over the $100 entry (it was entry + $0.02).
+    assert {t["id"]: t for t in vb.load(user_id=owner)}[managed["id"]]["stop"] == 100.60
 
     ideas = vb.algorithm_correctness(user_id=owner)["totals"]
     assert ideas["n_ideas"] == 1 and ideas["n_trades"] == 2
@@ -223,7 +229,8 @@ def test_postgres_trade_query_sources(postgres_database):
     with postgres_database.connect() as conn:
         by_psql = conn.exec_driver_sql(select_sql.replace(":'uname'", "'query-owner'")).scalar_one()
     question = "SELECT ticker, strategy, setup, r, pnl_usd, hold_min FROM closed_trades"
-    expected = [("MU", "sb-mkt", "Silver bullet", 1.75, 35.0, 60)]  # net of the $5 fee
+    # 10 shares x $4 = $40, less the $5 fee and 10 x $0.10 execution: $34 = 3.4%, on 2% risk 1.7R
+    expected = [("MU", "sb-mkt", "Silver bullet", 1.7, 34.0, 60)]
     assert tq.build(by_url).execute(question).fetchall() == expected
     assert tq.build(by_psql).execute(question).fetchall() == expected
 
@@ -254,3 +261,129 @@ def test_postgres_daily_report_reads_the_book_and_is_saved(postgres_database):
     assert report["updated_at"] == now
     assert [(r["ticker"], r["setup"], r["carried"]) for r in report["closed"]] == [
         ("AAA", "pullback", True)]
+
+
+def _position(**kw):
+    return dict(id="x", ticker="ABC", trader="bot-GO", status="open", kind="immediate",
+                opened_ts=1.0, opened="2026-12-07 10:00", activated_ts=1.0, entry=100.0, stop=95.0,
+                target=110.0, init_stop=95.0, stake=1000.0, shares=10.0, horizon_days=3,
+                fee_usd=5.0, snapshot={"drag_per_share": 0.1}) | kw
+
+
+def _together(*calls):
+    """Run every call at the same moment on its own connection; a deadlock is an error."""
+    barrier = Barrier(len(calls))
+
+    def go(call):
+        barrier.wait(10)
+        return call()
+
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        return [f.result(30) for f in [pool.submit(go, c) for c in calls]]
+
+
+def test_postgres_two_clients_open_one_position(postgres_database):
+    owner = AuthService().create_user("pg-race", "correct horse battery staple").id
+    repo = TradeRepository()
+
+    def open_as(trade_id):
+        def call():
+            try:
+                return repo.insert(owner, _position(id=trade_id), reserve_since=0.0)
+            except IntegrityError:
+                return None
+        return call
+
+    for n in range(5):
+        won = _together(*(open_as(f"r{n}-{k}") for k in range(4)))
+        assert sum(w is not None for w in won) == 1
+        [row] = [p for p in repo.list(owner) if p["status"] == "open"]
+        # the exit marks and the radar's manage work on the same row while an entry tries again
+        closed, managed, again = _together(
+            lambda: repo.mark(owner, "ABC", 94.0, 2.0 + n),
+            lambda: repo.manage(owner, "ABC", 101.0, None, None, 2.0 + n),
+            open_as(f"r{n}-again"))
+        repo.mark(owner, "ABC", 94.0, 3.0 + n)
+        assert repo.list(owner)[-1]["status"] == "closed"
+        with postgres_database.begin() as connection:
+            connection.execute(text("DELETE FROM trades"))
+
+
+def test_postgres_two_marks_close_a_position_once(postgres_database):
+    owner = AuthService().create_user("pg-mark", "correct horse battery staple").id
+    repo = TradeRepository()
+    for n in range(5):
+        repo.insert(owner, _position(id=f"m{n}"))
+        won = _together(*(lambda k=k: repo.mark(owner, "ABC", 94.0 - k, 2.0) for k in range(4)))
+        assert sum(len(w) for w in won) == 1
+        assert repo.list(owner)[0]["status"] == "closed"
+
+
+def test_postgres_broker_ledger_admits_one_client_at_a_time(postgres_database):
+    """The second client waits for the first, then finds its unconfirmed order."""
+    def client(order):
+        def call():
+            try:
+                with ledger.account_lock("ibkr/paper/PG") as book:
+                    ledger.reserve(book, order)
+                    return order
+            except ValueError as exc:
+                return str(exc)
+        return call
+
+    results = _together(*(client(f"sa-{k}") for k in range(4)))
+    won = [r for r in results if r.startswith("sa-")]
+    assert len(won) == 1 and sum("unconfirmed" in r for r in results) == 3
+    with ledger.account_lock("ibkr/paper/PG") as book:
+        assert book.pending == won[0]
+        ledger.acknowledge(book, won[0])
+    # None = not reported yet. A reported 0.0 is a confirmed zero and would not be replaced.
+    fill = Fill("a", "ABC", "buy", 10, 100 / 3, None, 1.5, "one")
+    held = [Position("ABC", 10, 100 / 3)]
+    _together(*(lambda: _reconcile(fill, held) for _ in range(4)))
+    late = replace(fill, commission=0.37)
+    assert _reconcile(late, held) == [late]
+
+    # Four clients make the same correction of a known commission: it is refused as a report,
+    # and one of the four writes it.
+    with pytest.raises(ValueError, match="correction"):
+        _reconcile(replace(fill, commission=2.5), held)
+
+    def correct():
+        with ledger.account_lock("ibkr/paper/PG") as book:
+            return ledger.correct_commission(book, "one", was=0.37, commission=2.5,
+                                             positions=held, ts=2.0, note="statement")
+    assert sorted(_together(*(correct for _ in range(4)))) == [False, False, False, True]
+    assert _reconcile(late, held) == [replace(fill, commission=2.5)]    # the old report again
+    with ledger.account_lock("ibkr/paper/PG") as book:
+        assert [e["event_id"] for e in book.events()] == ["fee:one:000:0.37:2.5"]
+
+
+def _reconcile(fill, held):
+    with ledger.account_lock("ibkr/paper/PG") as book:
+        return ledger.reconcile(book, [fill], held)
+
+
+def test_postgres_the_next_worker_waits_for_the_protection_pass(postgres_database, monkeypatch):
+    """The real advisory lock: refused while the first worker may still mark, free after."""
+    from stockanalyzer import radar_worker as worker
+
+    in_pass, let_go, marked = Event(), Event(), []
+
+    def slow_pass():
+        in_pass.set()
+        assert let_go.wait(10)
+        marked.append(True)
+        return []
+
+    monkeypatch.setattr(worker, "protection_pass", slow_pass)
+    with worker.worker_lease(postgres_database) as first:
+        assert first
+        with worker.position_protection(Event(), 0.01) as thread:
+            assert in_pass.wait(10)
+            with worker.worker_lease(postgres_database) as second:
+                assert not second
+            Timer(0.3, let_go.set).start()
+        assert marked and not thread.is_alive()
+    with worker.worker_lease(postgres_database) as second:
+        assert second

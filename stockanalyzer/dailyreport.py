@@ -18,8 +18,10 @@ a percentage of the account (``day_pct``: eight $1,000 trades that made $100 are
 of the money those trades used (``traded_pct``: $100 on $8,000 is +1.25%). The account is
 never compounded, so daily percentages add up to the week's.
 
-Fees are paid per order: half of a trade's round-trip fee on the day it is bought and half
-on the day it is sold. A position still held has only paid for its buy.
+Costs are paid per order: half of a trade's round-trip fee, and half of its modeled execution
+cost (spread and slippage, ``costs.round_trip_cost``), on the day it is bought and half on the
+day it is sold. A position still held has only paid for its buy. Trades booked before the
+execution cost was recorded keep the result they were booked with; theirs is None, not zero.
 
 The long-term portfolio bots (``stockanalyzer.portfoliobots``) keep their own accounts,
 with the value of every day in them, so their part (``portfolios``) is read from there
@@ -41,7 +43,7 @@ from typing import Callable, Iterable, Iterator
 
 import pandas as pd
 
-from stockanalyzer import portfoliobots, traders, tradequality
+from stockanalyzer import costs, portfoliobots, traders, tradequality
 from stockanalyzer.bar_archive import is_trading_day, last_finished_session
 from stockanalyzer.data.market_session import Session, classify
 from stockanalyzer.db.repositories.daily_reports import DailyReportRepository
@@ -77,12 +79,15 @@ def previous_session(day: date) -> date:
 
 
 def _open_pnl(trade: dict, price: float) -> float:
-    """Of a position not sold yet: only the buy's half of the fee is paid."""
-    return (price - trade["entry"]) * trade["shares"] - _order_fee(trade)
+    """Of a position not sold yet: only the buy's half of the costs is paid."""
+    return costs.open_pnl(trade, price, orders=1).net_usd
 
 
-def _order_fee(trade: dict) -> float:
-    return (trade["fee_usd"] or 0.0) / 2
+def order_costs(trade: dict) -> tuple[float, float | None]:
+    """(fee, execution cost) of one order, in $; the latter None when never recorded."""
+    per_share = costs.drag_per_share(trade)
+    return ((trade["fee_usd"] or 0.0) / 2,
+            None if per_share is None else per_share * trade["shares"] / 2)
 
 
 def _row(trade: dict, start: float, end: float, close: float | None,
@@ -90,12 +95,15 @@ def _row(trade: dict, start: float, end: float, close: float | None,
     closed = trade["closed_ts"] is not None and trade["closed_ts"] < end
     filled = _et(trade["filled_ts"])
     until = _et(trade["closed_ts"] if closed else end - 1)
+    gross = None
     if closed:
         price, pnl, pct = trade["exit_price"], trade["pnl_usd"], trade["pnl_pct"]
+        gross = round(costs.booked_pnl(trade).gross_usd, 2)
     elif close is None:
         price = pnl = pct = None
     else:
         price = round(close, 4)
+        gross = round((close - trade["entry"]) * trade["shares"], 2)
         pnl = round(_open_pnl(trade, close), 2)
         pct = round(pnl / trade["stake"] * 100, 2) if trade["stake"] else None
     carried = trade["filled_ts"] < start
@@ -106,19 +114,24 @@ def _row(trade: dict, start: float, end: float, close: float | None,
     else:
         day_usd = round(pnl - _open_pnl(trade, prev_close), 2)
     risk = (trade["entry"] - trade["init_stop"]) * trade["shares"]
+    fee, drag = order_costs(trade)
+    paid, paid_today = (2 if closed else 1), (not carried) + closed
     return {
         "id": trade["id"], "ticker": trade["ticker"], "bot": trade["trader"],
         "category": traders.category_of(trade["trader"]), "setup": trade["setup"] or "?",
-        "idea": trade["cohort_id"] or trade["id"],
+        "idea": trade["idea_id"] or trade["id"],
         "opened": filled.strftime("%Y-%m-%d %H:%M"),
         "closed": until.strftime("%Y-%m-%d %H:%M") if closed else None,
         "days_held": (until.date() - filled.date()).days,
         "carried": carried,
         "entry": trade["entry"], "stop": trade["stop"], "target": trade["target"],
         "price": price, "stake": trade["stake"],
-        "fee_usd": _order_fee(trade) * (2 if closed else 1),        # paid so far
-        "day_fee_usd": _order_fee(trade) * ((not carried) + closed),
-        "pnl_usd": pnl, "pnl_pct": pct,
+        # paid so far, and in this period; pnl_usd = gross_usd - fee_usd - drag_usd
+        "fee_usd": fee * paid, "day_fee_usd": fee * paid_today,
+        "drag_usd": None if drag is None else round(drag * paid, 4),
+        "day_drag_usd": None if drag is None else round(drag * paid_today, 4),
+        "cost_basis": costs.cost_basis(trade),
+        "gross_usd": gross, "pnl_usd": pnl, "pnl_pct": pct,
         "prev_close": prev_close, "day_usd": day_usd,
         "day_pct_of_account": None if day_usd is None else round(day_usd / ACCOUNT_USD * 100, 3),
         "r": round(pnl / risk, 2) if pnl is not None and risk > 0 else None,
@@ -158,6 +171,9 @@ def _totals(rows: list[dict], opened: int) -> dict:
         "realized_usd": round(sum(r["pnl_usd"] for r in closed), 2),
         "realized_r": round(sum(r["r"] or 0 for r in closed), 2),
         "fees_usd": round(sum(r["day_fee_usd"] for r in rows), 2),
+        "drag_usd": round(sum(r["day_drag_usd"] or 0.0 for r in rows), 2),
+        # trades booked before their execution cost was recorded
+        "drag_unknown": sum(r["drag_usd"] is None for r in rows),
         # several bots can trade one plan: how many separate ideas were closed
         "ideas_closed": len({r["idea"] for r in closed}),
         "held": len(held), "unpriced": len(held) - len(priced),

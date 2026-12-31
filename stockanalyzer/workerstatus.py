@@ -66,6 +66,14 @@ def beat_in_background() -> bool:
     return True
 
 
+def coverage(unwatched: list[str]) -> None:
+    """Record which held symbols the last protection pass had no fresh price for."""
+    try:
+        _REPOSITORY.coverage(WORKER, sorted(set(unwatched)), _now())
+    except Exception:
+        logger.debug("worker coverage not saved", exc_info=True)
+
+
 def current() -> dict | None:
     """The worker's status row, or None when no worker has ever reported."""
     try:

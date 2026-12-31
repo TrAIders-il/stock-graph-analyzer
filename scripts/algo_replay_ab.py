@@ -10,15 +10,14 @@ forward:
                                      [--from YYYY-MM-DD] [--to YYYY-MM-DD]
                                      [--report out.md] [--json out.json] [TICKER ...]
 
-- **Bots** (Gap-and-Go ``bot-gap-fixed``/``bot-gap-mgd``, the ``rev-*`` reversal
-  variants) run through the replay simulator, ``replay_scan.scan_day``: the same
+- **Bots** (managed gap, reversals and scored variants) run through the replay simulator, ``replay_scan.scan_day``: the same
   book, fills and managed exits the replay page uses. Swing bots are left out.
 - **Setups** (every ``setups.SETUPS`` variant of that tree) run through
   ``setups.harness.run_day``, the fast path. A tree without ``setups/`` has none, so
   a new setup shows as added and a deleted one as removed.
 - ``--mode fast``: the ETF pairs (SNXX SNDQ NBIZ NBIS; NBIC is too illiquid to replay,
-  NBIS stands in). ``--mode full``: the bots' tickers plus the ETF pairs. Both cover
-  every session yfinance keeps (~60) unless ``--from``/``--to`` narrow it.
+  NBIS stands in). ``--mode full``: the bots' tickers plus the ETF pairs. By default the book runs on selected days.
+  Use --all-days for economic research. The setup harness runs every replayable day.
 - The change is this working tree (uncommitted edits included) unless ``--change``
   names a ref; the base is a temporary checkout of ``--base``.
 - History is fetched once and pickled under ``.local/replay-ab/hist/<date>``; later
@@ -62,6 +61,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import math
 import json
 import os
 import pickle
@@ -76,12 +76,14 @@ from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 
-MODES = {
-    "fast": ("SNXX", "SNDQ", "NBIZ", "NBIS"),
-    "full": ("INTC", "AMD", "NVDA", "TSLA", "PLTR", "SMCI", "MU", "SNDK",
-             "SNXX", "SNDQ", "NBIZ", "NBIS"),
-}
-MAX_DAYS = {"fast": 20, "full": 12}     # replayed ticker-days per ticker (bots)
+if __package__:
+    from . import algo_economics as economics
+else:  # the isolated worker runs by path with python -I
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import algo_economics as economics
+
+MODES = economics.MODES
+MAX_DAYS = {"fast": 20, "etf": 20, "full": 12}     # replayed ticker-days per ticker (bots)
 MARKET = "QQQ"              # market proxy loaded beside the bars (setups' ctx.market)
 GAP_PICK = 0.01             # a gap this size either way may become a Gap-and-Go day
 WIN_PCT_DROP = 5.0          # points of win % an existing bot/setup may not lose
@@ -139,6 +141,25 @@ def tree_fingerprint(tree: Path) -> str:
     return h.hexdigest()
 
 
+def packages() -> dict[str, str]:
+    """The versions a decision or a session depends on. The same code on others is another run."""
+    from importlib import metadata
+    out = {"python": ".".join(map(str, sys.version_info[:3]))}
+    for name in ("pandas", "numpy", "scipy", "exchange-calendars"):
+        try:
+            out[name] = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            out[name] = "missing"
+    return out
+
+
+def replay_scan_spread(t):
+    # force_flat uses close_position with no spread. Only Friday management
+    # explicitly subtracts a spread before the final bar's close in scan_day.
+    from stockanalyzer.manage import _SPREAD_PER_SHARE
+    return _SPREAD_PER_SHARE if t["why"] == "weekend_flat" else 0.0
+
+
 def _bots_rows(replay, replay_scan, hist, ticker, day) -> dict:
     """One replay day boiled down to the non-swing bots."""
     keep = {name for name, _ in replay.GAP_BOTS}
@@ -147,13 +168,38 @@ def _bots_rows(replay, replay_scan, hist, ticker, day) -> dict:
     setup_names = {cfg.name for m in getattr(replay, "SETUPS", {}).values() for cfg in m.VARIANTS}
     scored = {b.name for b in getattr(getattr(replay, "scored_bots", None), "BOTS", ())}
     keep |= scored
-    row = asdict(replay_scan.scan_day(hist, ticker, day))
+    # Older scan schemas dropped original stop, shares and fees. Retain the
+    # actual book rows on BOTH sides without substituting the driver's rules.
+    from unittest.mock import patch
+    scorecard = replay.scorecard
+    originals = {}
+
+    def capture(*args, **kwargs):
+        card = scorecard(*args, **kwargs)
+        for pos in card["book"]:
+            if pos.get("close_reason") != "cancelled":
+                key = pos["trader"]
+                if key in originals:
+                    raise ValueError(f"duplicate trader on one symbol-day: {key}")
+                originals[key] = pos
+        return card
+
+    with patch.object(replay, "scorecard", capture):
+        row = asdict(replay_scan.scan_day(hist, ticker, day))
+    if not row.get("complete", True):
+        raise ValueError("incomplete session")
     trades, replayed_setups = [], []
     for t in row.get("trades") or []:
         if t["trader"] in keep:
             fam = ("scored" if t["trader"] in scored else
                    "orb" if t["trader"].startswith("bot-gap") else "rev")
-            trades.append({**t, "family": fam})
+            p = originals[t["trader"]]
+            modern = (p.get("snapshot") or {}).get("execution_version") == 2
+            spread = replay_scan_spread(t) if p.get("managed") and not modern else 0.0
+            trades.append({**t, "family": fam, "stop": p.get("init_stop") or p["stop"],
+                           "target": p["target"], "stake": p["stake"], "shares": p["shares"],
+                           "fee_usd": p["fee_usd"], "managed": bool(p.get("managed")),
+                           "raw_exit": t["exit"] + spread})
         elif t["trader"] in setup_names:
             replayed_setups.append(t)             # setups the tree's replay also ran
     return {"ticker": ticker, "day": row["day"], "error": row.get("error", ""),
@@ -161,45 +207,90 @@ def _bots_rows(replay, replay_scan, hist, ticker, day) -> dict:
             "signals": [s for s in row.get("signals") or [] if s["bot"] in keep]}
 
 
-def parity(replayed: list[dict], harness: list[dict]) -> list[str]:
+def parity(replayed: list[dict], harness: list[dict], unfilled=()) -> list[str]:
     """Replay-book setup trades vs the harness's for one day: same variants, entry
-    clock, entry price and gross R (to 0.01), or a line saying what differs."""
+    clock, entry price and gross R (to 0.01), or a line saying what differs. A signal in
+    ``unfilled`` (``_setup_trades``) is no trade on either side; the report names it."""
+    replayed = [t for t in replayed if f"{t['in']} {t['trader']}" not in unfilled]
+
     def key(t):
         return (t["trader"], t["in"], round(float(t["entry"]), 2))
-    a = {key(t): t["r"] for t in replayed}
+    a = {key(t): t.get("gross_r", t["r"]) for t in replayed}
     b = {key(t): t["gross_r"] for t in harness}
     out = [f"replay only {k}" for k in a.keys() - b.keys()]
     out += [f"harness only {k}" for k in b.keys() - a.keys()]
     out += [f"R differs {k}: replay {a[k]} vs harness {b[k]}" for k in a.keys() & b.keys()
-            if a[k] is not None and abs(a[k] - b[k]) > 0.011]
+            if a[k] is None or b[k] is None or abs(a[k] - b[k]) > 0.011]
+    by_key = {key(t): t for t in harness}
+    for row in replayed:
+        other = by_key.get(key(row))
+        if not other or "gross_r" not in row:
+            continue
+        if (row["out"] != other["held_until"] or
+                any(abs(row[f] - other[f]) > 1e-6 for f in ("entry", "stop", "target", "shares", "fee_usd")) or
+                abs(row["exit"] - other["raw_exit"]) > 1e-5 or
+                abs(row["r"] - other["r"]) > .001):
+            out.append(f"execution differs {key(row)}")
+    if len(a) != len(replayed) or len(b) != len(harness):
+        out.append("duplicate setup trade")
     return out
 
 
-def _setup_trades(tree_setups, hist, i, ticker, timeframe) -> list[dict]:
-    """Every setup variant of this tree on day ``i``, through the harness."""
+def lists_later(tree_setups) -> bool:
+    """Can this tree's harness name the entries after a bot's first one of the day?"""
+    import inspect
+    return tree_setups is None or "every" in inspect.signature(tree_setups[1].run_day).parameters
+
+
+def _setup_trades(tree_setups, hist, i, ticker, timeframe, live=(), unfilled=None) -> list[dict]:
+    """Every setup variant of this tree on day ``i``, through the harness; for the ``live``
+    ones also the entries after the first (``later``), where the tree can list them.
+
+    A signal on the session's last bar has no later price to fill at, so it is no trade. An
+    older harness booked it at that bar's close and never closed it: those go to ``unfilled``."""
     if tree_setups is None:
         return []
     setups, harness = tree_setups
+    more = {"every": frozenset(live)} if lists_later(tree_setups) else {}
     variants = [(m, cfg) for m in setups.SETUPS.values() for cfg in m.VARIANTS]
-    hh = {"i5": hist["i5"], "daily": hist["daily"][timeframe.Y1], "days": hist["days"],
-          "market_i5": hist.get("market_i5"), "market_sign": hist.get("market_sign", 1)}
+    hh = {"i5": hist["i5"], "daily": hist["daily"].get("2Y", hist["daily"][timeframe.Y1]), "days": hist["days"],
+          "ref": hist.get("ref"), "market_i5": hist.get("market_i5"), "market_sign": hist.get("market_sign", 1)}
     out = []
-    for t in harness.run_day(hh, i, variants, ticker=ticker):
+    last = harness.regular_bars(harness.asof.day_bars(hh["i5"], hh["days"][i])).index
+    for t in harness.run_day(hh, i, variants, ticker=ticker, **more):
+        if t["status"] == "open":
+            if unfilled is None or not len(last) or t["t"] != f"{last[-1]:%H:%M}":
+                raise ValueError(f"unresolved setup {t['variant']} at {t['t']}")
+            unfilled.append(f"{t['t']} {t['variant']}")
+            continue
+        stake = harness.costs.STAKE_USD
+        if "raw_exit" in t:
+            raw_exit = t["raw_exit"]
+        elif t["status"] == "eod":
+            sess = harness.regular_bars(harness.asof.day_bars(hh["i5"], hh["days"][i]))
+            raw_exit = float(sess.close.iloc[-1])
+        elif t["status"] == "target":
+            raw_exit = float(t["target"])
+        else:
+            raw_exit = t["entry"] + t["gross_r"] * (t["entry"] - t["stop"])
         out.append({"trader": t["variant"], "setup": t["setup"], "family": "setups",
+                    "later": bool(t.get("later")),
                     "in": t["t"], "out": None, "entry": t["entry"], "exit": None,
-                    # exit clock, for the linked-ticker step only: kept out of the trade
-                    # key so a tree whose harness has no exit_t still compares equal
                     "held_until": t.get("exit_t"),
                     "why": t["status"], "r": round(t["net_r"], 3),
                     "gross_r": round(t["gross_r"], 3),
-                    # report-only fields (not in the trade key): the cost basis
-                    "stop": t.get("stop"), "managed": False})
+                    "stop": t["stop"], "target": t["target"], "raw_exit": raw_exit,
+                    "managed": bool(getattr(setups.SETUPS[t["setup"]], "MANAGED", False)),
+                    "stake": stake, "shares": round(stake / t["entry"], 4),
+                    "fee_usd": getattr(harness.costs, "round_trip_fee",
+                                       lambda qty: harness.costs.ACCOUNT_FEE)(round(stake / t["entry"], 4))})
     return out
 
 
 def worker(tree: Path, hist_dir: Path, out: Path, start: str | None, end: str | None,
            ticker: str, load_only: bool, cache_dir: Path | None = None,
-           max_days: int | None = None) -> None:
+           max_days: int | None = None, manifest_file: Path | None = None,
+           side: str = "change") -> None:
     sys.path.insert(0, str(tree.resolve()))
     import pandas as pd
     from stockanalyzer import replay, replay_scan
@@ -208,42 +299,47 @@ def worker(tree: Path, hist_dir: Path, out: Path, start: str | None, end: str | 
         from stockanalyzer import setups
         from stockanalyzer.setups import harness
         tree_setups = (setups, harness)
-    except ImportError:                           # a tree from before setups/ existed
+    except ImportError:
+        if (tree / "stockanalyzer" / "setups").exists():
+            raise
         tree_setups = None
 
     pk = hist_dir / f"{ticker}.pkl"
     t0 = time.time()
-    if pk.exists():
-        raw = pk.read_bytes()
-        hist = pickle.loads(raw)
-    else:
-        hist = replay.load_history(ticker)
-        raw = pickle.dumps(hist)
-        pk.write_bytes(raw)
-    # Market context for setups that read it (QQQ, from the same fetch folder) and the
-    # instrument's side of it. An older tree's code just ignores both keys.
-    mk = hist_dir / f"{MARKET}.pkl"
-    if mk.exists() and ticker != MARKET:
-        hist["market_i5"] = pickle.loads(mk.read_bytes())["i5"]
-    names_file = hist_dir / "fund-names.json"
-    if names_file.exists():
-        names = json.loads(names_file.read_text(encoding="utf-8")).get(ticker) or []
-        words = {"short", "inverse", "bear"}
-        hist["market_sign"] = -1 if any(
-            words & set(str(n).lower().replace("-", " ").split()) for n in names) else 1
     picks_file = hist_dir / f"{ticker}.picks-{max_days}-{start}-{end}.json"
     if load_only:
+        hist = pickle.loads(pk.read_bytes()) if pk.exists() else None
+        if hist is None or replay.LONG not in hist["daily"]:      # saved before the longer charts
+            hist = replay.load_history(ticker)
+            pk.write_bytes(pickle.dumps(hist))
         if max_days:                              # chosen once, read by both trees
             picks_file.write_text(json.dumps(pick_days(hist, max_days, start, end)),
                                   encoding="utf-8")
         return
-    picked = ({p["day"] for p in json.loads(picks_file.read_text(encoding="utf-8"))}
-              if max_days else None)
+    # Both trees replay exactly what the driver froze, and check that they do.
+    manifest = read_manifest(manifest_file)
+
+    def frozen(t):
+        return pickle.loads(frozen_bars(hist_dir, t, manifest))
+    record = manifest["links"][ticker]
+    hist = with_context(frozen(ticker), ticker, manifest, frozen)
+    link = record["link"]
+    exposure = f"{link['leverage']:+g}x {link['underlying']}" if link else record["kind"]
+    expected = usable_days(manifest, ticker)
+    picked = set(manifest["picked"][ticker]) if manifest.get("picked") else None
+    live = set(manifest["strategies"][side])
 
     cache_file, cached = None, {}
     if cache_dir is not None:
-        key = (f"{tree_fingerprint(tree)[:16]}-{ticker}-"
-               f"{hashlib.sha256(raw).hexdigest()[:12]}.json")
+        symbols = {ticker, manifest["market"]} | ({link["underlying"]} if link else set())
+        fingerprint = hashlib.sha256(json.dumps(
+            # Only the baseline may drop a legacy unfillable final-bar order.
+            # Never reuse its exception when that tree is the candidate.
+            [side, record, sorted(live), {t: manifest["data"][t] for t in sorted(symbols)}, packages()],
+            sort_keys=True).encode())
+        for dep in (Path(__file__), Path(economics.__file__)):
+            fingerprint.update(hashlib.sha256(dep.read_bytes()).digest())
+        key = f"{tree_fingerprint(tree)[:16]}-{ticker}-{fingerprint.hexdigest()[:16]}.json"
         cache_file = cache_dir / key
         if cache_file.exists():
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
@@ -251,18 +347,20 @@ def worker(tree: Path, hist_dir: Path, out: Path, start: str | None, end: str | 
     lo = pd.Timestamp(start) if start else None
     hi = pd.Timestamp(end) if end else None
     days = list(hist["days"])
-    replayable = set(replay.replayable_days(hist))
+    # A cached row is reused only for a session this manifest calls usable.
+    replayable = set(replay.replayable_days(hist)) & {pd.Timestamp(d) for d in expected}
     rows, hits = [], 0
     for i, d in enumerate(days):
         if (lo is not None and d < lo) or (hi is not None and d > hi) or d not in replayable:
             continue
         k = f"{d:%Y-%m-%d}"
         replay_it = picked is None or k in picked
-        if k in cached and (cached[k].get("replayed") or not replay_it):
+        if (k in cached and not cached[k].get("error")
+                and (cached[k].get("replayed") or not replay_it)):
             row = cached[k]
             if not replay_it:                     # keep only what this run covers
                 row = {**row, "trades": [t for t in row["trades"] if t["family"] == "setups"],
-                       "signals": [], "replayed": False}
+                       "signals": [], "replayed": False, "parity": []}
             rows.append(row)
             hits += 1
             continue
@@ -270,11 +368,23 @@ def worker(tree: Path, hist_dir: Path, out: Path, start: str | None, end: str | 
             row = (_bots_rows(replay, replay_scan, hist, ticker, d) if replay_it else
                    {"ticker": ticker, "day": k, "error": "", "trades": [], "signals": []})
             row["replayed"] = replay_it
-            setups_today = _setup_trades(tree_setups, hist, i, ticker, Timeframe)
+            row["unfilled"] = []
+            found = _setup_trades(tree_setups, hist, i, ticker, Timeframe, live,
+                                  row["unfilled"] if side == "base" else None)
+            setups_today = [t for t in found or [] if not t["later"]]
+            row["later"] = None if found is None else [t for t in found if t["later"]]
             if replay_it and "setups" in replay.BOT_KEYS:
-                row["parity"] = parity(row.pop("replayed_setups", []), setups_today)
+                row["parity"] = parity(row.pop("replayed_setups", []), setups_today, row["unfilled"])
             row.pop("replayed_setups", None)
             row["trades"] += setups_today
+            from stockanalyzer import traders
+            parents = getattr(traders, "BASED_ON", {})
+            for trade in row["trades"] + (row["later"] or []):
+                trade["parent"] = parents.get(trade["trader"])
+                trade["exposure"] = exposure
+                trade["native_r"] = trade["r"]
+                trade["fee_usd"] = economics.commission(trade["shares"])
+                trade.update(economics.price_trade(trade, economics))
         except Exception as exc:                  # one bad day must not sink the run
             row = {"ticker": ticker, "day": k, "trades": [], "signals": [],
                    "error": f"{type(exc).__name__}: {exc}"}
@@ -283,27 +393,287 @@ def worker(tree: Path, hist_dir: Path, out: Path, start: str | None, end: str | 
     if cache_file is not None:
         cache_dir.mkdir(parents=True, exist_ok=True)
         cache_file.write_text(json.dumps(cached, default=str), encoding="utf-8")
+    if [r["day"] for r in rows] != expected:
+        raise ValueError("output differs from the frozen session manifest")
     out.write_text(json.dumps({"rows": rows, "seconds": round(time.time() - t0, 1),
+                               "lists_later": lists_later(tree_setups),
                                "cache_hits": hits}, default=str), encoding="utf-8")
 
 
 def fetch_fund_names(tickers: list[str], hist_dir: Path) -> dict:
-    """{ticker: [fund names]} from yfinance, cached beside the bars: data, like the
-    bars, that both trees read the same way. A stock or a failed lookup is []."""
+    """Cache confirmed instrument types and names alongside the bars."""
     path = hist_dir / "fund-names.json"
     names = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if any(not isinstance(x, dict) for x in names.values()):
+        names = {}  # old empty arrays could be failed lookups
     missing = [t for t in tickers if t not in names]
     if missing:
         import yfinance as yf
+        from stockanalyzer.etf_links import fund_names
         for t in missing:
             try:
                 info = yf.Ticker(t).info or {}
-                names[t] = ([n for n in (info.get("longName"), info.get("shortName")) if n]
-                            if str(info.get("quoteType", "")).upper() == "ETF" else [])
-            except Exception:
-                names[t] = []
+                kind, labels = fund_names(info)
+                if not kind or (not labels and str(info.get("quoteType")).upper() != "EQUITY"):
+                    raise ValueError(f"unclassified instrument {t}")
+                names[t] = {"kind": kind, "names": labels}
+            except Exception as exc:
+                raise ValueError(f"fund metadata unavailable for {t}") from exc
         path.write_text(json.dumps(names, indent=1), encoding="utf-8")
     return names
+
+
+def freeze_links(tickers, hist, owner=None):
+    """One mapping for the instrument, signal reference and account checks. Only a link the
+    owner typed in overrides the fund's name; an unresolved fund stops the run."""
+    from stockanalyzer import etf_links
+    import re
+    overrides = ({link.etf: link for link in etf_links.load(user_id=owner) if link.source == "user"}
+                 if owner else {})
+    names = fetch_fund_names([t for t in tickers if t not in overrides], hist)
+    result = {}
+    for t in tickers:
+        record = names.get(t) if t not in overrides else {"kind": "ETF", "names": []}
+        if not record or record.get("kind") not in ("ETF", "EQUITY"):
+            raise ValueError(f"unclassified instrument {t}")
+        link = overrides.get(t) or etf_links.classify(t, record["names"])
+        if link.underlying == etf_links.UNKNOWN or (record["kind"] == "ETF" and not record["names"]
+                                                    and not link.follows):
+            raise ValueError(f"unresolved leveraged fund {t}")
+        if not link.follows:
+            link = None
+        elif not link.leverage or not math.isfinite(link.leverage) or not re.fullmatch(
+                r"[A-Z0-9.\-]+", link.underlying):
+            raise ValueError(f"invalid reference for {t}")
+        result[t] = {**record, "link": asdict(link) if link else None}
+    return result
+
+
+# --------------------------------------------------------------------------- #
+# The manifest: everything a comparison depends on, frozen before any outcome.
+# --------------------------------------------------------------------------- #
+def manifest_id(manifest: dict) -> str:
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def write_manifest(manifest: dict, folder: Path) -> Path:
+    """Save it under its own hash. Two runs at once never share a file unless it is the same."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"manifest-{manifest_id(manifest)}.json"
+    if not path.exists():
+        path.write_text(json.dumps(manifest, sort_keys=True, default=str, indent=1), encoding="utf-8")
+    return path
+
+
+def read_manifest(path: Path) -> dict:
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if path.stem != f"manifest-{manifest_id(manifest)}":
+        raise ValueError("the comparison's manifest was changed after it was frozen")
+    return manifest
+
+
+def frozen_bars(hist_dir: Path, ticker: str, manifest: dict) -> bytes:
+    """The ticker's history, if it is still the one the manifest was made from."""
+    raw = (hist_dir / f"{ticker}.pkl").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != manifest["data"].get(ticker):
+        raise ValueError(f"the bars of {ticker} changed after the manifest was frozen")
+    return raw
+
+
+def with_context(hist: dict, ticker: str, manifest: dict, load) -> dict:
+    """``hist`` with the market and the underlying from the same frozen fetch.
+    ``load(ticker)`` gives another history of it."""
+    from stockanalyzer.data.schema import Timeframe
+    out = {**hist, "market_i5": load(manifest["market"])["i5"]}
+    link = manifest["links"][ticker]["link"]
+    if link:
+        source = load(link["underlying"])
+        out["market_sign"] = -1 if link["leverage"] < 0 else 1
+        out["ref"] = dict(ticker=link["underlying"], leverage=link["leverage"], i5=source["i5"],
+                          daily=source["daily"].get("2Y", source["daily"][Timeframe.Y1]),
+                          sector=source.get("sector"))
+    return out
+
+
+def freeze_inputs(manifest: dict, hist_dir: Path, start: str, end: str) -> None:
+    """Add the data hashes, the expected sessions and every unusable bar to ``manifest``."""
+    from stockanalyzer.data import schedule
+    links = manifest["links"]
+    symbols = {*links, manifest["market"], *(x["link"]["underlying"] for x in links.values() if x["link"])}
+    manifest["data"] = {t: hashlib.sha256((hist_dir / f"{t}.pkl").read_bytes()).hexdigest()
+                        for t in sorted(symbols)}
+
+    def load(t):
+        return pickle.loads(frozen_bars(hist_dir, t, manifest))
+    manifest["inputs"], sessions = {}, set()
+    for t in links:
+        expected, problems = schedule.inspect_window(with_context(load(t), t, manifest, load), start, end)
+        manifest["inputs"][t] = problems
+        sessions.add(tuple(str(d.date()) for d in expected))
+    (days,) = sessions
+    manifest["sessions"] = list(days)
+
+
+def usable_days(manifest: dict, ticker: str) -> list[str]:
+    """The sessions both sides replay for this ticker. A session with a missing, untraded or
+    impossible bar in the instrument or a reference input is left out of both, decided from
+    the bars alone before any trade is known, and counted in the report."""
+    bad = {p["day"] for p in manifest["inputs"][ticker]}
+    return [d for d in manifest["sessions"] if d not in bad]
+
+
+def input_problems(manifest: dict) -> list[str]:
+    """One line per ticker with unusable sessions, by kind of problem."""
+    out = []
+    for ticker, found in manifest["inputs"].items():
+        kinds = defaultdict(list)
+        for p in found:
+            kinds[f"{p['frame']} {p['kind']}"].append(f"{p['day']} ({p['bars']})")
+        if kinds:
+            out.append(f"{ticker}: {len(usable_days(manifest, ticker))} of {len(manifest['sessions'])} "
+                       "sessions used. " + "; ".join(f"{k} on {', '.join(v)}" for k, v in kinds.items()))
+    return out
+
+
+def live_roster(tree: Path) -> list[str]:
+    """The bots this tree trades live, in the order its code lists them. Research variants
+    and candidates are not in it."""
+    sys.path.insert(0, str(tree.resolve()))
+    from stockanalyzer import replay
+    names = [name for name, _ in replay.GAP_BOTS]
+    names += [cfg.name for cfg in replay.reversal.REVERSAL_VARIANTS]
+    try:
+        from stockanalyzer import setup_bots
+        names += setup_bots.bot_names()
+    except ImportError:
+        pass
+    names += [b.name for b in getattr(getattr(replay, "scored_bots", None), "BOTS", ())]
+    return list(dict.fromkeys(names))
+
+
+def _epoch(day: str, clock: str) -> float:
+    import pandas as pd
+    return pd.Timestamp(f"{day} {clock}", tz="America/New_York").timestamp()
+
+
+# Live, these act on the bar still forming; the replay only knows finished bars. Their
+# replayed trades are not the app's (docs/replay-parity.md).
+FORMING_BAR_BOTS = economics.FORMING_BAR_BOTS
+
+
+def router_screen(rows, strategies):
+    """Isolated first signals under the router defaults, without claiming broker fills."""
+    from stockanalyzer.brokers.base import round_price
+    from stockanalyzer.brokers.config import RouterSettings
+    from stockanalyzer.brokers.router import plan_qty
+    limits, costs = RouterSettings(), _costs()
+    totals, eligible = Counter(), Counter()
+    for row in rows:
+        for t in row["trades"]:
+            if t["trader"] not in strategies or t.get("later"):
+                continue
+            totals["candidates"] += 1
+            entry, stop, target = (round_price(t[k]) for k in ("entry", "stop", "target"))
+            qty = plan_qty(t.get("stake", limits.max_order_usd), entry, limits.max_order_usd)
+            if qty < 1:
+                totals["no_share"] += 1
+                continue
+            check = costs.entry_check(entry, stop, target, qty * entry)
+            if not check.ok:
+                totals["geometry_or_cost"] += 1
+            elif check.net_risk + qty * stop * limits.gap_stress > limits.daily_loss_limit_usd:
+                totals["risk"] += 1
+            else:
+                eligible[t["trader"]] += 1
+    return {"cap": limits.max_order_usd, "budget": limits.daily_loss_limit_usd,
+            "gap_stress": limits.gap_stress, "by_bot": dict(eligible),
+            "eligible": sum(eligible.values()), **{k: totals[k] for k in
+            ("candidates", "no_share", "geometry_or_cost", "risk")}}
+
+
+def account_views(rows, links, cash, monthly_data=None, strategies=(), later=False) -> dict:
+    """The account with every live bot, and ``finished_bars``: only those the replay trades
+    like the app does."""
+    rows = list(rows)
+    view = shared_account(rows, links, cash, monthly_data, strategies, later)
+    sure = [s for s in strategies if not s.startswith(FORMING_BAR_BOTS)]
+    return {**view, "finished_bars": shared_account(rows, links, cash, monthly_data, sure, later),
+            "router_screen": router_screen(rows, sure)}
+
+
+def render_account(account: dict, manifest: str, replayed: int, days: int) -> str:
+    out = ["## Shared simulated account", "",
+           f"Live bots only, whole shares, settled cash. Frozen before any outcome in `{manifest}`.", "",
+           "Read **finished-bar bots** first. The gap and reversal bots act on an unfinished bar when "
+           "live, so what they earn here is not what the app would have earned (`docs/replay-parity.md`)."]
+    if replayed < days:
+        out += ["", f"**All live bots is not a result yet:** the gap and reversal bots were replayed on {replayed} "
+                f"of {days} ticker-days, chosen for their large moves. Use `--all-days`."]
+    out += ["", "| Side | Bots | Net $ | Closing drawdown $ | Fills | Refused | Why | Too small | Later signals taken "
+            "| Next signal unknown |", "|---|---|---:|---:|---:|---:|---|---:|---:|---:|"]
+    for side, whole in account.items():
+        for name, v in (("finished-bar bots", whole["finished_bars"]), ("all live bots", whole)):
+            why = ", ".join(f"{k} {n}" for k, n in sorted(v["reasons"].items())) or "none"
+            out.append(f"| {side} | {name} | {v['net_usd']:+.2f} | {v['drawdown']:.2f} | {v['accepted']} | {v['refused']} "
+                       f"| {why} | {v['too_small']} | {v['later_taken']} | {v['later_unknown']} |")
+        if whole["data_cost_usd"] is not None:
+            out.append(f"| {side} | all, after data subscription | {whole['net_after_data_usd']:+.2f} | | | | | | | |")
+    out += ["", "The simulated account uses each bot's stake. The following separate check applies the "
+            "router defaults to first signals from finished-bar bots, each with a fresh loss budget. "
+            "It excludes cash competition, earlier losses and order execution.", ""]
+    for side, whole in account.items():
+        if screen := whole.get("router_screen"):
+            out.append(f"- {side} at ${screen['cap']:g} per order and ${screen['budget']:g} loss budget, "
+                       f"{screen['eligible']} of {screen['candidates']} eligible. "
+                       f"No share {screen['no_share']}, geometry or costs {screen['geometry_or_cost']}, "
+                       f"risk {screen['risk']}.")
+    cash = {f"${v['cash']:,.0f}" for v in account.values()}
+    return "\n".join([*out, "", f"Starting cash {', '.join(sorted(cash))}. Too small: under one share, or not "
+                      "worth the fee."]) + "\n"
+
+
+def shared_account(rows, links, cash, monthly_data=None, strategies=None, later=False):
+    """What ONE cash account would have made of the live bots' orders (``economics.allocate``):
+    whole shares, settled cash, one position per symbol and underlying. ``strategies``: the
+    frozen list; its order is the last tie-break. ``later``: a bot refused by the account may
+    take its next signal of that day."""
+    from stockanalyzer.data.schedule import settles
+    from stockanalyzer.etf_links import related_held
+    costs, rank = _costs(), {name: n for n, name in enumerate(strategies or ())}
+    orders, too_small = [], 0
+    for row in rows:
+        for t in row["trades"] + (row.get("later") or [] if later else []):
+            if strategies is not None and t["trader"] not in rank:
+                continue
+            end = t["out"] or t.get("held_until")
+            if not end or not t.get("in") or t["in"] > end:
+                raise ValueError("missing or invalid order timing")
+            sized = economics.whole_shares({**t, "stake": t.get("stake") or t["shares"] * t["entry"]}, costs)
+            if sized is None:
+                too_small += not t.get("later")
+                continue
+            orders.append({**sized, "ticker": row["ticker"], "day": row["day"], "rank": rank.get(t["trader"], 0),
+                           "in_ts": _epoch(row["day"], t["in"]), "out_ts": _epoch(row["day"], end)})
+    economics.allocate(orders, links, cash, related_held, settles)
+    accepted = [t for t in orders if not t["refused"]]
+    refused = [t for t in orders if t["refused"] and not t.get("later")]
+    days = {row["day"]: 0.0 for row in rows}
+    for t in accepted:
+        days[t["day"]] += t["net_usd"]
+    equity = peak = drawdown = 0.0
+    for day in sorted(days):
+        equity += days[day]
+        peak = max(peak, equity)
+        drawdown = max(drawdown, peak - equity)
+    months = sorted({day[:7] for day in days})
+    data_cost = None if monthly_data is None else len(months) * monthly_data
+    return {"cash": cash, "net_usd": equity, "drawdown": drawdown, "by_day": days,
+            "data_cost_usd": data_cost, "net_after_data_usd": None if data_cost is None else equity - data_cost,
+            "accepted": len(accepted), "refused": len(refused), "too_small": too_small,
+            "reasons": dict(Counter(t["refused"].split(" with ")[0].split(" holds ")[0] for t in refused)),
+            "later_taken": sum(bool(t.get("later")) for t in accepted),
+            # Only a setup lists its later signals, so for these the next chance is unknown.
+            "later_unknown": sum(not later or t.get("family") != "setups" for t in refused)}
 
 
 def portfolio_worker(tree: Path, rows_file: Path, names_file: Path, out: Path) -> None:
@@ -314,15 +684,14 @@ def portfolio_worker(tree: Path, rows_file: Path, names_file: Path, out: Path) -
     ``blocked_trades`` refuses those trades here; an older tree passes rows through."""
     sys.path.insert(0, str(tree.resolve()))
     rows = json.loads(rows_file.read_text(encoding="utf-8"))
-    names = json.loads(names_file.read_text(encoding="utf-8"))
+    names = read_manifest(names_file)["links"]
     try:
         from stockanalyzer import etf_links
         rule = etf_links.blocked_trades
     except (ImportError, AttributeError):
         out.write_text(json.dumps({"rows": rows, "applied": False}), encoding="utf-8")
         return
-    links = [lk for lk in (etf_links.detect(t, lambda _t, t=t: names.get(t)) for t in names)
-             if lk]
+    links = [etf_links.EtfLink(**v["link"]) for v in names.values() if v["link"]]
     by_day = defaultdict(list)
     for r in rows:
         for t in r.get("trades") or []:
@@ -345,7 +714,9 @@ def portfolio_worker(tree: Path, rows_file: Path, names_file: Path, out: Path) -
 # Comparison.
 # --------------------------------------------------------------------------- #
 def _tkey(t: dict) -> tuple:
-    return (t["trader"], t["setup"], t["in"], t["out"], t["entry"], t["exit"], t["r"])
+    return (t["trader"], t["setup"], t["in"], t["out"], t["entry"], t["exit"], t["r"],
+            *(t.get(k) for k in ("stop", "target", "stake", "shares", "fee_usd",
+                                 "raw_exit", "held_until", "managed", "net_usd", "why", "exposure")))
 
 
 def _costs():
@@ -359,38 +730,35 @@ def _costs():
 
 
 def trade_basis(t: dict) -> tuple[float | None, float | None]:
-    """(R after the common cost model, gross % move) for one trade row, or Nones.
-
-    Bots' replay R is gross, except managed exits, which already paid the flat
-    $0.02/share; setups carry ``gross_r``. Both are put on ``costs.cost_r``. The stop
-    comes from the row; a row from a tree that doesn't report it falls back to the
-    risk implied by its exit and R (bots only)."""
-    costs = _costs()
+    """R after the fee and the drag, and the gross price change in %. A NORMALIZED basis:
+    both trees are priced with this repository's costs, whatever they booked themselves.
+    Legacy rows without stops are uncostable."""
     entry, stop = t.get("entry"), t.get("stop")
-    if (stop is None or not entry) and t.get("family") != "setups":
-        r, x = t.get("r"), t.get("exit")
-        if r and x is not None and entry:
-            stop = float(entry) - (float(x) - float(entry)) / float(r)
-    c = costs.cost_r(entry, stop)
-    if c is None:
+    if "net_usd" in t:
+        return t["r"], (t["raw_exit"] / entry - 1) * 100
+    if stop is None or not entry:
         return None, None
     risk = float(entry) - float(stop)
+    if risk <= 0:
+        return None, None
     if t.get("family") == "setups":
         gross = t.get("gross_r")
     else:
-        # rows from a tree that doesn't report the flag: bot-gap-mgd is the managed bot
-        managed = t.get("managed", t.get("trader") == "bot-gap-mgd")
-        gross = (t.get("r") or 0.0) + (costs.PER_SHARE / risk if managed else 0.0)
+        # A legacy exit may be spread-adjusted. Never infer a cost rebate.
+        gross = t.get("r")
     if gross is None:
         return None, None
-    return float(gross) - c, float(gross) * risk / float(entry) * 100
+    costs = _costs()
+    net = costs.net_r(float(entry), float(stop), float(gross), t.get("stake") or costs.STAKE_USD)
+    return net, float(gross) * risk / float(entry) * 100
 
 
 def per_bot(rows: dict) -> dict:
     """{bot or setup variant: n, wins, r, days, win_pct, avg_r, family, plus the
-    common cost basis (r_cost, n_cost) and the account view (gross_pcts)}."""
+    common cost basis (r_cost, n_cost) and the account view (gross_pcts, drag_pcts)}."""
+    costs = _costs()
     c = defaultdict(lambda: {"n": 0, "r": 0.0, "wins": 0, "days": set(), "family": "",
-                             "r_cost": 0.0, "n_cost": 0, "gross_pcts": []})
+                             "r_cost": 0.0, "n_cost": 0, "gross_pcts": [], "drag_pcts": [], "prices": []})
     for (tk, day), r in rows.items():
         for t in r.get("trades") or []:
             b = c[t["trader"]]
@@ -403,7 +771,9 @@ def per_bot(rows: dict) -> dict:
             if rc is not None:
                 b["r_cost"] += rc
                 b["n_cost"] += 1
+                b["prices"].append(t["entry"])
                 b["gross_pcts"].append(gp)
+                b["drag_pcts"].append(costs.drag_pct(t["entry"]))
     out = {}
     for bot, b in c.items():
         out[bot] = {"n": b["n"], "wins": b["wins"], "r": round(b["r"], 2),
@@ -411,7 +781,9 @@ def per_bot(rows: dict) -> dict:
                     "win_pct": round(b["wins"] / b["n"] * 100, 1) if b["n"] else None,
                     "avg_r": round(b["r"] / b["n"], 3) if b["n"] else None,
                     "r_cost": round(b["r_cost"], 2), "n_cost": b["n_cost"],
-                    "gross_pcts": [round(x, 4) for x in b["gross_pcts"]]}
+                    "prices": b["prices"],
+                    "gross_pcts": b["gross_pcts"],
+                    "drag_pcts": [round(x, 4) for x in b["drag_pcts"]]}
     return out
 
 
@@ -420,9 +792,15 @@ def compare(base: dict, change: dict, raw_change: dict | None = None) -> dict:
     ``raw_change``: the change side before it (every entry), for the paired test;
     defaults to ``change``. Trades may carry ``shock`` (see ``mark_shocks``)."""
     diff_days, signal_only, errors = [], [], []
+    if not base or not change:
+        errors.append(("coverage", "available" if base else "empty", "available" if change else "empty"))
     changed_bots: set[str] = set()
     for k in sorted(set(base) | set(change)):
         a, b = base.get(k, {}), change.get(k, {})
+        if k not in base or k not in change or a.get("replayed") != b.get("replayed"):
+            errors.append((k, "unequal coverage", "unequal coverage"))
+        if a.get("parity") or b.get("parity"):
+            errors.append((k, a.get("parity"), b.get("parity")))
         if a.get("error") or b.get("error"):
             errors.append((k, a.get("error"), b.get("error")))
         ta = Counter(_tkey(t) for t in a.get("trades") or [])
@@ -434,8 +812,7 @@ def compare(base: dict, change: dict, raw_change: dict | None = None) -> dict:
                               "r": (round(sum(t["r"] or 0 for t in a.get("trades") or []), 2),
                                     round(sum(t["r"] or 0 for t in b.get("trades") or []), 2)),
                               "base_only": only_a, "change_only": only_b})
-        elif ([(s["t"], s["bot"]) for s in a.get("signals") or []]
-              != [(s["t"], s["bot"]) for s in b.get("signals") or []]):
+        elif (a.get("signals") or []) != (b.get("signals") or []):
             signal_only.append({"key": k})
     pa, pb = per_bot(base), per_bot(change)
     existing = set(pa)
@@ -446,7 +823,9 @@ def compare(base: dict, change: dict, raw_change: dict | None = None) -> dict:
                   "r": round(sum(p[b]["r"] for b in existing if b in p), 2)}
                  for p in (pa, pb))
     regs, noise = regressions(pa, pb, changed_bots, book, base, change)
-    return {"days": len(set(base) | set(change)), "keys": sorted(set(base) | set(change)),
+    return {"economics": economics.evidence(base, change),
+            "exposures": economics.evidence(base, change, by_exposure=True),
+            "days": len(set(base) | set(change)), "keys": sorted(set(base) | set(change)),
             "diff_days": diff_days,
             "signal_only": signal_only, "errors": errors, "changed_bots": sorted(changed_bots),
             "bots": (pa, pb), "book": book, "regressions": regs, "noise": noise,
@@ -620,7 +999,7 @@ def regressions(base: dict, change: dict, changed_bots: set[str], book: tuple,
             survives = wa is not None and wb is not None and wb < wa - WIN_PCT_DROP
         (regs if survives else noise).append(
             f"{line} ({_noise_note(nc)}" + ("" if survives else
-                                           ": noise-driven, review the days below") + ")")
+                                           ": review required, retain the full sample") + ")")
 
     if book[1]["r"] < book[0]["r"] - _EPS:
         judge(f"existing-book net R fell {book[0]['r']:+.2f} → {book[1]['r']:+.2f}",
@@ -672,7 +1051,7 @@ def paired_stats(pairs: list[tuple[str, float, bool]]) -> dict:
     if v:
         hits = sum(abs(sum(x if rng.random() < .5 else -x for x in v)) >= abs(total) - _EPS
                    for _ in range(FLIPS))
-        p = hits / FLIPS
+        p = (hits + 1) / (FLIPS + 1)
     half = len(dates) // 2
     best = max(by, key=by.get) if by else None
     worst = min(by, key=by.get) if by else None
@@ -682,9 +1061,10 @@ def paired_stats(pairs: list[tuple[str, float, bool]]) -> dict:
              "no_worst": round(total - by.get(worst, 0.0), 2),
              "no_shock": round(no_shock, 2)}
     robust = list(views.values())
-    if t is not None and t >= T_SIGNIFICANT and all(x > 0 for x in robust):
+    supported = len(v) >= 20 and p is not None and p < .05
+    if supported and t is not None and t >= T_SIGNIFICANT and all(x > 0 for x in robust):
         reading = "better"
-    elif t is not None and t <= -T_SIGNIFICANT and all(x < 0 for x in robust):
+    elif supported and t is not None and t <= -T_SIGNIFICANT and all(x < 0 for x in robust):
         reading = "worse"
     else:
         reading = "no measured difference"
@@ -697,13 +1077,13 @@ def paired_stats(pairs: list[tuple[str, float, bool]]) -> dict:
 
 
 def paired_exits(rows: dict, added, existing) -> list[dict]:
-    """Each added variant against the existing one it shares the most entries with
+    """Each added variant against its declared exact control
     (same ticker, day, setup, entry clock, entry and stop): Δ = added R − control R."""
     keyed: dict = defaultdict(dict)
     for (tk, day), r in rows.items():
         for t in r.get("trades") or []:
             k = (tk, day, t.get("setup"), t["in"], round(float(t["entry"] or 0), 4),
-                 t.get("stop"))
+                 t.get("stop"), t.get("shares"), t.get("stake"))
             keyed[k][t["trader"]] = t
     out = []
     for v in sorted(added):
@@ -711,7 +1091,12 @@ def paired_exits(rows: dict, added, existing) -> list[dict]:
                          if c != v and c in existing)
         if not shared:
             continue
-        ctrl = max(shared, key=lambda c: (shared[c], c))
+        # Controls must be declared before observing the test.
+        parents = {tr[v]["parent"] for tr in keyed.values() if v in tr and tr[v].get("parent")}
+        candidates = parents
+        if len(candidates) != 1 or not candidates.issubset(shared):
+            continue
+        ctrl = next(iter(candidates))
         pairs = [(k[1], (tr[v]["r"] or 0.0) - (tr[ctrl]["r"] or 0.0),
                   bool(tr[v].get("shock") or tr[ctrl].get("shock")))
                  for k, tr in keyed.items() if v in tr and ctrl in tr]
@@ -750,13 +1135,14 @@ def _pct(x) -> str:
 
 def render_costs(pa: dict, pb: dict) -> list[str]:
     """Two report-only tables: every bot and setup on one cost basis (R), and what the
-    average trade leaves on a fixed stake after the fixed fee (account view)."""
+    average trade leaves on a fixed stake after drag and the fixed fee (account view)."""
     costs = _costs()
-    zero = {"r_cost": 0.0, "n_cost": 0, "gross_pcts": [], "family": ""}
+    zero = {"r_cost": 0.0, "n_cost": 0, "gross_pcts": [], "drag_pcts": [], "prices": [], "family": ""}
     bots = sorted(set(pa) | set(pb), key=lambda b: ((pa.get(b) or pb.get(b))["family"], b))
-    out = ["## On one cost basis (report only, not part of the regression rule)", "",
+    out = ["## Economics cross-check", "",
            f"Round trip = max(${costs.PER_SHARE:.2f}/share, {costs.BPS:g} bps of price), "
-           "charged to bots and setups alike (bots are otherwise gross).", "",
+           "plus the recorded round-trip fee. Normalized comparison: base and change are both "
+           "repriced from their raw fills with these costs, whatever each tree booked.", "",
            "| Bot / setup | Trades costed | Net R after cost (base → change) | Δ |",
            "|---|---|---|---|"]
     for bot in bots:
@@ -766,18 +1152,20 @@ def render_costs(pa: dict, pb: dict) -> list[str]:
     sb, sc = (round(sum(p[b]["r_cost"] for b in p), 2) for p in (pa, pb))
     out.append(f"| **Whole book** | | **{sb:+.2f} → {sc:+.2f}** | **{sc - sb:+.2f}** |")
     stakes = costs.ACCOUNT_STAKES
-    out += ["", f"### Account view (change side): ${costs.ACCOUNT_FEE:.0f} round-trip fee "
-            "on a fixed stake", "",
-            "| Bot / setup | Trades | Avg gross % | " + " | ".join(f"${s:.0f} net/trade"
+    out += ["", f"### Account view (change side): ${costs.ACCOUNT_FEE:.0f} minimum round-trip fee "
+            "and the drag above, on a fixed stake", "",
+            "| Bot / setup | Trades | Avg gross % | Avg drag % | " + " | ".join(f"${s:.0f} net/trade"
                                                          for s in stakes)
             + " | Break-even stake |",
-            "|---|---|---|" + "---|" * len(stakes) + "---|"]
+            "|---|---|---|---|" + "---|" * len(stakes) + "---|"]
     for bot in bots:
-        v = costs.account_view((pb.get(bot) or zero)["gross_pcts"])
+        b = pb.get(bot) or zero
+        v = costs.account_view(zip(b["gross_pcts"], b["drag_pcts"]), prices=b.get("prices"))
         if not v["n"]:
             continue
         be = v["breakeven_stake"]
         out.append(f"| `{bot}` | {v['n']} | {v['avg_gross_pct']:+.3f} | "
+                   f"{v['avg_drag_pct']:.3f} | "
                    + " | ".join(f"{v['net'][s]:+.2f}" for s in stakes)
                    + f" | {'never' if be == float('inf') else f'${be:,.0f}'} |")
     return out + [""]
@@ -806,7 +1194,7 @@ def render_added(cmp: dict) -> list[str]:
                 f"Same ticker, day, setup, entry clock, entry and stop; every entry, before "
                 f"the linked-ticker step. Clustered by date: `t` and a sign-flip `p` "
                 f"({FLIPS} draws). Reading \"better\"/\"worse\" needs |t| ≥ "
-                f"{T_SIGNIFICANT:g} and the same sign in both halves, without the best "
+                f"{T_SIGNIFICANT:g} plus ≥20 dates, p < .05 and the same sign in both halves, without the best "
                 f"date, without the worst date and without shock pairs.", "",
                 "| Added | Control | Pairs / dates | Δ R | Δ / pair | t | p | Halves "
                 "| Without best date | Without worst date | Without shock pairs | Reading |",
@@ -848,11 +1236,13 @@ def render_noise(cmp: dict) -> list[str]:
 def render(cmp: dict, ctx: dict) -> str:
     regs, noise = cmp["regressions"], cmp.get("noise") or []
     if regs:
-        verdict = "REGRESSION: the change makes the intraday book worse on real days"
+        verdict = "REGRESSION: review legacy R or win-rate trigger against net dollars"
     elif noise:
-        verdict = "TRADES DIFFER, no regression (a noise-driven drop to review)"
+        verdict = "HOLD: full-sample decline, inspect tails"
+    elif cmp["signal_only"] and not cmp["diff_days"]:
+        verdict = "SIGNALS DIFFER, trades unchanged"
     elif cmp["diff_days"]:
-        verdict = "TRADES DIFFER, no regression"
+        verdict = "TRADES DIFFER, review dollar results and sample size"
     else:
         verdict = "NO TRADE DIFFERENCE on these real days"
     (ba, bb) = cmp["book"]
@@ -871,10 +1261,14 @@ def render(cmp: dict, ctx: dict) -> str:
         out += ["## Regressions (net R + win % rule, after the noise check)", ""]
         out += [f"- {r}" for r in regs] + [""]
     if noise:
-        out += ["## Noise-driven drops (review, not a regression)", "",
+        out += ["## Full-sample drops requiring review", "",
                 "These fall on the raw numbers but not once shock trades and the single "
                 "worst date are left out. Check the exceptional days below before "
                 "acting on them.", ""] + [f"- {r}" for r in noise] + [""]
+    if cmp["errors"]:
+        out[0] = "# Replay A/B: **INVALID coverage or parity**"
+    out += economics.table(cmp.get("economics"))
+    out += economics.table(cmp.get("exposures"), "Instrument groups after the linked-ticker filter")
     out += render_added(cmp)
     out += ["## Per bot and setup (base → change)", "",
             "| Bot / setup | Family | Trades | Days | Win % | Avg R | Net R | Δ net R |",
@@ -892,8 +1286,8 @@ def render(cmp: dict, ctx: dict) -> str:
     out.append(f"| **Existing book** | | {ba['n']} → {bb['n']} | | {_pct(_win(ba))} → "
                f"{_pct(_win(bb))} | | **{ba['r']:+.2f} → {bb['r']:+.2f}** | "
                f"**{bb['r'] - ba['r']:+.2f}** |")
-    out += ["", "R: bots use the replay book's realized R (managed exits include the "
-            "spread); setups use the harness's net R after $0.02/share. The existing "
+    out += ["", "R uses the modeled round-trip fee and execution drag divided by initial "
+            "price risk in dollars. The existing "
             "book leaves out added bots and setups (judged on their own above).", ""]
     out += render_noise(cmp)
     out += render_costs(pa, pb)
@@ -914,7 +1308,7 @@ def render(cmp: dict, ctx: dict) -> str:
     if cmp["errors"]:
         out += ["", "## Errors", ""] + [f"- {k}: base {a} · change {b}" for k, a, b in cmp["errors"]]
     out += ["", "## Not covered", "",
-            "- Swing bots (out of scope here; the gate's walk-forward backtest covers them).",
+            "- Swing holding periods and portfolio bots require separate account simulations.",
             "- The live quote path (`pipeline._fallback_quote`): replay takes `prev_close` "
             "from the daily frame.",
             "- Live timing (stream ticks, worker interleaving).",
@@ -928,7 +1322,9 @@ def render(cmp: dict, ctx: dict) -> str:
 
 
 def exit_code(cmp: dict) -> int:
-    return 3 if cmp["regressions"] else 1 if cmp["diff_days"] else 0
+    if cmp["errors"]:
+        return 2
+    return 3 if cmp["regressions"] else 1 if cmp["diff_days"] or cmp["signal_only"] else 0
 
 
 # --------------------------------------------------------------------------- #
@@ -943,6 +1339,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tickers", nargs="*", help="override the mode's tickers")
+    ap.add_argument("--monthly-data-usd", type=float, help="subscription per calendar month touched")
+    ap.add_argument("--cash", type=float, default=10000.0)
+    ap.add_argument("--owner", help="load this owner’s stored ETF links for both trees")
     ap.add_argument("--base", help="base ref (required unless --worker)")
     ap.add_argument("--change", help="change ref (default: this working tree)")
     ap.add_argument("--mode", choices=sorted(MODES), default="fast")
@@ -951,11 +1350,13 @@ def main(argv=None) -> int:
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("--report", help="also write the markdown report here")
     ap.add_argument("--json", dest="json_out", help="also write the comparison as JSON")
+    ap.add_argument("--rows", help="also write the replayed trades of both sides, with their "
+                    "manifest, for scripts/account_check.py and the gate's drift check")
     ap.add_argument("--refresh", action="store_true",
                     help="fetch today's bars (default: reuse the newest cached fetch)")
     ap.add_argument("--no-cache", action="store_true", help="replay every day again")
     ap.add_argument("--max-days", type=int, help="ticker-days per ticker the bots replay "
-                    "(default: fast 20, full 12; gap days first, then the most active)")
+                    "(default: fast and etf 20, full 12; gap days first, then the most active)")
     ap.add_argument("--all-days", action="store_true", help="replay the bots on every day")
     ap.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--load-only", action="store_true", help=argparse.SUPPRESS)
@@ -963,17 +1364,23 @@ def main(argv=None) -> int:
     ap.add_argument("--hist", help=argparse.SUPPRESS)
     ap.add_argument("--cache", help=argparse.SUPPRESS)
     ap.add_argument("--out", help=argparse.SUPPRESS)
-    ap.add_argument("--portfolio", nargs=2, metavar=("ROWS", "NAMES"), help=argparse.SUPPRESS)
+    ap.add_argument("--portfolio", nargs=2, metavar=("ROWS", "MANIFEST"), help=argparse.SUPPRESS)
+    ap.add_argument("--roster", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--manifest", help=argparse.SUPPRESS)
+    ap.add_argument("--side", default="change", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
 
     if a.portfolio:
         portfolio_worker(Path(a.tree), Path(a.portfolio[0]), Path(a.portfolio[1]),
                          Path(a.out))
         return 0
+    if a.roster:
+        Path(a.out).write_text(json.dumps(live_roster(Path(a.tree))), encoding="utf-8")
+        return 0
     if a.worker:
         worker(Path(a.tree), Path(a.hist), Path(a.out or os.devnull), a.start, a.end,
                a.tickers[0], a.load_only, Path(a.cache) if a.cache else None,
-               a.max_days)
+               a.max_days, Path(a.manifest) if a.manifest else None, a.side)
         return 0
     if not a.base:
         ap.error("--base is required")
@@ -1003,13 +1410,14 @@ def main(argv=None) -> int:
         if a.change:
             _git("worktree", "add", "--detach", str(change_tree), a.change, cwd=root)
 
-        def run(tree: Path, tk: str, out: Path | None, load_only=False) -> None:
+        def run(tree: Path, tk: str, out: Path | None, load_only=False, side="change") -> None:
             cmd = [sys.executable, "-I", str(me), "--worker", "--tree", str(tree),
                    "--hist", str(hist), tk, "--to", end]
             cmd += ["--from", start] if start else []
             cmd += ["--cache", str(cache)] if cache is not None else []
             cmd += ["--max-days", str(max_days)] if max_days else []
-            cmd += ["--load-only"] if load_only else ["--out", str(out)]
+            cmd += (["--load-only"] if load_only else
+                    ["--out", str(out), "--manifest", str(manifest_file), "--side", side])
             proc = subprocess.run(cmd, capture_output=True, text=True)
             if proc.returncode:
                 raise RuntimeError(f"{tree.name}/{tk}: {proc.stderr[-1500:]}")
@@ -1022,15 +1430,62 @@ def main(argv=None) -> int:
                 run(root, MARKET, None, load_only=True)
             except RuntimeError as exc:
                 print(f"[replay-ab] {MARKET} unavailable ({exc})", file=sys.stderr)
-        fetch_fund_names(tickers, hist)
-        jobs = [(side, tree, tk) for tk in tickers
-                for side, tree in (("base", base_tree), ("change", change_tree))]
+        if not (hist / f"{MARKET}.pkl").exists():
+            raise ValueError("missing market reference")
+        _costs()
+        if not math.isfinite(a.cash) or a.cash <= 0:
+            raise ValueError("invalid account capital")
+        if a.monthly_data_usd is not None and not 0 <= a.monthly_data_usd < math.inf:
+            raise ValueError("invalid data subscription")
+        trees = {"base": base_tree, "change": change_tree}
+        manifest = {"version": 1, "market": MARKET, "universe": tickers,
+                    "owner": a.owner and hashlib.sha256(a.owner.encode()).hexdigest()[:12],
+                    "links": freeze_links(tickers, hist, a.owner)}
+        if not start:
+            # One independent reference calendar for both sides and all symbols.
+            _costs()
+            day_list = pickle.loads((hist / f"{MARKET}.pkl").read_bytes())["days"]
+            start = pd.Timestamp(day_list[1]).date().isoformat()
+            if max_days:
+                for tk in tickers:
+                    run(root, tk, None, load_only=True)
+        from stockanalyzer.etf_links import EtfLink
+        links = [EtfLink(**m["link"]) for m in manifest["links"].values() if m["link"]]
+        for link in links:
+            if not (hist / f"{link.underlying}.pkl").exists():
+                run(root, link.underlying, None, load_only=True)
+        manifest["strategies"] = {}
+        for side, tree in trees.items():
+            out = scratch / f"{side}-roster.json"
+            subprocess.run([sys.executable, "-I", str(me), "--roster", "--tree", str(tree),
+                            "--out", str(out)], check=True, capture_output=True)
+            manifest["strategies"][side] = json.loads(out.read_text(encoding="utf-8"))
+        manifest["code"] = {side: tree_fingerprint(tree) for side, tree in trees.items()}
+        manifest["picked"] = max_days and {tk: [p["day"] for p in json.loads(
+            (hist / f"{tk}.picks-{max_days}-{start}-{end}.json").read_text(encoding="utf-8"))]
+            for tk in tickers}
+        costs = _costs()
+        manifest["account"] = {
+            "cash": a.cash, "sizing": "whole shares within the bot's own stake",
+            "settlement": "sale proceeds buy again from the next bank and exchange day",
+            "exposure": "one position per symbol and per underlying, whichever bots ask",
+            "priority": economics.PRIORITY,
+            "costs": {k: getattr(costs, k) for k in ("ORDER_FEE", "PER_SHARE", "BPS", "MIN_NET_TO_FEE",
+                                                     "STAKE_USD")}}
+        freeze_inputs(manifest, hist, start, end)
+        manifest_file = write_manifest(manifest, local / "manifests")
+        if not all(usable_days(manifest, tk) for tk in tickers):
+            raise ValueError("no usable sessions: " + " | ".join(input_problems(manifest)))
+        jobs = [(side, tree, tk) for tk in tickers for side, tree in trees.items()]
         print(f"[replay-ab] {len(jobs)} jobs, {a.jobs} at a time …", file=sys.stderr)
         with ThreadPoolExecutor(max_workers=a.jobs) as pool:
-            list(pool.map(lambda j: run(j[1], j[2], scratch / f"{j[0]}-{j[2]}.json"), jobs))
+            list(pool.map(lambda j: run(j[1], j[2], scratch / f"{j[0]}-{j[2]}.json", side=j[0]),
+                          jobs))
 
         hits, replayed, parity_checked, parity_bad = 0, 0, 0, []
         portfolio: dict[str, str] = {}
+        later: list[bool] = []
+        unfilled: list[str] = []
 
         def collect(side: str, tree: Path) -> dict:
             nonlocal hits, replayed, parity_checked, parity_bad
@@ -1038,12 +1493,13 @@ def main(argv=None) -> int:
             for tk in tickers:
                 data = json.loads((scratch / f"{side}-{tk}.json").read_text(encoding="utf-8"))
                 hits += data.get("cache_hits", 0)
+                later.append(data["lists_later"])
                 raw += data["rows"]
             # Cross-ticker step, run with the tree's own code (see portfolio_worker).
             rows_in, rows_out = scratch / f"{side}-rows.json", scratch / f"{side}-linked.json"
             rows_in.write_text(json.dumps(raw, default=str), encoding="utf-8")
             proc = subprocess.run([sys.executable, "-I", str(me), "--tree", str(tree),
-                                   "--portfolio", str(rows_in), str(hist / "fund-names.json"),
+                                   "--portfolio", str(rows_in), str(manifest_file),
                                    "--out", str(rows_out)], capture_output=True, text=True)
             if proc.returncode:
                 raise RuntimeError(f"{side} portfolio step: {proc.stderr[-1500:]}")
@@ -1063,7 +1519,10 @@ def main(argv=None) -> int:
             raw_rows[side] = {(r["ticker"], r["day"]): r for r in raw}
             rows = {}
             for r in linked["rows"]:
+                if (r["ticker"], r["day"]) in rows:
+                    raise ValueError("duplicate ticker-day")
                 rows[(r["ticker"], r["day"])] = r
+                unfilled.extend(f"{r['day']} {r['ticker']} {x}" for x in r.get("unfilled") or [])
                 replayed += bool(r.get("replayed", True)) and side == "change"
                 if side == "change" and "parity" in r:
                     parity_checked += 1
@@ -1072,32 +1531,79 @@ def main(argv=None) -> int:
 
         frames = load_frames(hist, tickers)
         raw_rows: dict = {}
-        cmp_ = compare(collect("base", base_tree), collect("change", change_tree),
-                       raw_change=raw_rows.get("change"))
+        linked_rows = {side: collect(side, tree) for side, tree in trees.items()}
+        cmp_ = compare(linked_rows["base"], linked_rows["change"], raw_change=raw_rows.get("change"))
+        worst = {side: economics.cautious(rows, frames) for side, rows in linked_rows.items()}
+        account = {side: account_views(rows.values(), links, a.cash, a.monthly_data_usd,
+                                       manifest["strategies"][side], all(later))
+                   for side, rows in raw_rows.items()}
+        independent = economics.evidence(raw_rows["base"], raw_rows["change"])
         days = sorted({d for _, d in cmp_["keys"]})
+        if not days or {tk for tk, d in cmp_["keys"]} != set(tickers) or not replayed:
+            raise ValueError("no comparable days for one or more requested tickers")
+        complete = set.intersection(*(set(usable_days(manifest, tk)) for tk in tickers))
         ctx = {"base": a.base,
                "change": a.change or (_git("branch", "--show-current", cwd=root) or "working tree"),
                "mode": a.mode if not a.tickers else "custom", "tickers": tickers,
-               "fetched": hist.name,
+               "fetched": hist.name, "fund_links": manifest["links"], "owner_links": bool(a.owner),
+               "manifest": manifest_file.stem, "input_problems": input_problems(manifest),
+               "input_coverage": sum(len(usable_days(manifest, tk)) for tk in tickers)
+               / (len(tickers) * len(manifest["sessions"])),
                "start": start or (days[0] if days else "?"), "end": days[-1] if days else end,
                "wall": round(time.time() - t0), "cache_hits": hits, "portfolio": portfolio,
                "parity": (f"{parity_checked} replayed ticker-days, "
                           + (f"{len(parity_bad)} mismatches: " + "; ".join(parity_bad[:10])
                              if parity_bad else "replay book and harness agree")
                           if parity_checked else None),
-               "coverage": (f"bots replayed on {replayed} of {cmp_['days']} ticker-days "
-                            f"({'every day' if not max_days else f'≤{max_days}/ticker: gap ≥1% days, then the widest ranges'}); "
-                            f"setups on all {cmp_['days']}")}
+               "complete_dates": sorted(complete), "expected_dates": manifest["sessions"],
+               "coverage": (f"{len(complete)} of {len(manifest['sessions'])} dates have all symbols, "
+                            f"{len(days) - len(complete)} have some and {len(manifest['sessions']) - len(days)} "
+                            f"have none. Bots replayed on {replayed} of {cmp_['days']} usable ticker-days "
+                            f"({'all usable days' if not max_days else f'≤{max_days}/ticker: gap ≥1% days, then the widest ranges'}). "
+                            f"Setups on all {cmp_['days']} usable ticker-days")}
+        from stockanalyzer import setup_bots, replay as controlled, scored_bots
+        roster = (set(setup_bots.bot_names()) | {b.name for b in scored_bots.BOTS}
+                  | {cfg.name for mod in controlled.SETUPS.values() for cfg in mod.VARIANTS}
+                  | {c.name for c in controlled.reversal.REVERSAL_VARIANTS}
+                  | {name for name, _ in controlled.GAP_BOTS})
+        unobserved = sorted(roster - set(cmp_["economics"]))
         report = render(cmp_, ctx)
+        report += "\n\n" + "\n".join(economics.table(independent, "Independent strategies"))
+        report += "\n\n## What the bars cannot show (change side)\n\n" + ("\n".join(
+            f"- `{bot}`: {x['fills']} purchases below the bar's open that nobody saw the worker get, {x['stops']} "
+            f"stops whose bar traded lower, {x['missing']} trades without their bars. At worst {x['usd']:+.2f} $."
+            for bot, x in sorted(worst["change"][1].items())) or "Nothing: every fill was at an open or a target.")
+        report += "\n\n## Sessions left out of both sides\n\n" + ("\n".join(
+            f"- {line}" for line in ctx["input_problems"]) or "None: every expected bar is there.")
+        if unfilled:
+            report += ("\n\nSignals the base booked on a session's last bar, with no later price to "
+                       "fill at or leave at. They are no trade: " + "; ".join(unfilled))
+        report += "\n\n" + render_account(account, manifest_file.stem, replayed, cmp_["days"])
+        if unobserved:
+            report += "\n\nNo observed fills on either side (inconclusive): " + ", ".join(unobserved)
+
         sys.stdout.buffer.write(report.encode("utf-8"))
         if a.report:
             Path(a.report).write_text(report, encoding="utf-8")
+        rows_id = None
+        if a.rows:                                 # "linked": what the statistics below are made of
+            raw = json.dumps(
+                {"manifest": manifest, "hist": str(hist), "later": all(later),
+                 "linked": {side: list(rows.values()) for side, rows in linked_rows.items()},
+                 **{side: list(rows.values()) for side, rows in raw_rows.items()}}, default=str).encode()
+            Path(a.rows).write_bytes(raw)
+            rows_id = hashlib.sha256(raw).hexdigest()
         if a.json_out:
             Path(a.json_out).write_text(json.dumps(
-                {"ctx": ctx, "verdict": exit_code(cmp_), "regressions": cmp_["regressions"],
+                {"ctx": ctx, "rows": rows_id, "unobserved": unobserved, "verdict": exit_code(cmp_), "regressions": cmp_["regressions"],
                  "changed_bots": cmp_["changed_bots"], "book": cmp_["book"],
                  "bots": cmp_["bots"], "diff_days": len(cmp_["diff_days"]),
                  "errors": len(cmp_["errors"]), "noise": cmp_["noise"],
+                 "exposures": cmp_["exposures"], "account": account, "independent": independent,
+                 "economics": cmp_["economics"], "unfilled": unfilled, "all_days": not max_days,
+                 "cautious": economics.evidence(worst["base"][0], worst["change"][0]),
+                 "doubts": worst["change"][1],
+                 "input_problems": ctx["input_problems"], "signal_only": len(cmp_["signal_only"]),
                  "added": cmp_["added"], "paired": cmp_["paired"],
                  "report": report}, default=str),
                 encoding="utf-8")

@@ -21,9 +21,10 @@ _FILLED = func.coalesce(Trade.activated_ts, Trade.opened_ts)
 _COLUMNS = (
     Trade.id, Trade.ticker, Trade.trader, Trade.entry, Trade.stop, Trade.target,
     Trade.init_stop, Trade.shares, Trade.stake, Trade.fee_usd, Trade.exit_price,
-    Trade.close_reason, Trade.closed_ts, Trade.pnl_usd, Trade.pnl_pct, Trade.cohort_id,
+    Trade.close_reason, Trade.closed_ts, Trade.pnl_usd, Trade.pnl_pct, Trade.idea_id,
     _FILLED.label("filled_ts"), Trade.snapshot["setup"].as_string().label("setup"),
     Trade.snapshot["score"].as_string().label("score"), Trade.release,
+    Trade.snapshot["drag_per_share"].as_float().label("drag_per_share"),
 )
 
 
@@ -38,7 +39,7 @@ class DailyReportRepository:
     def positions(self, user_id: str, start: float, end: float) -> list[dict]:
         """Every position held at some moment in ``[start, end)``, oldest fill first.
         Armed orders that never filled are left out. The big ``snapshot`` stays in the
-        database; only its setup name is read."""
+        database; only its setup, score and execution cost are read."""
         with session_scope() as s:
             rows = s.execute(select(*_COLUMNS).where(
                 Trade.user_id == user_id, Trade.status.in_(("open", "closed")),

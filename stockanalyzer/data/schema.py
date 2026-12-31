@@ -13,6 +13,21 @@ import pandas as pd
 OHLCV_COLUMNS = ["open", "high", "low", "close", "volume"]
 
 
+class Print(float):
+    """A price that knows when its source observed it (``observed_ts``, unix seconds), so an
+    older print can never act on a position after a newer one. Arithmetic on it gives a
+    plain float."""
+    observed_ts: float
+
+    def __new__(cls, price, observed_ts):
+        self = super().__new__(cls, price)
+        self.observed_ts = float(observed_ts)
+        return self
+
+    def __reduce__(self):
+        return Print, (float(self), self.observed_ts)
+
+
 class Timeframe(str, Enum):
     """The ranges the app analyzes. Declaration order = dashboard tab order."""
 

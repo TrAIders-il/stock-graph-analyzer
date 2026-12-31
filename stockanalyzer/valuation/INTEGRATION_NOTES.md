@@ -155,7 +155,8 @@ testable, no Streamlit), rendered by a thin `_valuation_card()` placed after
   `build_swing_plan` (daily-only M1/M6/Y1 view, same as `backtest.py`) at as-of offsets
   t-0/-20/-60/-120 plus a 30-bar emerging point, STANDARD and FAST pace →
   **200 plans** in `fixtures/ta_golden.json`, compared bit-for-bit (floats as `repr`).
-  `tests/valuation/test_ta_golden.py` passes and is deterministic.
+  `tests/valuation/test_ta_golden.py` passes and is deterministic. The docstring of
+  `golden_ta.py` lists the versions of the goldens and what changed in each.
   Coverage of the goldens: 81 breakout_wait, 46 immediate, 73 no_trade; 40 emerging;
   only **1 GO** (real tape rarely clears every veto) — fusion GO-path tests will need
   synthetic plans on top of the goldens.

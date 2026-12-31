@@ -79,23 +79,52 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
                   stake: float = STAKE_USD, snapshot: dict | None = None,
                   managed: bool = False, hold_weekend: bool = False,
                   entry_rvol: float | None = None, init_stop: float | None = None,
-                  now: float | None = None, user_id: str) -> dict | None:
+                  now: float | None = None, quote_ts: float | None = None,
+                  user_id: str) -> dict | None:
     """Open a virtual position (or a pending breakout order).
 
     A bot's trade must be worth its fee: when the profit at target after the
     round-trip fee is too small (``costs.entry_check``) nothing is opened and None is
     returned. The bot is not used up for the day; a later, better entry may pass.
     A person (``HUMAN_TRADERS``) is never refused. Every position carries the fee
-    (``fee_usd``), and its P&L is net of it.
+    (``fee_usd``) and the modeled execution cost (``drag_per_share`` in its snapshot), and
+    its P&L is net of both. Manual positions too: they are simulated fills like a bot's.
 
     ``snapshot`` carries the full decision context — signals, indicators,
     verdict, swing checks, recommendation — stored in normalized DB tables
     for post-hoc analysis. ``managed`` marks a row whose exit is run by
-    ``manage`` (the Gap-and-Go A/B); ``init_stop`` pins the original 1R.
+    ``manage`` (the Gap-and-Go A/B); ``init_stop`` pins the original 1R. ``quote_ts``: when
+    the price behind the decision was observed; no older print can mark the position.
     """
     now = now or time.time()
     status = "pending" if (kind == "breakout_wait" and trigger) else "open"
-    stake = float(stake) if stake and stake > 0 else STAKE_USD
+    import math
+    if stake is None or not math.isfinite(stake) or stake <= 0:
+        return None
+    stake = round(float(stake), 2)
+    entry, stop, target = (round(float(x), 4) for x in (entry, stop, target))
+    if trader not in HUMAN_TRADERS:
+        if horizon_days == 1:
+            import pandas as pd
+            from . import session
+            stamp = pd.Timestamp(now, unit="s", tz="UTC")
+            if stamp >= session.entry_cutoff(stamp):
+                return None
+    from .traders import BASED_ON
+    # Everything a later reader needs to price this trade again without guessing. The
+    # notional is entry x shares, the strategy version is the row's ``release`` and the
+    # economic idea its ``cohort_id``.
+    qty = round(stake / entry, 4) if entry else 0.0
+    if not math.isfinite(qty) or qty <= 0:
+        return None
+    fee = costs.round_trip_fee(qty)
+    if quote_ts is not None:
+        snapshot = {**(snapshot or {}), "quote_ts": float(quote_ts)}
+    snapshot = {**(snapshot or {}), "execution_version": 2, "fee_model": "interactive-israel-usd", "side": "long",
+                "drag_per_share": costs.round_trip_cost(entry),
+                "fee_schedule": {"per_order": fee / 2, "round_trip": fee},
+                "costs_in_fill": False, "based_on": BASED_ON.get(trader),
+                "initial_stop": stop, "intent_ts": (snapshot or {}).get("intent_ts", now)}
     if (trader not in HUMAN_TRADERS
             and not costs.entry_check(entry, stop, target, stake).ok):
         return None
@@ -107,41 +136,49 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
         entry=round(entry, 4), stop=round(stop, 4), target=round(target, 4),
         trigger=(round(trigger, 4) if trigger else None),
         stake=round(stake, 2),
-        shares=round(stake / entry, 4) if entry else 0.0,
+        shares=qty,
         horizon_days=int(horizon_days),
         managed=bool(managed), hold_weekend=bool(hold_weekend),
         entry_rvol=(round(float(entry_rvol), 3) if entry_rvol is not None else None),
         init_stop=round(float(init_stop if init_stop is not None else stop), 4),
         snapshot=snapshot or {},
         exit_price=None, close_reason=None, closed=None,
-        pnl_pct=0.0, pnl_usd=0.0, fee_usd=costs.ACCOUNT_FEE,
+        pnl_pct=0.0, pnl_usd=0.0, fee_usd=fee,
     )
-    _REPOSITORY.insert(_owner(user_id), trade, context=snapshot)
-    return trade
+    return _REPOSITORY.insert(_owner(user_id), trade, context=snapshot,
+                              reserve_since=None if trader in HUMAN_TRADERS else _et_day_start(now))
 
 
-def close_position(pid: str, exit_price: float, reason: str = "manual",
+def close_position(pid: str, exit_price: float | None, reason: str = "manual",
                    now: float | None = None, *, user_id: str) -> dict | None:
+    """Sell an open position at ``exit_price``. Without a price it stays open and None is
+    returned. A pending order is cancelled instead, whatever the price."""
     return _REPOSITORY.close(_owner(user_id), pid, exit_price, reason, now)
 
 
+def cancel_order(pid: str, now: float | None = None, *, user_id: str) -> dict | None:
+    """Cancel a pending order. It never sells: None when the order has filled meanwhile (the
+    position stays open) or is already closed."""
+    return _REPOSITORY.close(_owner(user_id), pid, None, "cancelled", now)
+
+
 def mark(ticker: str, price: float, now: float | None = None,
-         *, user_id: str) -> list[dict]:
+         *, user_id: str, crossed=False) -> list[dict]:
     """Mark a ticker's positions to ``price``: activate pending breakout orders,
     auto-close stop/target hits (stop wins on ambiguity), expire stale trades.
+    A ``Print`` older than the newest one a position has seen is ignored for it.
     Returns the positions whose status changed (for toasts)."""
-    return _REPOSITORY.mark(_owner(user_id), ticker, price, now)
+    return _REPOSITORY.mark(_owner(user_id), ticker, price, now, crossed=crossed)
 
 
 def manage(ticker: str, price: float, reports=None, trend_change=None,
            now: float | None = None, *, user_id: str,
-           friday_flat: bool | None = None) -> list[dict]:
+           friday_flat: bool | None = None, only_id=None) -> list[dict]:
     """Run best-practice exit management on this ticker's MANAGED positions
-    (breakeven/trail/trend-test-tighten/weekend-flat). Call before ``mark`` so a
-    freshly-tightened stop can trigger the close on the same tick.
+    (breakeven/trail/trend-test-tighten/weekend-flat). Call after marking the current print.
     ``friday_flat`` overrides the market-calendar check (tests)."""
     return _REPOSITORY.manage(_owner(user_id), ticker, price, reports, trend_change,
-                              now, friday_flat=friday_flat)
+                              now, friday_flat=friday_flat, only_id=only_id)
 
 
 def has_any_open(ticker: str, *, user_id: str) -> bool:
@@ -197,14 +234,13 @@ def _month(ts) -> str:
 
 
 def unrealized_usd(position: dict, price: float | None) -> float | None:
-    """Mark-to-market $ of an OPEN position, after its round-trip fee; None when
-    unpriced or not open.
+    """Mark-to-market $ of an OPEN position as if it were sold now, after its round-trip
+    fee and execution cost; None when unpriced or not open.
 
     Pending (armed) orders hold no shares yet, so they carry no unrealized P&L."""
     if position.get("status") != "open" or not price:
         return None
-    return round((price - position["entry"]) * position["shares"]
-                 - (position.get("fee_usd") or 0.0), 2)
+    return round(costs.open_pnl(position, price).net_usd, 2)
 
 
 def bot_report(positions: list[dict], prices: dict[str, float] | None = None) -> dict:
@@ -212,7 +248,8 @@ def bot_report(positions: list[dict], prices: dict[str, float] | None = None) ->
 
     ``rows``: one per trader with closed results (cancelled excluded from
     win/loss, counted separately), live open/armed counts, unrealized $ on
-    priced open positions and realized + unrealized total.
+    priced open positions and realized + unrealized total. ``gross_usd``, ``fees_usd``
+    and ``drag_usd`` are the parts of ``realized_usd`` (``costs.booked_pnl``).
     ``months``: realized $ per trader per close month (``YYYY-MM``).
     ``unpriced``: open positions with no fresh price (their unrealized is
     unknown, not zero)."""
@@ -239,12 +276,16 @@ def bot_report(positions: list[dict], prices: dict[str, float] | None = None) ->
             else:
                 unreal += u
         agg = _agg(closed)
+        parts = [part for p in closed if (part := costs.booked_pnl(p))]
         last = max((p.get("closed_ts") or 0 for p in closed), default=0)
         rows.append(dict(
             trader=trader, rule=TRADER_RULES.get(trader, "?"),
             closed=agg["n"], wins=agg["wins"], losses=agg["losses"],
             win_rate=agg["win_rate"], avg_pnl_pct=agg["avg_pnl_pct"],
             realized_usd=agg["total_pnl_usd"],
+            gross_usd=round(sum(p.gross_usd for p in parts), 2),
+            fees_usd=round(sum(p.fee_usd for p in parts), 2),
+            drag_usd=round(sum(p.drag_usd or 0.0 for p in parts), 2),
             open=len(live), armed=len(armed), cancelled=cancelled,
             unrealized_usd=round(unreal, 2),
             total_usd=round(agg["total_pnl_usd"] + unreal, 2),
@@ -260,7 +301,7 @@ def bot_report(positions: list[dict], prices: dict[str, float] | None = None) ->
 def algorithm_correctness(*, user_id: str, exclude: frozenset[str] = frozenset()) -> dict:
     """Idea-level report (deduped across bots) — judge the algorithm's calls.
 
-    Collapses every trader that took one plan into a single idea (``cohort_id``),
+    Collapses every trader that took one plan into a single idea (``idea_id``),
     so the win rate reflects the engine's decisions rather than how many bots
     copied them. An idea is judged on its fixed-exit trades; one with only managed
     trades (Gap-and-Go since bot-gap-fixed retired) on those, flagged

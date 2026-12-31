@@ -126,6 +126,14 @@ def regular_bars(df: pd.DataFrame) -> pd.DataFrame:
     return df[regular_mask(df.index)]
 
 
+def premarket_bars(df: pd.DataFrame) -> pd.DataFrame:
+    """The rows of ``df`` printed before 09:30 Eastern."""
+    if df is None or not isinstance(df.index, pd.DatetimeIndex) or not len(df):
+        return df
+    wall = df.index.tz_convert(_ET) if df.index.tz is not None else df.index
+    return df[np.asarray(wall.time < _REG_START)]
+
+
 def sessions_for_index(index: pd.DatetimeIndex) -> list[Session]:
     return [classify(ts) for ts in index]
 

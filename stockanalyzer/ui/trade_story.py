@@ -22,6 +22,11 @@ def money(value: float | None) -> str:
     return "–" if value is None or pd.isna(value) else f"{'-' if value < 0 else ''}${abs(value):,.2f}"
 
 
+def after_costs(fees: float | None, drag: float | None) -> str:
+    """What a net profit has already paid. ``drag`` None: a trade booked with its fee only."""
+    return f"after {money(fees)} fees" + (f" and {money(drag)} execution" if _known(drag) else "")
+
+
 def _r(value: float | None) -> str:
     return "–" if value is None or pd.isna(value) else f"{value:+.2f}R"
 
@@ -198,8 +203,8 @@ def render(user_id: str, row: dict) -> None:
     cells = st.columns(4)
     plain = {"delta_color": "off", "delta_arrow": "off"}
     held = "" if row["closed"] else " so far"
-    cells[0].metric(f"Net profit{held}", money(row["pnl_usd"]), f"after {money(row['fee_usd'])} fees",
-                    **plain)
+    cells[0].metric(f"Net profit{held}", money(row["pnl_usd"]),
+                    after_costs(row["fee_usd"], row["drag_usd"]), **plain)
     cells[1].metric(f"Net %{held}", f"{row['pnl_pct']:+.2f}%" if _known(row["pnl_pct"]) else "–",
                     f"of {money(row['stake'])} invested", **plain)
     cells[2].metric("Entry → exit" if row["closed"] else "Entry → last close",
@@ -208,6 +213,10 @@ def render(user_id: str, row: dict) -> None:
                     else f"{row['opened'][5:]} ET, still held", **plain)
     cells[3].metric("Stop / target", f"{row['stop']:,.2f} / {row['target']:,.2f}",
                     _r(row["r"]) if _known(row["r"]) else None, **plain)
+    if _known(row["gross_usd"]):
+        st.caption(theme.md(f"{money(row['gross_usd'])} before costs. " + (
+            "Execution is the modeled spread and slippage." if _known(row["drag_usd"]) else
+            "Booked before the execution cost was recorded, so its net does not include one.")))
     _replay_buttons(row)
     _chart(row, detail["events"])
     _quality(row)

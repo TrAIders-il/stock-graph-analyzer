@@ -57,7 +57,7 @@ def _sb_session():
         6: (98.8, 98.95, 97.6, 98.7),                # bar 3 (low 97.6) -> FVG
         7: (98.7, 99.0, 97.8, 98.9),                 # stays above the CE
         8: (98.9, 98.95, 97.25, 97.6),               # retrace fills the CE
-        9: (97.6, 98.5, 97.5, 98.4), 10: (98.4, 99.4, 98.3, 99.3),
+        9: (97.3, 98.5, 97.1, 98.4), 10: (98.4, 99.4, 98.3, 99.3),
     })
 
 
@@ -100,7 +100,7 @@ def _db(name="xfade-dbl-bottom"):
 
 def _early_session():
     """``_db_session`` with a P2-confirming bar that closes at 97.4, under halfway."""
-    return _set(_db_session(), {23: (97.3, 97.5, 97.2, 97.4)})
+    return _set(_db_session(), {23: (97.3, 97.5, 97.2, 97.4), 24: (97.4, 98.3, 97.35, 98.25)})
 
 
 # --------------------------------------------------------------------------- #
@@ -126,7 +126,7 @@ def test_daily_bias():
 
 def test_silver_bullet_fills_the_ce_and_aims_at_the_nearest_liquidity():
     [t] = harness.run_day(_hist(_sb_session()), 1, _sb())
-    assert t["t"] == "10:10"
+    assert t["signal_t"] == "10:10" and t["t"] == "10:15"
     assert t["entry"] == pytest.approx(97.3)
     assert t["stop"] == pytest.approx(96.75 * (1 - STOP_BUFFER), abs=1e-4)
     assert t["target"] == pytest.approx(99.2)        # session high when the gap formed
@@ -147,10 +147,11 @@ def test_silver_bullet_cancels_an_order_unfilled_by_10_30():
 def test_double_bottom_buys_the_neckline_break_with_a_1r_target():
     # its 1.3% target is under the cost gate, so ask for the raw setup
     [t] = harness.run_day(_hist(_db_session()), 1, _db(), cost_gate=False)
-    assert t["t"] == "11:30"
-    assert t["entry"] == pytest.approx(98.2)
+    assert t["signal_t"] == "11:30" and t["t"] == "11:35"
+    assert t["entry"] == pytest.approx(98.25)
     assert t["stop"] == pytest.approx(97.0 * (1 - STOP_BUFFER), abs=1e-4)
-    assert t["rr"] == 1.0 and t["status"] == "target"
+    assert t["rr"] == pytest.approx((99.497 - 98.25) / (98.25 - 96.903))
+    assert t["status"] == "target"
 
 
 def test_double_bottom_is_void_when_the_second_low_undercuts():
@@ -267,7 +268,7 @@ def test_sb_mkt_is_sb_am_bias_plus_the_market():
 def test_early_double_bottom_buys_the_bar_that_confirms_the_second_low():
     [t] = harness.run_day(_hist(_early_session()), 1, _db("xfade-early-1r"), cost_gate=False)
     stop = 97.0 * (1 - STOP_BUFFER)
-    assert t["t"] == "11:25" and t["entry"] == pytest.approx(97.4)     # P2 is 11:20
+    assert t["signal_t"] == "11:25" and t["t"] == "11:30" and t["entry"] == pytest.approx(97.4)     # P2 is 11:20
     assert t["stop"] == pytest.approx(stop, abs=1e-4)
     assert t["target"] == pytest.approx(97.4 + (97.4 - stop), abs=1e-4)
     assert t["status"] == "target"

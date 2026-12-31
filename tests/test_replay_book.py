@@ -108,8 +108,8 @@ def test_replay_db_path_is_namespaced_per_ticker_day_and_attempt(tmp_path):
 
 
 def test_a_restart_starts_from_an_empty_book(tmp_path):
-    sess = _session([_bar(0, gap_fired=True)])
-    replay.apply_bar(sess, 0, _ALL_BOTS, _db(tmp_path, 1))
+    sess = _session([_bar(0, gap_fired=True), _bar(1)])
+    replay.apply_bar(sess, 1, _ALL_BOTS, _db(tmp_path, 1))
     assert replay.load_book(_db(tmp_path, 1))
     assert replay.load_book(_db(tmp_path, 2)) == []
 
@@ -181,12 +181,12 @@ def test_positions_are_stamped_with_the_bar_clock_not_the_wall_clock(tmp_path):
     """A replayed trade opened at 09:45 on 2026-06-18 must say so — the book's
     expiry and Friday-flat logic both read these timestamps."""
     db = _db(tmp_path)
-    sess = _session([_bar(0, gap_fired=True)])
-    replay.apply_bar(sess, 0, _ALL_BOTS, db)
+    sess = _session([_bar(0, gap_fired=True), _bar(1)])
+    replay.apply_bar(sess, 1, _ALL_BOTS, db)
     rows = replay.load_book(db)
     assert rows
     for row in rows:
-        assert row["opened_ts"] == sess.bars[0].epoch
+        assert row["opened_ts"] == sess.bars[1].epoch
 
 
 def test_a_bar_that_spans_both_levels_is_resolved_as_the_stop(tmp_path):
@@ -206,8 +206,8 @@ def test_a_position_is_not_judged_against_the_bar_it_opened_on(tmp_path):
     """Auto-placement happens after marking — otherwise a break bar whose own low
     sits under the stop would open and close in the same instant."""
     db = _db(tmp_path)
-    sess = _session([_bar(0, gap_fired=True, low=101.0, high=109.0)])
-    replay.apply_bar(sess, 0, _ALL_BOTS, db)
+    sess = _session([_bar(0, gap_fired=True, low=101.0, high=109.0), _bar(1)])
+    replay.apply_bar(sess, 1, _ALL_BOTS, db)
     rows = replay.load_book(db)
     assert rows and all(r["status"] == "open" for r in rows)
 
@@ -257,8 +257,8 @@ def test_toggles_off_means_signal_only(tmp_path):
 ])
 def test_each_toggle_places_only_its_own_bots(tmp_path, key, expected):
     db = _db(tmp_path)
-    sess = _session([_bar(0, gap_fired=True, rev_fired=True, go=True)])
-    replay.apply_bar(sess, 0, {**_NO_BOTS, key: True}, db)
+    sess = _session([_bar(0, gap_fired=True, rev_fired=True, go=True), _bar(1)])
+    replay.apply_bar(sess, 1, {**_NO_BOTS, key: True}, db)
     assert {r["trader"] for r in replay.load_book(db)} == expected
 
 
@@ -272,7 +272,7 @@ def test_the_replay_runs_the_same_swing_roster_as_the_live_radar():
 
 def test_bot_70_takes_a_strong_plan_that_falls_short_of_go(tmp_path):
     db = _db(tmp_path)
-    replay.apply_bar(_session([_bar(0, go=False, score=74)]), 0,
+    replay.apply_bar(_session([_bar(0, go=False, score=74), _bar(1)]), 1,
                      {**_NO_BOTS, "swing": True}, db)
     assert {r["trader"] for r in replay.load_book(db)} == {"bot-70"}
 
@@ -306,7 +306,7 @@ def test_gap_and_go_is_one_managed_bot(tmp_path):
     """bot-gap-fixed retired 2026-11-26: a Gap-and-Go fire opens only bot-gap-mgd,
     with a managed exit."""
     db = _db(tmp_path)
-    replay.apply_bar(_session([_bar(0, gap_fired=True)]), 0,
+    replay.apply_bar(_session([_bar(0, gap_fired=True), _bar(1)]), 1,
                      {**_NO_BOTS, "orb": True}, db)
     [row] = replay.load_book(db)
     assert row["trader"] == "bot-gap-mgd" and row["managed"] == 1
@@ -337,7 +337,7 @@ def test_force_flat_closes_everything_at_the_last_bar(tmp_path):
     assert all(r["status"] == "closed" for r in rows)
     assert all(r["close_reason"] == "eod" for r in closed)
     assert all(r["exit_price"] == sess.bars[-1].close for r in closed)
-    assert all(r["closed_ts"] == sess.bars[-1].epoch for r in closed)
+    assert all(r["closed_ts"] == sess.bars[-1].epoch + 300 for r in closed)
 
 
 def test_scorecard_reports_per_trader_and_idea_level_views(tmp_path):
@@ -363,7 +363,7 @@ def test_missed_signals_price_what_standing_aside_cost(tmp_path):
     missed = replay.missed_signals(sess, db)
     assert len(missed) == 1
     assert missed[0]["name"].endswith("Gap-and-Go")
-    assert missed[0]["status"] == "target" and missed[0]["r"] == 2.0
+    assert missed[0]["status"] == "target" and missed[0]["r"] == pytest.approx(2 - (0.104 + 5 / round(1000 / 104, 4)) / 2)
 
 
 def test_a_signal_you_took_is_not_reported_as_missed(tmp_path):
@@ -404,14 +404,14 @@ def _with_setup(bar, *, entry=104.0, stop=102.5, target=106.0, intrabar=False):
 
 def test_a_fired_setup_trades_only_when_its_toggle_is_on(tmp_path):
     db = _db(tmp_path)
-    sess = _session([_with_setup(_bar(0))])
+    sess = _session([_with_setup(_bar(0)), _bar(1)])
     assert sess.bars[0].bots.any_fired is True
     replay.apply_bar(sess, 0, {**_ALL_BOTS, "setups": False}, db)
     replay.apply_setups(sess, 0, _NO_BOTS, db)
     assert [r["trader"] for r in replay.load_book(db)] == []             # bar fires no bot
     replay.apply_bar(sess, 0, {**_NO_BOTS, "setups": True}, db)          # apply_bar ignores it
     assert replay.load_book(db) == []
-    replay.apply_setups(sess, 0, {**_NO_BOTS, "setups": True}, db)
+    replay.apply_setups(sess, 1, {**_NO_BOTS, "setups": True}, db)
     [row] = replay.load_book(db)
     assert row["trader"] == "xfade-dbl-bottom" and row["status"] == "open"
 
@@ -419,11 +419,11 @@ def test_a_fired_setup_trades_only_when_its_toggle_is_on(tmp_path):
 def test_a_resting_setup_order_stopped_inside_its_fill_bar_is_a_full_loss(tmp_path):
     db = _db(tmp_path)
     sess = _session([_with_setup(_bar(0, low=102.0), stop=102.5, intrabar=True),
-                     _with_setup(_bar(1), stop=102.5, intrabar=True)])
-    replay.apply_setups(sess, 0, {**_NO_BOTS, "setups": True}, db)
+                     _with_setup(_bar(1, low=102.0), stop=102.5, intrabar=True)])
+    replay.apply_setups(sess, 1, {**_NO_BOTS, "setups": True}, db)
     [row] = replay.load_book(db)
     assert row["close_reason"] == "stop_hit" and row["exit_price"] == 102.5
-    assert replay.trade_r(row) == -1.0
+    assert replay.trade_r(row) == pytest.approx(-1 - (5 / row["shares"] + 0.104) / 1.5)
 
 
 def test_the_setups_family_is_a_replay_toggle_and_a_scan_family():

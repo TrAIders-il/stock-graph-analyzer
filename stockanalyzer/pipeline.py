@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from .analysis.asof import refreshed
 from .analysis.engine import TimeframeReport, analyze_timeframe
 from .data.finnhub import CompanyInfo, FinnhubClient, Quote
 from .data.providers import ProviderError, get_provider
@@ -101,7 +102,9 @@ def _fallback_quote(reports: dict[Timeframe, TimeframeReport]) -> Quote | None:
     if price is None:
         return None
     return Quote(float(price), regular_close=reg_close if reg_close is not None else float(price),
-                 prev_close=prev_close, source="derived")
+                 prev_close=prev_close, source="derived",
+                 observed_ts=(intraday.df.index[-1].timestamp()
+                              if intraday is not None and len(intraday.df) else None))
 
 
 PREFETCH_WORKERS = 8
@@ -211,6 +214,13 @@ def analyze_ticker(
                         company, quote, earnings_date = enriched
                 except Exception as exc:  # never let enrichment break the core report
                     errors["finnhub"] = str(exc)
+
+    # The charts were downloaded at different times. Live decisions need them all at one.
+    if live_mode:
+        try:
+            frames = refreshed(frames)
+        except Exception as exc:  # an odd frame: decide on the charts as they came
+            errors["refresh"] = str(exc)
 
     # The indicator maths is pure CPU: threads only add GIL contention to it
     # (measured 3x slower in the pool), so it runs here, in timeframe order.

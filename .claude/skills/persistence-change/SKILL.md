@@ -31,7 +31,7 @@ domain module (functional API, keyword-only user_id)   virtualbook.py, papertrad
 - Every user-owned row carries `user_id`; every repository method filters on it.
   Trades: unique partial index on active `(user_id, ticker, trader)`.
   Book analytics live on `TradeRepository`: `stats` / pure `trade_stats(rows)`,
-  `algorithm_correctness` (idea level, by `cohort_id`, excludes managed),
+  `algorithm_correctness` (idea level, by `idea_id`, excludes managed),
   `managed_vs_fixed`, `losing_trade_patterns`, `closed_trades`.
 - JSON columns (`snapshot`, indicator `payload`) are portable: aggregate them in
   Python, not with dialect-specific JSON SQL.

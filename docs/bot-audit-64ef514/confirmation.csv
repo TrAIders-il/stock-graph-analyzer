@@ -1,0 +1,3 @@
+sample,bot,n,dates,gross,fee_only,net,total,win_pct,pf,low,high,no_best,drawdown,double_drag
+all,close,440,378,-0.157,-5.157,-6.432,-2830.025,42.955,0.514,-8.677,-4.13,-6.724,3012.236,-7.706
+all,close-volume,164,158,1.983,-3.017,-4.293,-704.061,47.561,0.637,-7.693,-0.845,-4.736,732.715,-5.569

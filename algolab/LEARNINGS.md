@@ -25,7 +25,7 @@ How to use this file:
   sub-group claim (per-setup, per-band, per-check) is actionable.
 - **Independence > raw count.** The book copies one plan across bot-GO / bot-70 /
   bot-BRK / me, so N rows ≠ N independent bets. Always judge the *algorithm* on
-  the **idea-level** view (`algorithm_correctness`, deduped by `cohort_id`), and
+  the **idea-level** view (`algorithm_correctness`, deduped by `idea_id`), and
   use the per-bot view only to ask "which *rule* earns its place."
 - **Don't fish across all the checks.** There are ~22 swing-checks. If you test
   all of them for an "edge" after the fact, one will look significant by chance.
@@ -1338,3 +1338,325 @@ book identical (+2.40 R); `xfade-early-1r` adds 30 trades / 22 days, 63% wins, +
 trade after the fee. Same period as the screen above, so it is not a second confirmation.
 
 **How we'll know:** H23's row.
+
+---
+
+### 2026-12-29 — Gate measurement review on 64ef514
+
+Local research candidate. Repair the forming 30-minute bar from known five-minute
+prints. Reprice simulated fills with the original stop, actual share count,
+round-trip broker fee and execution estimate. Preserve native and modeled results
+separately. Compare paired dollars per session including quiet dates, report signed
+ETF groups and require review for missing evidence or declines hidden by trimming.
+Use --history full --all-days for broad comparisons. A regression pass does not
+authorize trading. No live entry thresholds, broker wiring or bot switches changed.
+
+The prior early double-bottom screen reproduced +$0.63 per $1,000 trade after
+commission, falling to -$0.42 after execution drag. The same dates are not a
+holdout. Corrected measurement needs fresh prospective data, aligned ETF references
+and executable fills before making any promotion claim. Keep H20, H21 and H23 open
+under their existing dates. See docs/bot-audit-64ef514/README.md.
+
+**Same day, accounting (no decision change).** Net profit now means the same thing everywhere:
+raw fills, less the fee, less the modeled spread and slippage, each once (`docs/accounting.md`).
+Reports had been calling "net + fee" the result before costs, which hid the drag inside it.
+`analyze.py` added $0.02 back to exits that never had it taken off, and its net R left the fee
+out. Its cost table is now an explicit normalized comparison beside the booked dollars.
+Trades booked earlier keep their P&L. Their net has paid fewer costs, so never read an older
+bot's booked average against a newer one's: compare the normalized columns.
+
+**Same day, execution (this one changes decisions).** The note above says no live entry
+threshold changed. That is still true, but the branch now also changes when and at what
+price bots trade: fills only from a fresh quote after the signal, gapped stops at the real
+price, exits before entries, day trades sold at 15:55, one position per underlying, exchange
+holidays, and no fills or level reads from bars that were not finished. Full list and
+status: docs/bot-audit-64ef514/checkpoint.md. Why: earlier replays could buy at a price that
+had already gone by. It worked if live fills match the replay's next-open fills on the same
+signals; judge the bots again only on trades opened after it ships, never against their older
+averages.
+
+**What it did to the replay** (SNXX, SNDQ, NBIZ, 2026-10-27 to 12-23; docs/bot-audit-64ef514/attribution.md).
+The old code reported +$1,386 on 130 paper trades. Paying every cost leaves +$642. Fills that could
+have happened leave +$425 on 113 trades. The cost step is certain. The fill step (−$217) hangs on one
+SNXX trade on 2026-11-05 that was bought $1.92 under the first price available after its signal;
+without that date it is +$132. So do not read it as "the fixes hurt the bots". Too few dates to
+judge any bot, and the sessions were already known.
+
+**Same day, the rest of the fix plan** (docs/bot-audit-64ef514/fix-plan.md, status table).
+Decision inputs that changed again: the app takes no reversal entry outside the session, level
+fade can fire from 09:30 in the replay and harness as it does live, a quote without a time is
+refused, and a portfolio bot no longer stops at one missing bar. `SwingPlan.vetoes` names the GO
+gates a plan failed; it is information only.
+
+**`bot-70` can never trade.** A plan is actionable only when it is GO or waits for a breakout, and
+`bot-70` wants an actionable plan that is neither. Its empty record says nothing about score 70.
+
+**Five shadows, frozen today** (`algolab/shadows.py`; they trade nothing):
+
+| Shadow | Parent | The one changed rule |
+|---|---|---|
+| `shadow-gap-clock-volume` | `bot-gap-mgd` | Break volume against the same clock time of the last 20 sessions |
+| `shadow-rev-trend-regular` | `rev-trend-confirm` | Day card from regular-session bars only |
+| `shadow-rev-strong-regular` | `rev-strong-touch` | Day card from regular-session bars only |
+| `shadow-rev-strong-volstop` | `rev-strong-touch` | Volatility stop, without the other rules of `rev-strong-vol` |
+| `shadow-swing-near-miss` | `bot-70` | Score 70+ and stopped only by soft gates |
+
+**How we'll know:** sessions from 2026-12-29 on only. Read a shadow after 30 dates on which it and
+its parent differ, not before, and judge the five as one family (Holm), because the best of five
+looks good by chance. A shadow that wins becomes a new bot in its own `[ALGO]` change.
+
+### 2026-12-30 — Review of phases 1 to 3 implemented: prices, funds, broker exits, statistics (ALGORITHM CHANGE, on paper only)
+
+Source: docs/bot-audit-64ef514/astra-opus-review.md. No scoring rule, threshold or switch changed, but
+some scores do, because the RSI they read was wrong. The broker router is still connected to nothing.
+
+**What decides differently now:**
+
+- **Funds.** Yahoo files the new funds ANTC and ANTQ as ordinary shares, so the app read their own
+  chart instead of ANT's and could hold both opposites. They are now recognized by name. Index
+  funds (SOXL, TQQQ) read their levels from the plain fund. A failed lookup is tried again, and
+  until a ticker is known, setups that need the underlying stand aside. Expect more signals on
+  these funds and none on unknown ones.
+- **Prices and time.** A price older than the last one acted on is skipped. Each decision reads its
+  own clock; with many tickers the last one used to run on a time minutes old.
+- **RSI** is unknown while it warms up (it read 100) and 50 on a flat price. A real reading of 0
+  counts as 0, not as missing. **This moves scores:** the false 100s produced "bearish RSI
+  divergence" on short frames. On the frozen data 8 of 200 plans score 3 to 6 points higher, and
+  among 200 stress points 9 scores move (O 67 → 40, INTC 44 → 55) and 2 plans no longer arm a
+  breakout. No bot decision flipped in the 200 plans.
+
+**What is counted differently, without changing a decision:**
+
+- **Idea** is now underlying + direction + setup + signal time (`idea_id`), not exact prices. Older
+  idea counts were too high: a 2x fund and its stock on one signal were two ideas.
+- **Range of a win rate** counts days. The old 95% range held the truth 72% to 85% of the time when
+  ideas of a day moved together, the new one 94% to 99%.
+- **Journal:** the open is judged first, so a gap through the stop costs the gap. Alerts already
+  final keep their result.
+- **Gate:** correct and better are two questions (docs/algo-gate.md). A declared correction is no
+  longer held because history earned less with it; the cost is printed first instead. Merging is
+  still the owner's decision.
+
+**The significance test was wrong.** The block bootstrap said "p under 1%" on 4.5% of worthless
+30-date comparisons. Groups of 5 sessions with a Student t say it 0.5% to 1.6% of the time. A
+"significant" replay result from before today may be weaker than it looked: rerun it.
+
+**How often the new verdicts are wrong** (`python algolab/calibrate.py --runs 2000`, invented results):
+
+| Truth, 120 sessions | Shadow verdict says "better" | Gate says "improvement" |
+|---|---:|---:|
+| No effect | 0.1% to 2.9% | 0% to 2.6% |
+| +$5 a session | 95% to 99.9% | 92% to 99.6% |
+| +$2 a session | 19% to 31% | not measured |
+| Differs on only 20% of dates | inconclusive, about 86% | |
+
+So a small real edge will usually be missed. That is the price of not promoting noise.
+
+**The shadow design is replaced before any result** (supersedes "judge the five as one family" and
+the 30-date rule of 2026-12-29). `DESIGNS` in `algolab/shadows.py` fixes everything in advance:
+`shadow-gap-clock-volume` and `shadow-rev-strong-volstop`; SNXX SNDQ NBIZ ANTC ANTQ SOXL; 2027-01-04
+to 2027-06-30; at least 30 changed dates; at least $1 a session; read once, at the end. The two
+were chosen for how often they differ from their parent (6 and 9 of 20 sessions to 2026-12-23).
+Their profit there was not looked at. With that spread the test finds an edge of $8 and
+$5 a session at least 85% of the time, and usually misses smaller ones. The other three shadows can still be run, as exploration only.
+
+**R misleads on tiny stops.** In the small replay one trade lost $6.82 and that was -8.35 R, because
+its stop was a few cents away. Read dollars beside R before calling a setup broken.
+
+**The frozen backtest looks better, and that is not an improvement.** It went from 32 trades at 75%
+wins to 26 at 88%. Four of the six that left were "bought" above their own target and "sold" at the
+target, for -5% to -17%. The other two are the plans that no longer arm.
+
+**Open, not changed: RSI on the 1-month frame sees only 22 daily bars.** That is too few for a
+Wilder average to settle. Over 7,442 frozen stock-days it is 8.8 points from the RSI of the full
+history (median), and it disagrees on overbought or oversold on 24% of days. PLTR on 2026-03-09 read
+84 instead of 60. The score, the divergence signals and the "not overextended" check read it, live
+and in the replay alike. Computing indicators on a longer history and then cutting the frame would
+fix it. That changes scores broadly, so it needs its own `[ALGO]` change and a replay.
+
+**ANTC is barely testable:** none of its 21 sessions had complete 5-minute bars, ANTQ had 9. The
+replay leaves such days out on both sides and lists them.
+
+#### Same day, second part: does the replay trade like the app?
+
+Checked with `scripts/live_parity.py`: the radar worker's own code run through 40 past sessions (SNXX,
+SNDQ, NBIZ, SOXL) and compared trade by trade. Table and method: `docs/replay-parity.md`.
+
+- **Setups match.** 29 of 29 trades had the same bar, stop, target and exit reason. A setup may be
+  studied on the replay.
+- **Reversal bots do not.** 1 of 16 matched. The worker lost $101 where the replay earned $14. Live
+  they buy a touch inside a bar; the replay sees only how the bar ended. **Every earlier replay or
+  screen result of a `rev-*` bot is unreliable**, the `rev-*-vol` choice of 2026-11-26 included.
+  The registered `shadow-rev-strong-volstop` has the same fault: its report says so, and it should be
+  dropped or its parent changed before 2027-01-04.
+- **Gap bots** take the same signals one or two minutes earlier, at 0.2% to 0.4% another price.
+- **A paper stop costs a little more than the replay says:** the worker looks every 30 seconds. $11 over
+  seven stops, one of them $7.
+
+**One account of $10,000 for all bots, two months** (SNXX, SNDQ, NBIZ, SOXL, 2026-10-29 to 12-28, 38
+sessions, every day replayed; `docs/accounting.md` has the rules):
+
+| Bots | `64ef514` net $ | Now net $ | Now, worst fall $ | Fills | Refused |
+|---|---:|---:|---:|---:|---:|
+| Finished-bar bots | -276.75 | **-253.81** | 374.12 | 55 | 55 |
+| All live bots (not reliable) | -218.48 | -251.42 | 385.18 | 79 | 77 |
+
+That is -$6.68 a session, give or take $11.83. **Nobody has shown that these bots earn money, or lose it, or
+that the new version trades better** (+$0.60 a session, give or take $6.36). `xfade-dbl-bottom` alone
+is -$289 before the account refuses anything. Half the orders are refused, nearly always because the
+account already holds that fund: the bots ask for the same trade.
+
+**What decides differently because of it:**
+
+- **Live charts.** The app kept its 6-month chart for 6 hours, the yearly one for 12, the weekly one for
+  24, and their "today" with them, so the guards judged the morning's price all afternoon (up to 18% off
+  on SNXX and NBIZ). Today's part now comes from the 5-minute chart at every look. In 31 sessions
+  this changed 4 reversal trades, and no setup or gap trade.
+- **Unknown funds.** A bot refuses a second position while it is not known what both follow.
+- **Scored bots** see two and five trading days, not calendar days. On a Monday Friday was missing.
+
+**What only the replay numbers feel:** those same trading days, two charts it lacked (year to date, 5
+years), older sessions with their full 6-month and yearly charts, and an entry later inside the bar
+when the open is refused but the bar comes down to an acceptable price, as the live bot does.
+Older replay results are not comparable with new ones.
+
+**Open, not changed.** (1) Should the gap and reversal bots decide on finished bars? Tried on the 40
+sessions: the gap bots then take exactly the replay's signals. The reversal bots take 4 of 5 and add 4
+of their own, because they also compare the price of the moment, not the bar's close, with the
+support. They need both changes before a replay can judge them. (2) In the first days of January the year-to-date chart has one to three
+bars and can read fully bullish or bearish, about 8 points of the investor score. (3) Nothing here was
+compared with the trades the NUC really booked.
+
+**How we'll know it worked:** (1) no two funds on one stock are held together; (2) live fills on
+ANTC, ANTQ and SOXL match the replay's fills on the same signals; (3) the registered shadows give
+one verdict after 2027-06-30. Judge bots only on trades opened after this ships.
+
+### 2026-12-30 — Follow-up review of e9cbcaa, execution and gate only
+
+The [review and next cycle](../docs/bot-audit-64ef514/next-cycle.md) supersedes the shadow
+verdict expectation above. Gap and reversal shadows retain their registrations and remain
+exploratory until live timing is reproducible. A matching signal can hide a different exit.
+Record the price and dollar differences. Use completed-bar account results for the improvement
+check and require evidence from tests that actually passed.
+
+The four-fund cache reproduces −$253.81 on 38 usable dates at bot stakes. Only 18 of 121
+first signals clear the separate $300 default order and fresh $30 risk screen. Do not infer
+router results from the bot-stake account. In simulated recovery a missing entry record could
+falsely mark a ten-share position closed after its stop was canceled. Persist an emergency
+and reconcile before retrying. No setup or live deployment changed.
+
+### 2026-12-30 — Answer to the follow-up review: capacity before setups
+
+Details: [next-cycle-response.md](../docs/bot-audit-64ef514/next-cycle-response.md). No live bot
+decides anything differently because of this entry.
+
+- **The replay's shared account and the real broker router agree on all 121 orders** (four funds, 38
+  sessions, `scripts/account_check.py`). Refusals match by reason too.
+- **Account limits decide more than the setups do.** At $300 per order and $30 a day the router takes
+  8 of 121 orders; 103 don't pay the fee. A setup result at $1,000 says nothing about such an account.
+  Fix the owner's limits before any setup experiment. Do not choose limits from this sample.
+- **`xfade-early-1r`:** in 27 of 37 entries the neckline is nearer than the target. A rule that wants
+  that room to pay the costs would keep 13 of 32 at the bots' stake and none at $300. Counted without
+  reading results. It needs about 81 new sessions to reach 30 changed dates.
+- **Which bots a replay may promote:** only those seen to trade like the worker at least five times
+  (`xfade-dbl-bottom`, `xfade-score`, `xfade-early-1r`). "No known mismatch" is not a match.
+- **Both registered shadows can't give a verdict any more** (gap and reversal read the unfinished bar).
+  Correction to the entry above, which said the gap shadow could stay.
+
+**How we'll know it was right:** `account_check.py` keeps reporting 0 differences after changes to
+either side, and the live trades agree with the replay on new `xfade-*` signals.
+
+### 2026-12-30 — What an improvement claim must prove (gate only, not executed yet)
+
+Details: [gate-evidence-report.md](../docs/bot-audit-64ef514/gate-evidence-report.md). No bot, setup or
+parameter changed. **None of this code has been run yet**: the points below follow from reading it.
+
+- **The five-match rule of the entry above is withdrawn.** Five matches leave room for the replay to be
+  wrong on 45% of the trades, and the counts stayed valid after any edit of the bot. A claim now needs a
+  file bound to code, bars and sessions, with 29 independent signals and no trade that differs. No such
+  file exists, so **no bot can be promoted from a replay today**.
+- **A registration date proved nothing.** The rule must be committed and pushed before its first judged
+  session. All sessions up to today are selection data.
+- **One bar late counted as the same trade** (390 seconds), and 0.25% of the price can be over 0.1 R.
+  "29 of 29" was measured that way and has to be measured again.
+- **"All 121 orders agree" compared taken, refused and the reason, not shares, cash or cents per order.**
+  Nor could it see a fault in code that both programs share. Fills were always the replay's own.
+
+**How we'll know it worked:** the negative controls in `tests/test_algo_evidence.py` pass, and the first
+real parity file either proves a bot or names the trades that differ.
+
+### 2026-12-30 — Corrections to the entry above (gate only, not executed yet)
+
+No bot, setup or parameter changed.
+
+- **29 signals are a floor for coverage, not 95% confidence.** Signals of one day move together.
+- **A session with one minute bar counted as seen.** Now one missing minute holds the parity file. Illiquid
+  funds may never reach that, so look at which minutes are missing before planning on a bot.
+- **A test that can't run on the old code proves no repair.** Neither does "0 orders differ" prove equal
+  dollars: half-cent entries cost the broker's side $0.29 on December 9.
+- **After a freeze, a changed rule needs new sessions. A repaired measuring tool needs a new measurement.**
+
+**How we'll know it worked:** the paired controls in the three test files pass, and the first parity run
+says how many sessions of SNXX, SNDQ, NBIZ and SOXL have every minute.
+
+### 2026-12-30 — Archive, trace, account and drift checks (gate only, last fixes not executed yet)
+
+No bot, setup or parameter changed. An improvement now also needs an independent account check and a gain
+larger than the dollars by which worker and replay differ. Corrections need neither.
+
+- **28 failing tests were one gate fault, not old fixtures.** The gate overwrote the independent account
+  check with the replay's own account. Look for the fault in the gate before editing a fixture.
+- **Bars are now collected, not replaced.** 29 signals don't fit into Yahoo's 30 days of 1-minute bars, so
+  `live_parity.py load` has to run at least every three weeks.
+- **Drift is averaged over all exits.** Stops slip more than targets. Look at them apart once there are
+  enough, before trusting a gain that rests on stops.
+
+**How we'll know it worked:** the five test files in the
+[report](../docs/bot-audit-64ef514/gate-evidence-report.md) pass, and one replay goes through account check
+and verdict in one piece.
+
+### 2026-12-30 — Drift per exit, older disputed bars, first parity runs (gate only)
+
+No bot, setup or parameter changed. The five test files of the entry above passed (200, run by Astra). The
+code of this entry has not been run yet.
+
+- **An average over exits hides the rare one.** 29 exact targets and one stop that slipped 0.2 R gave
+  0.02 R a trade, for stops too. Each exit is now charged by its own kind, at the widest gap seen.
+- **A disputed bar from before the window counts too.** The first session reads years of older bars.
+- **Real minutes, December 4, SNXX and SNDQ:** six trades on the same signals with small dollar
+  differences, and one losing `rev-strong-touch` trade that only the worker made. Nothing is promoted.
+- **NBIZ has no session with every minute** in the bars fetched for December 3 to 30. While that rule
+  stands, it can't be parity evidence, and neither can the `etf` universe, which contains it.
+
+**How we'll know it worked:** the tests named in the report pass. Then count how often downloads disagree
+and how far real stops slip before loosening either rule.
+
+### 2026-12-31 — Closed doors in the app and the worker's shutdown (ALGORITHM CHANGE, on paper only, not executed yet)
+
+No setup, score, threshold or stake changed. The app's callers already passed a price and a phase, so no
+different entries are expected.
+
+- **An unknown phase or price is not permission.** `_run_bots` and `_run_reversal_bots` listed the phases
+  that block, so a call without one could enter, at the plan's price. They now name the phase that allows.
+  The app's setup bots also stand aside outside the session, as the worker's do.
+- **The worker gave up its lease while its protection thread could still mark.** It now waits for the pass.
+- **Cancelling an armed order never sells.** If the order filled meanwhile, the position stays open.
+- **A known broker commission** changes only by a person's correction, which keeps the old amount.
+- **Radar removal stops trailing.** The protection pass services stops, targets and the close. A managed
+  bot's stop is no longer tightened once its ticker leaves the radar. Open, not changed.
+- **200 drifted golden plans, two causes found by reading the code:** the new `vetoes` field on every plan,
+  and the RSI warm-up fix of 2026-12-30 on some. Compare old fields apart from new ones, or one harmless
+  addition hides the plans whose score moved.
+
+- **Reviewed the same day:** Astra ran 187 focused tests (passed, 2 skipped) and `ta_drift.py` (exit 0), and
+  accepted the seven execution changes and the RSI correction. All 200 plans gained `vetoes`, 52 changed
+  another field, and none still differed with the old RSI. The scores moved: AAPL conviction 94 to 97, CRCL
+  47 to 50. Scores from before the RSI fix do not compare with later ones.
+- **An indicator that is still warming up must read as unknown.** RSI 100 in the warm-up made a later, higher
+  high look weaker, so it could invent a bearish divergence.
+- **New pins and goldens come from a script that accepts only the reviewed difference.** `repin.py --write` and
+  `ta_drift.py --freeze` have not run yet; six pins and the golden stay red until then.
+
+**How we'll know it worked:** the tests listed in
+[pinned-functions.md](../docs/bot-audit-64ef514/pinned-functions.md) pass on SQLite and PostgreSQL, and
+`docs/bot-audit-64ef514/ta_drift.py` exits 0. The full minute algo gate has not run: the hold stays.

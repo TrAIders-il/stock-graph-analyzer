@@ -4,8 +4,11 @@ from __future__ import annotations
 import pytest
 
 from stockanalyzer import costs, virtualbook as vb
+from tests.conftest import looked_up
 
-FEE_PCT = costs.ACCOUNT_FEE / vb.STAKE_USD * 100      # the $5 round trip, in % of the stake
+# What a $1,000 trade at $14 pays, in % of the stake: the $5 round-trip fee, and $0.02 a
+# share of spread and slippage (more than 0.10% of $14).
+COST_PCT = 0.5 + 0.02 / 14.0 * 100
 
 
 def _open(owner, **kw):
@@ -30,8 +33,8 @@ def test_mark_stop_hit_is_conservative(owner):
     assert len(changed) == 1
     c = changed[0]
     assert c["status"] == "closed" and c["close_reason"] == "stop_hit"
-    assert c["exit_price"] == 13.3                             # exits AT the stop
-    assert c["pnl_pct"] == round((13.3 / 14.0 - 1) * 100 - FEE_PCT, 2)
+    assert c["exit_price"] == 13.2  # through-stop quote
+    assert c["pnl_pct"] == round((13.2 / 14.0 - 1) * 100 - COST_PCT, 2)
     assert c["pnl_usd"] < 0
 
 
@@ -39,7 +42,7 @@ def test_mark_target_hit(owner):
     _open(owner)
     changed = vb.mark("NOK", 14.9, now=1_000_100.0, user_id=owner)
     assert changed[0]["close_reason"] == "target_hit"
-    assert changed[0]["pnl_pct"] == round((14.8 / 14.0 - 1) * 100 - FEE_PCT, 2)
+    assert changed[0]["pnl_pct"] == round((14.8 / 14.0 - 1) * 100 - COST_PCT, 2)
 
 
 def test_mark_expiry_at_market(owner):
@@ -104,7 +107,7 @@ def test_manual_close(owner):
     pos = _open(owner)
     closed = vb.close_position(pos["id"], 14.4, now=1_000_100.0, user_id=owner)
     assert closed["close_reason"] == "manual"
-    assert closed["pnl_pct"] == round((14.4 / 14.0 - 1) * 100 - FEE_PCT, 2)
+    assert closed["pnl_pct"] == round((14.4 / 14.0 - 1) * 100 - COST_PCT, 2)
     assert vb.has_open("NOK", "me", user_id=owner) is False
 
 
@@ -114,10 +117,10 @@ def test_custom_stake_scales_pnl(owner):
     assert pos["shares"] == round(2500.0 / 14.0, 4)
     changed = vb.mark("NOK", 14.9, now=1_000_100.0, user_id=owner)   # target hit
     c = changed[0]
-    # Gross P&L $ scales with the stake; the fee is fixed, so it weighs less.
-    expected = round((14.8 - 14.0) * (2500.0 / 14.0) - costs.ACCOUNT_FEE, 2)
+    # Gross P&L $ and the per-share cost scale with the stake; the fee is fixed, so it weighs less.
+    expected = round((14.8 - 14.0 - 0.02) * (2500.0 / 14.0) - costs.ACCOUNT_FEE, 2)
     assert c["pnl_usd"] == expected
-    assert c["pnl_pct"] == round((14.8 / 14.0 - 1) * 100 - costs.ACCOUNT_FEE / 25, 2)
+    assert c["pnl_pct"] == round((14.8 / 14.0 - 1) * 100 - 0.02 / 14.0 * 100 - costs.ACCOUNT_FEE / 25, 2)
 
 
 def test_stats_by_trader_band_setup(owner):
@@ -140,6 +143,7 @@ def test_bot_report_covers_every_trader_with_live_and_unrealized(owner):
         pos = _open(owner, trader=t, ticker=f"T{i}")
         vb.close_position(pos["id"], 14.7 if i % 2 else 13.5, now=1_000_100.0,
                           user_id=owner)
+    looked_up(owner, "LIVE", "NOPX")
     _open(owner, trader="rev-trend-confirm", ticker="LIVE")         # open, priced
     _open(owner, trader="rev-trend-confirm", ticker="NOPX")         # open, unpriced
     _open(owner, trader="bot-BRK", ticker="ARM", kind="breakout_wait", trigger=14.2)
@@ -150,7 +154,7 @@ def test_bot_report_covers_every_trader_with_live_and_unrealized(owner):
     rc = rows["rev-trend-confirm"]
     assert rc["closed"] == 0 and rc["open"] == 2
     assert rc["unrealized_usd"] == round(
-        (15.0 - 14.0) * vb.STAKE_USD / 14.0 - costs.ACCOUNT_FEE, 2)
+        (15.0 - 14.0 - 0.02) * vb.STAKE_USD / 14.0 - costs.ACCOUNT_FEE, 2)
     assert rep["unpriced"] == 1                                      # NOPX unknown, not $0
     assert rows["bot-BRK"]["armed"] == 1 and rows["bot-BRK"]["closed"] == 1
     assert rows["bot-GO"]["total_usd"] == rows["bot-GO"]["realized_usd"]
@@ -217,8 +221,8 @@ def test_a_bot_is_refused_a_trade_the_fee_eats(owner):
     assert vb.load(user_id=owner) == []
     # A refusal does not use up the bot's one entry of the day.
     assert vb.has_open("NOK", "bot-GO", user_id=owner) is False
-    # +1.5% = $15 gross, $10 net: exactly enough.
-    row = _open(owner, trader="bot-GO", entry=100.0, stop=98.0, target=101.5)
+    # +1.6% = $16 gross, $10 net after $1 drag: exactly enough.
+    row = _open(owner, trader="bot-GO", entry=100.0, stop=98.0, target=101.6)
     assert row["status"] == "open" and row["fee_usd"] == 5.0
 
 
@@ -226,12 +230,12 @@ def test_a_person_may_take_a_trade_the_fee_eats(owner):
     assert _open(owner, entry=100.0, stop=99.0, target=100.5)["status"] == "open"
 
 
-def test_a_move_smaller_than_the_fee_is_a_loss(owner):
+def test_a_move_smaller_than_its_costs_is_a_loss(owner):
     pos = _open(owner, entry=100.0, stop=98.0, target=104.0)
-    assert vb.unrealized_usd(pos, 100.4) == -1.0
+    assert vb.unrealized_usd(pos, 100.4) == -2.0       # +$4, less $5 fees and $1 execution
     c = vb.close_position(pos["id"], 100.4, now=1_000_100.0, user_id=owner)
     assert c["exit_price"] == 100.4                    # the fill price stays the fill price
-    assert c["pnl_usd"] == -1.0 and c["pnl_pct"] == -0.1
+    assert c["pnl_usd"] == -2.0 and c["pnl_pct"] == -0.2
     assert vb.stats(vb.load(user_id=owner))["totals"]["losses"] == 1
 
 
@@ -242,8 +246,8 @@ def test_a_cancelled_order_pays_no_fee(owner):
 
 def test_entry_check_counts_the_fee_on_both_sides():
     c = costs.entry_check(100.0, 98.0, 104.0)
-    assert c.ok and c.net_target == pytest.approx(35.0) and c.net_risk == pytest.approx(25.0)
-    assert c.net_rr == pytest.approx(1.4)              # 2.0 before the fee
+    assert c.ok and c.net_target == pytest.approx(34.0) and c.net_risk == pytest.approx(26.0)
+    assert c.net_rr == pytest.approx(34 / 26)              # 2.0 before the fee
     # The fee is fixed: the same trade on a small stake isn't worth it.
     assert not costs.entry_check(100.0, 98.0, 104.0, 300.0).ok
     assert not costs.entry_check(0.0, 0.0, 0.0).ok

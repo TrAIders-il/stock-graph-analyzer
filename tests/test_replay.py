@@ -168,7 +168,7 @@ def test_opening_range_is_measured_from_the_completed_first_15_minutes(sess):
 def test_session_full_is_the_whole_day_not_the_replay_window(sess):
     """The reveal frame holds the open too — it is the only thing allowed to."""
     assert len(sess.session_full) == _BARS_PER_DAY
-    assert len(sess.bars) < len(sess.session_full)
+    assert len(sess.bars) == len(sess.session_full)
 
 
 def test_replayable_days_drops_the_earliest_session():
@@ -322,9 +322,9 @@ def test_every_bar_reads_every_setup_variant_on_a_full_session(sess, hist):
     from stockanalyzer.setups import SETUPS
     from stockanalyzer.setups.harness import MIN_SESSION_BARS
     names = {cfg.name for m in SETUPS.values() for cfg in m.VARIANTS}
-    # The fixture's short day is skipped, exactly as the harness skips it ...
+    # A short afternoon must not suppress earlier reads ...
     assert len(sess.session_full) < MIN_SESSION_BARS
-    assert all(b.bots.setups == () for b in sess.bars)
+    assert all({d.variant for d in b.bots.setups} == names for b in sess.bars)
     # ... and a full session reads every variant on every bar.
     full = replay._setup_reads(hist["i5"], hist["daily"].get(replay.Timeframe.Y1), _DAY,
                                100.0, pd.DataFrame(100.0, columns=sess.session_full.columns,

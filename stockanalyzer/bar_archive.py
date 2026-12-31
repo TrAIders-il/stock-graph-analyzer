@@ -229,23 +229,34 @@ def update(ticker: str, client: TwelveDataHistory, repo: BarArchiveRepository,
     return Result(ticker, "saved", client.used - used, stored, covered)
 
 
-def repaired_volume(bars: pd.DataFrame) -> pd.Series:
-    """Volume with the provider's glitch bars replaced by their surroundings' median.
+WARM_UP = 3        # prints of a session before a volume can be judged at all
 
-    In Twelve Data's history some bars carry the session's running total instead of
-    their own volume, sometimes many close together; their prices are right. Checked
-    against Yahoo's last 60 days on 2026-12-22: 1% of INTC and SNDK bars, 3% of SOXL,
-    11% of NVDA. This caught 94-95% of them (NVDA 82%) with no false hit. Such a bar is more than 5x the median of
-    the 12 bars around it and at least half of everything traded in the session before
-    it. A real burst of volume is small next to the day so far."""
+
+def volume_flags(bars: pd.DataFrame) -> pd.Series:
+    """What ``repaired_volume`` did with each print: ``"warm-up"`` (one of the session's
+    first prints, too early to judge, left as it is), ``"suspicious"`` (replaced by the
+    recent median) or ``""``. The raw volumes stay in the archive (``load(raw=True)``), so a
+    volume study can drop the flagged prints or run on both."""
+    flags = pd.Series("", index=bars.index, dtype=object)
+    if bars.empty:
+        return flags
+    early = bars.groupby(bars.index.tz_convert(ET).date).cumcount() < WARM_UP
+    flags[repaired_volume(bars) != bars["volume"].astype(float)] = "suspicious"
+    flags[early] = "warm-up"
+    return flags
+
+
+def repaired_volume(bars: pd.DataFrame) -> pd.Series:
+    """Causal glitch repair using up to twelve preceding prints within the session.
+    See ``volume_flags`` for which prints it could not judge and which it replaced."""
     fixed = bars["volume"].astype(float).copy()
     if bars.empty:
         return fixed
     for _, vol in fixed.groupby(bars.index.tz_convert(ET).date):
-        around = vol.rolling(13, center=True, min_periods=4).median().to_numpy()
+        around = vol.shift(1).rolling(12, min_periods=WARM_UP).median().to_numpy()
         so_far = 0.0
         for i, (x, typical) in enumerate(zip(vol.to_numpy(), around)):
-            if i >= 3 and x > 5 * typical and x >= 0.5 * so_far:
+            if i >= WARM_UP and x > 5 * typical and x >= 0.5 * so_far:
                 x = typical                     # keeps the running total honest
                 fixed[vol.index[i]] = x
             so_far += x

@@ -1,38 +1,55 @@
-"""The list of trades, the same on every report: what each one made after fees, in $ and out
+"""The list of trades, the same on every report: what each one made after its costs, in $ and out
 of the money put into it. A click on any cell opens that trade with its chart."""
 from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
 
-from stockanalyzer import rangereport
+from stockanalyzer import costs, rangereport
 from stockanalyzer.ui import theme, trade_story
 
 NET, NET_PCT = "net profit $", "net %"
 _USD = st.column_config.NumberColumn(format="dollar")
 _PRICE = st.column_config.NumberColumn(format="%.2f")
+EXECUTION = st.column_config.NumberColumn(
+    format="dollar", help=f"Modeled spread and slippage of the buy and the sell: "
+    f"${costs.PER_SHARE:.2f} a share or {costs.BPS / 100:.2f}% of the price, whichever is more. "
+    "Empty for trades booked before it was recorded.")
+_PAID = {costs.MODELED: "fee + execution", costs.FEE_ONLY: "fee only", costs.NO_COSTS: "none"}
 COLUMNS = {
     "open": st.column_config.TextColumn("", width=80),
-    NET: st.column_config.NumberColumn(format="dollar", help="What the trade made after the fees "
-                                       "of its buy and its sell"),
+    NET: st.column_config.NumberColumn(format="dollar", help="What the trade made after the fee "
+                                       "and the execution cost of its buy and its sell"),
     NET_PCT: st.column_config.NumberColumn(format="%+.2f%%", help="Net profit out of the money put "
                                            "into the trade"),
-    "invested $": _USD, "fees $": _USD, "day $": _USD, "in range $": _USD,
+    "invested $": _USD, "before costs $": _USD, "fees $": _USD, "execution $": EXECUTION,
+    "day $": _USD, "in range $": _USD,
+    "costs in net": st.column_config.TextColumn(help="Which costs the net profit has paid. Older "
+                                                "trades keep the result they were booked with."),
     "entry": _PRICE, "exit / last": _PRICE,
 }
 _OPEN = "tl_open"
 
 
 def net(rows: pd.DataFrame) -> dict:
-    """The bottom line of the closed trades: their profit after fees, and that out of all the
-    money put into them (each trade counts, so $1,000 used twice is $2,000)."""
+    """The bottom line of the closed trades: their profit after costs, and that out of all the
+    money put into them (each trade counts, so $1,000 used twice is $2,000). ``older``: trades
+    booked without an execution cost, so ``drag`` does not cover them."""
     closed = rows if rows.empty else rows[rows["closed"].notna()]
     if closed.empty:
-        return {"closed": 0, "won": 0, "usd": None, "pct": None, "invested": 0.0, "fees": 0.0}
+        return {"closed": 0, "won": 0, "usd": None, "pct": None, "invested": 0.0, "fees": 0.0,
+                "drag": 0.0, "older": 0}
+    drag = _column(closed, "drag_usd").astype(float)
     usd, invested = float(closed["pnl_usd"].sum()), float(closed["stake"].sum())
     return {"closed": len(closed), "won": int((closed["pnl_usd"] > 0).sum()), "usd": round(usd, 2),
             "pct": round(usd / invested * 100, 2) if invested else None,
-            "invested": round(invested, 2), "fees": round(float(closed["fee_usd"].sum()), 2)}
+            "invested": round(invested, 2), "fees": round(float(closed["fee_usd"].sum()), 2),
+            "drag": round(float(drag.sum()), 2), "older": int(drag.isna().sum())}
+
+
+def _column(rows: pd.DataFrame, name: str) -> pd.Series:
+    """A saved daily report from before execution costs has no such column: unknown."""
+    return rows[name] if name in rows else pd.Series(None, index=rows.index, dtype=object)
 
 
 def table(rows: pd.DataFrame, more: dict[str, str] | None = None) -> pd.DataFrame:
@@ -46,11 +63,13 @@ def table(rows: pd.DataFrame, more: dict[str, str] | None = None) -> pd.DataFram
     out = pd.DataFrame({
         "open": "📈 View", "ticker": rows["ticker"], "bot": rows["bot"], "result": state,
         NET: rows["pnl_usd"].astype(float), NET_PCT: rows["pnl_pct"].astype(float),
-        "invested $": rows["stake"], "fees $": rows["fee_usd"],
+        "invested $": rows["stake"], "before costs $": _column(rows, "gross_usd").astype(float),
+        "fees $": rows["fee_usd"], "execution $": _column(rows, "drag_usd").astype(float),
         "opened (ET)": rows["opened"], "closed (ET)": rows["closed"],
         "entry": rows["entry"], "exit / last": rows["price"], "strategy": rows["setup"],
         "why closed": rows["reason"].where(rows["closed"].notna()).str.replace("_", " "),
         **{name: rows[column] for column, name in (more or {}).items()},
+        "costs in net": _column(rows, "cost_basis").map(_PAID),
         "id": rows["id"],
     })
     return out.reset_index(drop=True)

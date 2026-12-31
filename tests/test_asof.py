@@ -48,6 +48,41 @@ def test_asof_intraday_never_reaches_past_t():
         assert win.index.min() > t - pd.Timedelta(days=2)
 
 
+def test_a_window_counts_trading_days_not_calendar_days():
+    """A live two-day download on a Monday still holds Friday, from its first bar."""
+    df = _intraday()
+    monday = df[asof.naive_dates(df.index) == pd.Timestamp(_DAYS[-1])]
+    monday.index = monday.index + pd.Timedelta(days=3)
+    df = pd.concat([df, monday])
+    t = monday.index[4]
+    two = asof.asof_intraday(df, t, days=2)
+    assert two.index[0] == pd.Timestamp("2026-06-19 09:30", tz=asof.ET) and two.index[-1] == t
+    assert len(asof.asof_intraday(df, t, days=5)) == 3 * 78 + 5      # all there is
+
+
+def test_the_running_week_is_one_candle_up_to_this_bar():
+    df, day = _intraday(), pd.Timestamp(_DAYS[-1])                   # a Friday
+    sess = asof.day_bars(df, day).iloc[:10]
+    daily = asof.asof_daily(_daily(), asof.day_bars(df, pd.Timestamp(_DAYS[1])), pd.Timestamp(_DAYS[1]))
+    weekly = pd.DataFrame({k: [9.0, 9.0, 999.0] for k in ("open", "high", "low", "close", "volume")},
+                          index=pd.to_datetime(["2026-06-01", "2026-06-08", "2026-06-15"]))
+    out = asof.asof_weekly(weekly, daily, sess, day)
+    assert list(out.index) == list(weekly.index)
+    week = daily[daily.index >= "2026-06-15"]
+    assert out["open"].iloc[-1] == week["open"].iloc[0]              # Monday's open
+    assert out["high"].iloc[-1] == max(week["high"].max(), sess["high"].max())
+    assert out["close"].iloc[-1] == sess["close"].iloc[-1]
+    assert out["volume"].iloc[-1] == week["volume"].sum() + sess["volume"].sum()
+
+
+def test_a_young_fund_keeps_its_short_daily_frames():
+    """The radar reads a trend from 12 daily bars; a replay that drops the frame would let
+    the reversal bots see no trend where the live ones saw one."""
+    df, day = _intraday(), pd.Timestamp(_DAYS[1])
+    reports = asof.asof_reports(df, df.iloc[:0], {Timeframe.M1: _daily(12)}, day, df.index[100])
+    assert len(reports[Timeframe.M1].df) == 13
+
+
 def test_session_upto_grows_one_bar_at_a_time():
     df = _intraday()
     day = pd.Timestamp(_DAYS[1])

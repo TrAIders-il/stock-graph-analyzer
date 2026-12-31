@@ -40,6 +40,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from stockanalyzer import costs
+
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_FILES = (ROOT / ".local" / "trade-export.env", ROOT / ".env")
 CACHE_DIR = ROOT / ".local" / "trade-query"
@@ -63,8 +65,8 @@ TABLES = {
                "status", "close_reason", "opened_at", "closed_at", "open_date", "close_date",
                "close_month", "weekday", "entry_time", "hold_min", "entry", "init_stop",
                "stop", "target", "trigger_price", "exit_price", "stake", "shares", "pnl_pct",
-               "pnl_usd", "risk_pct", "r", "mfe_pct", "mae_pct", "win", "managed",
-               "stop_moves", "entry_rvol", "planned_rr", "cohort_id", "guidance", "snapshot"],
+               "pnl_usd", "gross_usd", "fee_usd", "drag_usd", "cost_basis", "risk_pct", "r", "mfe_pct", "mae_pct", "win", "managed",
+               "stop_moves", "entry_rvol", "planned_rr", "cohort_id", "idea_id", "guidance", "snapshot"],
     "journal": ["id", "recorded_at", "record_date", "ticker", "level", "score", "setup", "kind",
                 "entry", "stop", "target", "rr", "status", "result_pct", "guidance", "payload"],
     "events": ["trade_id", "at", "kind", "detail", "price", "old_stop", "new_stop", "fraction"],
@@ -74,19 +76,19 @@ TABLES = {
 }
 
 # closed_trades matches the app's report card (cancelled orders excluded); ideas
-# matches virtualbook.algorithm_correctness (one row per cohort, managed left out).
+# matches virtualbook.algorithm_correctness (one row per opportunity, managed left out).
 VIEWS = """
 CREATE VIEW closed_trades AS SELECT * FROM trades
   WHERE status = 'closed' AND COALESCE(close_reason, '') <> 'cancelled';
 CREATE VIEW open_trades AS SELECT * FROM trades WHERE status IN ('open', 'pending');
 CREATE VIEW ideas AS
-  SELECT COALESCE(cohort_id, id) AS cohort_id, MIN(ticker) AS ticker, MIN(setup) AS setup,
+  SELECT COALESCE(idea_id, id) AS idea_id, MIN(ticker) AS ticker, MIN(setup) AS setup,
          MIN(score) AS score, MIN(score_band) AS score_band, MIN(close_date) AS close_date,
          MIN(close_month) AS close_month, COUNT(*) AS n_trades,
          GROUP_CONCAT(DISTINCT strategy) AS strategies,
          ROUND(AVG(pnl_pct), 2) AS pnl_pct, ROUND(AVG(r), 2) AS r,
          ROUND(AVG(pnl_pct), 2) > 0 AS win
-  FROM closed_trades WHERE managed = 0 GROUP BY COALESCE(cohort_id, id);
+  FROM closed_trades WHERE managed = 0 GROUP BY COALESCE(idea_id, id);
 """
 
 
@@ -256,6 +258,7 @@ def shape_trade(raw: dict) -> dict:
     risk = (entry - stop) / entry * 100 if entry and stop and entry > stop else None
     done = raw.get("status") == "closed" and raw.get("close_reason") != "cancelled"
     pnl = raw.get("pnl_pct")
+    parts = costs.booked_pnl({**raw, "snapshot": snap}) if done else None
     return {
         **raw,
         "strategy": raw.get("trader"), "setup": snap.get("setup") or "?",
@@ -271,6 +274,8 @@ def shape_trade(raw: dict) -> dict:
         "risk_pct": risk and round(risk, 2),
         "r": round(pnl / risk, 2) if done and risk and pnl is not None else None,
         "win": int(pnl > 0) if done and pnl is not None else None,
+        "gross_usd": parts and round(parts.gross_usd, 2),
+        "drag_usd": parts and parts.drag_usd, "cost_basis": parts and parts.basis,
         "managed": int(bool(raw.get("managed"))),
         "planned_rr": snap.get("rr"), "guidance": snap.get("guidance"),
         "snapshot": json.dumps(snap),
@@ -462,12 +467,14 @@ def inspect_report(conn, strategy: str | None, period: str | None, ticker: str |
     out = ["# " + " · ".join(title)]
     n = query(conn, f"SELECT COUNT(*) FROM closed_trades WHERE {cond}", params)[1][0][0]
     if n:
-        out += ["## Summary", table(f"""SELECT {AGG}, AVG(hold_min) AS avg_hold_min,
+        out += ["## Summary", table(f"""SELECT {AGG}, SUM(gross_usd) AS before_costs_usd,
+            SUM(fee_usd) AS fees_usd, SUM(drag_usd) AS execution_usd,
+            AVG(hold_min) AS avg_hold_min,
             100.0 * SUM(CASE WHEN win = 1 THEN pnl_usd ELSE 0 END)
               / NULLIF(-SUM(CASE WHEN win = 0 THEN pnl_usd ELSE 0 END), 0) / 100.0
               AS profit_factor
             FROM closed_trades WHERE {cond}""")]
-        ideas = query(conn, f"""SELECT COUNT(DISTINCT COALESCE(cohort_id, id))
+        ideas = query(conn, f"""SELECT COUNT(DISTINCT COALESCE(idea_id, id))
                                 FROM closed_trades WHERE {cond}""", params)[1][0][0]
         note = f"{n} trades from {ideas} distinct ideas."
         if ideas < 30:
@@ -510,7 +517,7 @@ def schema() -> str:
     out = [f"{t}: {', '.join(cols)}" for t, cols in TABLES.items()]
     out += ["closed_trades: trades that closed, cancelled orders excluded (same columns)",
             "open_trades: status open or pending (same columns)",
-            "ideas: cohort_id, ticker, setup, score, score_band, close_date, close_month, "
+            "ideas: idea_id, ticker, setup, score, score_band, close_date, close_month, "
             "n_trades, strategies, pnl_pct, r, win  (one row per idea, managed exits excluded)"]
     return "\n".join(out)
 

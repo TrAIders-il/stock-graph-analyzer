@@ -18,8 +18,8 @@ from stockanalyzer.setups.reversal import (
 )
 from stockanalyzer.analysis.signals import Direction
 
-# 2026-06-19 is a Friday (weekday); naive timestamps are treated as Eastern.
-_DAY = "2026-06-19"
+# 2026-06-26 is a trading Friday (06-19 is Juneteenth); naive timestamps are treated as Eastern.
+_DAY = "2026-06-26"
 _REG = pd.Timestamp(f"{_DAY} 11:00")          # inside the regular session
 
 

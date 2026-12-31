@@ -49,15 +49,11 @@ def _last_days(st: dict) -> dict[str, str]:
 
 
 def _expected_day(mkt: str, now: pd.Timestamp) -> pd.Timestamp:
-    """The latest weekday whose bar should be final by `now` (holidays not known here)."""
-    tz, done = (engine.IL, engine.TA_DONE) if mkt == "ta" else (engine.ET, engine.US_DONE)
-    local = now.tz_convert(tz)
-    day = pd.Timestamp(local.date())
-    if local.time() < done:
-        day -= pd.Timedelta(days=1)
-    while day.weekday() >= 5:
-        day -= pd.Timedelta(days=1)
-    return day
+    """Latest session whose closing marks should be final."""
+    cal = engine.exchange(mkt)
+    today = now.tz_convert(engine.IL if mkt == "ta" else engine.ET).date()
+    latest = cal.date_to_session(today, direction="previous")
+    return latest if engine.finished_days(mkt, [latest], now) else cal.previous_session(latest)
 
 
 def due(now: pd.Timestamp | None = None) -> bool:
@@ -87,15 +83,16 @@ def run_once(now: pd.Timestamp | None = None, loader=engine.download) -> dict[st
     out = {}
     for bot, cfg in BOTS.items():
         st = stored.get(bot) or seed_state(bot)
-        missing = engine.missing_prices(st, prices)
-        if missing:
-            logger.error("%s: no prices for %s; not updated", bot, ", ".join(missing))
+        try:
+            missing = engine.missing_prices(st, prices)
+            if missing:
+                raise ValueError(f"missing held or planned symbols: {missing}")
+            splits = engine.apply_splits(st, prices)
+            out[bot] = engine.catch_up(bot, st, prices, now)
+        except (KeyError, ValueError, IndexError) as exc:
+            logger.error("%s not updated: %s", bot, exc)
             out[bot] = []
             continue
-        splits = engine.apply_splits(st, prices)
-        if splits:
-            logger.info("%s: split-adjusted %s", bot, ", ".join(splits))
-        out[bot] = engine.catch_up(bot, st, prices, now)
         _trim(st)
         if out[bot] or bot not in stored or splits:
             _REPOSITORY.save(bot, name=cfg["name"], state=st, now=datetime.now(timezone.utc))

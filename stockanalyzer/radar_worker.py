@@ -20,16 +20,17 @@ from typing import Callable, Iterator, Protocol
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from stockanalyzer import (scored_bots, session as market_session, setup_bots,
+from stockanalyzer import (etf_links, scored_bots, session as market_session, setup_bots,
                            swingwatch, virtualbook, workerstatus)
 from stockanalyzer.setups import orb, reversal
 from stockanalyzer.analysis.daycard import _intraday_frame, build_day_card
-from stockanalyzer.data.schema import Timeframe
+from stockanalyzer.data.schema import Print, Timeframe
 from stockanalyzer.explain import UseCase
 from stockanalyzer.explain.swing import build_swing_plan
 from stockanalyzer.strategy import SwingPace
 from stockanalyzer.verdict.aggregate import build_verdict
 from stockanalyzer.db.repositories.paper_trades import PaperTradeRepository
+from stockanalyzer.db.repositories.trades import TradeRepository
 from stockanalyzer.db.session import transaction_scope
 
 logger = logging.getLogger(__name__)
@@ -81,7 +82,7 @@ class ProcessReport:
 def write_heartbeat(path: Path, *, now: float | None = None) -> None:
     """Atomically record worker liveness for the container health check."""
     timestamp = time.time() if now is None else float(now)
-    temporary = path.with_suffix(".tmp")
+    temporary = path.with_name(path.name + ".tmp")      # two threads, two files
     temporary.write_text(f"{timestamp}\n", encoding="utf-8")
     temporary.replace(path)
 
@@ -134,29 +135,31 @@ def run_cycle(
     *,
     analyze: Callable[[str], object],
     process: Callable[[str, str, object, datetime], object],
-    asof: datetime,
+    clock: Callable[[], datetime],
 ) -> CycleReport:
-    """Analyze each unique ticker once, then apply it to every owning user."""
+    """Analyze each unique ticker once and apply it to every owning user right away, each at
+    the time ``clock`` shows then. A long watchlist takes minutes to analyze: with one time
+    for the whole cycle, a price could look fresh long after it was observed."""
     assignments = repository.list_assignments()
-    results: dict[str, object] = {}
-    failures = 0
-    for _user_id, ticker in assignments:
-        if ticker in results:
-            continue
+    owners: dict[str, list[str]] = {}
+    for user_id, ticker in assignments:
+        owners.setdefault(ticker, []).append(user_id)
+    analyzed = failures = 0
+    for ticker, users in owners.items():
         try:
-            results[ticker] = analyze(ticker)
+            result = analyze(ticker)
+            analyzed += 1
         except Exception:
             failures += 1
             logger.exception("radar analysis failed ticker=%s", ticker)
-    for user_id, ticker in assignments:
-        if ticker not in results:
             continue
-        try:
-            process(user_id, ticker, results[ticker], asof)
-        except Exception:
-            failures += 1
-            logger.exception("radar processing failed user=%s ticker=%s", user_id, ticker)
-    return CycleReport(len(assignments), len(results), failures)
+        for user_id in users:
+            try:
+                process(user_id, ticker, result, clock())
+            except Exception:
+                failures += 1
+                logger.exception("radar processing failed user=%s ticker=%s", user_id, ticker)
+    return CycleReport(len(assignments), analyzed, failures)
 
 
 def _decision_report(result):
@@ -290,12 +293,17 @@ def _gap_snapshot(orange, decision) -> dict:
     }
 
 
-def _open_position(user_id: str, **kwargs) -> dict | None:
+def _open_position(user_id: str, *, quote=None, **kwargs) -> dict | None:
+    """``quote``: the quote the decision was priced on. Its own time goes into the trade,
+    so a later reader (the broker router) knows how old the price was."""
     ticker = kwargs["ticker"]
     trader = kwargs["trader"]
+    kwargs["snapshot"] = {**(kwargs.get("snapshot") or {}),
+                          "quote_ts": getattr(quote, "observed_ts", None),
+                          "quote_source": getattr(quote, "source", None)}
     if not swingwatch.assignment_is_active(ticker, user_id=user_id):
         return None
-    if virtualbook.has_open(ticker, trader, user_id=user_id):
+    if virtualbook.has_open(ticker, trader, user_id=user_id, now=kwargs.get("now")):
         return None
     with transaction_scope(join_existing=True) as session:
         try:
@@ -354,6 +362,7 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
             for trader, managed in (("bot-gap-mgd", True),):
                 trade = _open_position(
                     user_id,
+                    quote=getattr(result, "quote", None),
                     ticker=ticker,
                     trader=trader,
                     entry=decision.entry,
@@ -365,6 +374,7 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
                     entry_rvol=decision.rvol,
                     init_stop=decision.stop,
                     snapshot=_gap_snapshot(orange, decision),
+                    now=asof.timestamp(),
                 )
                 if trade is not None:
                     opened.append(trade)
@@ -373,6 +383,7 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
             if twin is not None:
                 trade = _open_position(
                     user_id,
+                    quote=getattr(result, "quote", None),
                     ticker=ticker,
                     trader=twin.bot.name,
                     entry=decision.entry,
@@ -385,6 +396,7 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
                     entry_rvol=decision.rvol,
                     init_stop=decision.stop,
                     snapshot=twin.snapshot(_gap_snapshot(orange, decision)),
+                    now=asof.timestamp(),
                 )
                 if trade is not None:
                     opened.append(trade)
@@ -407,15 +419,17 @@ def run_automatic_bots(user_id: str, ticker: str, plan, result, orange, asof) ->
             continue
         trade = _open_position(
             user_id,
+            quote=getattr(result, "quote", None),
             ticker=ticker,
             trader=trader,
-            entry=plan.entry,
+            entry=price if plan.kind == "immediate" and price else plan.entry,
             stop=plan.stop,
             target=plan.target1,
             kind=plan.kind,
             trigger=plan.trigger,
             horizon_days=3,
             snapshot=_plan_snapshot(plan, reports),
+            now=asof.timestamp(),
         )
         if trade is not None:
             opened.append(trade)
@@ -446,7 +460,7 @@ def run_reversal_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
     if card is None:
         return []
     higher_trend = None
-    for timeframe in (Timeframe.M1, Timeframe.D5, Timeframe.M6):
+    for timeframe in (Timeframe.M1, Timeframe.M6, Timeframe.Y1):
         report = reports.get(timeframe)
         if report is not None:
             higher_trend = report.trend.direction
@@ -463,6 +477,7 @@ def run_reversal_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
             continue
         trade = _open_position(
             user_id,
+            quote=getattr(result, "quote", None),
             ticker=ticker,
             trader=decision.variant,
             entry=decision.entry,
@@ -471,6 +486,7 @@ def run_reversal_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
             kind="immediate",
             horizon_days=1,
             snapshot=_reversal_snapshot(decision),
+            now=asof.timestamp(),
         )
         if trade is not None:
             opened.append(trade)
@@ -492,14 +508,15 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
     ctx = setup_bots.live_context(
         d1.df, y1.df if y1 is not None else None,
         getattr(quote, "prev_close", None), asof,
-        market=setup_bots.market_frame(), market_sign=setup_bots.market_sign(ticker),
-        **setup_bots.reference(ticker, user_id))
+        market=setup_bots.market_frame(), **setup_bots.reference(ticker, user_id))
     opened = []
-    for decision in setup_bots.decisions(ctx, opening_range=opening_range):
-        if not decision.fired:
+    for intent in setup_bots.decisions(ctx, opening_range=opening_range):
+        decision = setup_bots.live_fill(intent, ctx, quote, asof)
+        if not decision:
             continue
         trade = _open_position(
             user_id,
+            quote=getattr(result, "quote", None),
             ticker=ticker,
             trader=decision.variant,
             entry=decision.entry,
@@ -508,20 +525,18 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
             kind="immediate",
             horizon_days=1,
             managed=setup_bots.is_managed(decision),
-            snapshot=setup_bots.snapshot(decision, ctx.asof),
+            snapshot=setup_bots.snapshot(decision, ctx.decision_at), now=asof.timestamp(),
         )
         if trade is None:
             continue
         opened.append(trade)
-        if setup_bots.stopped_on_fill(decision, ctx):
-            virtualbook.close_position(trade["id"], decision.stop, "stop_hit",
-                                       user_id=user_id)
         # ctx.asof is the fill bar's start: score only what was known before the fill
         twin = scored_bots.live_verdict(decision.variant, ticker, reports, user_id, ctx.asof)
         if twin is None:
             continue
         trade = _open_position(
             user_id,
+            quote=getattr(result, "quote", None),
             ticker=ticker,
             trader=twin.bot.name,
             entry=decision.entry,
@@ -531,14 +546,11 @@ def run_setup_bots(user_id: str, ticker: str, result, asof) -> list[dict]:
             horizon_days=1,
             stake=twin.stake,
             managed=setup_bots.is_managed(decision),
-            snapshot=twin.snapshot(setup_bots.snapshot(decision, ctx.asof)),
+            snapshot=twin.snapshot(setup_bots.snapshot(decision, ctx.decision_at)), now=asof.timestamp(),
         )
         if trade is None:
             continue
         opened.append(trade)
-        if setup_bots.stopped_on_fill(decision, ctx):
-            virtualbook.close_position(trade["id"], decision.stop, "stop_hit",
-                                       user_id=user_id)
     return opened
 
 
@@ -547,9 +559,19 @@ def process_analysis(user_id: str, ticker: str, result, asof: datetime) -> Proce
     # This is only an inexpensive prefilter. The locked check below is authoritative.
     if not swingwatch.assignment_is_active(ticker, user_id=user_id):
         return ProcessReport(None, False, 0, 0)
+    # Commit protection independently, even if plan construction later fails.
+    changed = []
+    price = setup_bots.current_price(getattr(result, "quote", None), asof)
+    if result is None:
+        return ProcessReport(None, False, 0, 0)
+    if price:
+        changed = virtualbook.mark(ticker, price, user_id=user_id)
+        decision = _decision_report(result) if hasattr(result, "reports") else None
+        changed.extend(virtualbook.manage(ticker, price, getattr(result, "reports", None),
+                                          getattr(decision, "trend_change", None), user_id=user_id))
     plan = build_radar_plan(result)
     if plan is None:
-        return ProcessReport(None, False, 0, 0)
+        return ProcessReport(None, False, 0, len(changed))
     orange = opening_range(result, asof)
     with transaction_scope() as session:
         if not swingwatch.lock_active_assignment(session, ticker, user_id=user_id):
@@ -575,18 +597,11 @@ def process_analysis(user_id: str, ticker: str, result, asof: datetime) -> Proce
                 "result_pct": 0.0,
             },
         )
+        if not price or market_session.market_phase(asof) not in ("opening_range", "regular"):
+            return ProcessReport(notice[0] if notice else None, recorded, 0, len(changed))
         opened = run_automatic_bots(user_id, ticker, plan, result, orange, asof)
         opened += run_reversal_bots(user_id, ticker, result, asof)
         opened += run_setup_bots(user_id, ticker, result, asof)
-        price = _price_of(result)
-        changed = []
-        if price:
-            decision = _decision_report(result)
-            trend_change = getattr(decision, "trend_change", None)
-            changed.extend(virtualbook.manage(
-                ticker, price, result.reports, trend_change, user_id=user_id
-            ))
-            changed.extend(virtualbook.mark(ticker, price, user_id=user_id))
         return ProcessReport(
             notice[0] if notice else None, recorded, len(opened), len(changed)
         )
@@ -600,6 +615,95 @@ def _positive_seconds(name: str, default: float) -> float:
     if value <= 0:
         raise ValueError(f"{name} must be greater than zero")
     return value
+
+
+RECENT_MARK_S = 90.0        # a position marked this recently is watched
+
+
+def protection_heartbeat(heartbeat: Path) -> Path:
+    """The protection thread's own liveness file, beside the worker's."""
+    return heartbeat.with_name(heartbeat.name + "-protection")
+
+
+def protection_pass(provider=None, now=None) -> list[str]:
+    """Mark every held and pending symbol once, whatever the radar does.
+
+    It needs no plan, no radar assignment and no successful analysis. A symbol without a
+    fresh price is returned, not guessed: its stop is not being watched. One symbol's
+    failure never keeps the others from their exits. A bar's price carries the bar's start,
+    so it never acts after a quote the radar already saw inside that bar; the symbol then
+    counts as watched only while that quote is recent (``RECENT_MARK_S``)."""
+    from sqlalchemy import select
+    from .db.models import Trade
+    from .db.session import session_scope
+    from .data.providers import get_provider
+    def clock():
+        return now if now is not None else market_session.now_et()
+
+    if market_session.market_phase(clock()) not in ("regular", "opening_range"):
+        return []
+    with session_scope() as db:
+        rows = list(db.execute(select(Trade.ticker, Trade.user_id, Trade.last_mark_ts).where(
+            Trade.status.in_(("open", "pending")))))
+    held: dict[str, dict[str, float]] = {}
+    for ticker, owner, seen in rows:            # the oldest of an owner's marks on it
+        marks = held.setdefault(ticker, {})
+        marks[owner] = min(marks.get(owner, float("inf")), seen or 0.0)
+    provider = provider or get_provider()
+    blind = []
+    for ticker, owners in sorted(held.items()):
+        try:
+            df = provider.fetch_cached(ticker, Timeframe.D1, live_mode=True)
+            when = clock().timestamp()          # read after the fetch, which can be slow
+            stamp = df.index[-1].timestamp() if len(df) else 0.0
+            price = Print(df.close.iloc[-1], stamp) if 0 <= when - stamp < 300 else None
+        except Exception:
+            logger.exception("protection price failed for %s", ticker)
+            blind.append(ticker)
+            continue
+        for owner, seen in owners.items():
+            try:
+                if price is not None and price.observed_ts >= seen:
+                    virtualbook.mark(ticker, price, now=when, user_id=owner)
+                elif when - seen >= RECENT_MARK_S:      # nothing newer checked it either
+                    blind.append(ticker)
+            except Exception:
+                logger.exception("protection mark failed for %s", ticker)
+                blind.append(ticker)
+    return sorted(set(blind))
+
+
+def protect_positions(stop, interval, beat: Callable[[], None] | None = None):
+    """Run ``protection_pass`` until ``stop``. ``beat`` is called only after a pass that
+    read the book, so the health check fails when exits are no longer serviced even
+    while the radar loop itself is alive."""
+    while not stop.is_set():
+        try:
+            blind = protection_pass()
+            if blind:
+                logger.warning("exits not watched this pass: %s", ", ".join(blind))
+            workerstatus.coverage(blind)
+            if beat is not None:
+                beat()
+        except Exception:
+            logger.exception("position monitor failed")
+        stop.wait(min(30.0, interval))
+
+
+@contextmanager
+def position_protection(stop: threading.Event, interval: float,
+                        beat: Callable[[], None] | None = None) -> Iterator[threading.Thread]:
+    """Run ``protect_positions`` beside the radar loop. Leaving waits for a pass in progress,
+    however long it takes: the caller gives up the worker lease next, and the worker that
+    takes over must not find this one still marking the book."""
+    thread = threading.Thread(target=protect_positions, name="position-protection", daemon=True,
+                              args=(stop, interval, beat))
+    thread.start()
+    try:
+        yield thread
+    finally:
+        stop.set()
+        thread.join()
 
 
 def run_forever() -> int:
@@ -629,17 +733,21 @@ def run_forever() -> int:
             logger.error("another radar worker already holds the database lease")
             return 2
         logger.info("radar worker started interval_seconds=%s", interval)
-        with heartbeat_writer(heartbeat, stop):
+        with position_protection(
+                stop, interval, lambda: write_heartbeat(protection_heartbeat(heartbeat))
+        ), heartbeat_writer(heartbeat, stop):
             while not stop.is_set():
-                asof = market_session.now_et().to_pydatetime()
-                if market_session.market_phase(asof) != "closed":
+                if market_session.market_phase(market_session.now_et()) != "closed":
+                    # What each ticker follows, before a bot reads it or buys beside it.
+                    # A held one that is no longer tracked counts too.
+                    etf_links.prewarm([*repository.list_assignments(), *TradeRepository().held()])
                     report = run_cycle(
                         repository,
                         analyze=lambda ticker: analyze_ticker(
                             ticker, include_fundamentals=False, live_mode=True
                         ),
                         process=process_analysis,
-                        asof=asof,
+                        clock=lambda: market_session.now_et().to_pydatetime(),
                     )
                     logger.info(
                         "radar cycle assignments=%s tickers=%s failures=%s",
@@ -666,7 +774,9 @@ def main(argv: list[str] | None = None) -> int:
             )
         except ValueError:
             return 1
-        return 0 if heartbeat_is_healthy(heartbeat, max_age=max_age) else 1
+        # Both threads must be alive: the radar, and the one that services open exits.
+        return 0 if all(heartbeat_is_healthy(p, max_age=max_age)
+                        for p in (heartbeat, protection_heartbeat(heartbeat))) else 1
     logging.basicConfig(
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",

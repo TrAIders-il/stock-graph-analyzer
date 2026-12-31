@@ -61,7 +61,9 @@ def test_live_fires_on_the_same_bar_and_prices_as_the_harness(session, mod):
     hist = _hist(session())
     cfg = mod.VARIANTS[0]
     [t] = harness.run_day(hist, 1, [(mod, cfg)], cost_gate=False)   # the raw signal
-    assert _first_fire(hist, cfg.name) == (t["t"], t["entry"], t["stop"], t["target"])
+    signal, _, stop, target = _first_fire(hist, cfg.name)
+    assert (signal, stop, target) == (t["signal_t"], t["stop"], t["target"])
+    assert t["entry"] == session().at_time(t["t"]).open.iloc[0]
 
 
 def test_the_forming_bar_is_never_read():
@@ -127,10 +129,12 @@ def test_market_frame_is_read_once_per_refresh(monkeypatch):
 # --------------------------------------------------------------------------- #
 # Radar worker: each fired variant is its own bot in the owner's book.
 # --------------------------------------------------------------------------- #
-def _result(hist):
+def _result(hist, asof):
+    """One scan at ``asof``, with a quote observed at that moment."""
     frame, daily, prev_close = _live_inputs(hist)
     return NS(reports={Timeframe.D1: NS(df=frame), Timeframe.Y1: NS(df=daily)},
-              quote=NS(prev_close=prev_close, price=float(frame["close"].iloc[-1])))
+              quote=NS(prev_close=prev_close, price=float(frame["close"].iloc[-1]),
+                       observed_ts=asof.timestamp()))
 
 
 def test_worker_opens_the_fired_setup_once_per_session(owner, monkeypatch):
@@ -138,19 +142,21 @@ def test_worker_opens_the_fired_setup_once_per_session(owner, monkeypatch):
     monkeypatch.setattr(worker.swingwatch, "assignment_is_active", lambda *a, **k: True)
     hist = _hist(_sb_session())
     [t] = harness.run_day(hist, 1, [(silver_bullet, silver_bullet.VARIANTS[0])])
-    asof = _done(t["t"]).to_pydatetime()
+    asof = _done(t["signal_t"]).to_pydatetime()
+    result = _result(hist, asof)
+    result.quote.price = t["entry"]
 
-    opened = worker.run_setup_bots(owner, "SNXX", _result(hist), asof)
+    opened = worker.run_setup_bots(owner, "SNXX", result, asof)
     assert [r["trader"] for r in opened] == ["sb-am-bias"]
     [row] = [r for r in virtualbook.load(user_id=owner) if r["trader"] == "sb-am-bias"]
     assert (row["entry"], row["stop"], row["target"]) == pytest.approx(
         (t["entry"], t["stop"], t["target"]))
     assert row["snapshot"]["setup"] == "silver_bullet"
 
-    assert worker.run_setup_bots(owner, "SNXX", _result(hist), asof) == []
+    assert worker.run_setup_bots(owner, "SNXX", result, asof) == []
 
 
-def test_worker_closes_a_fill_bar_stop_at_once(owner, monkeypatch):
+def test_worker_never_retroactively_stops_a_quote_fill(owner, monkeypatch):
     import stockanalyzer.radar_worker as worker
     monkeypatch.setattr(worker.swingwatch, "assignment_is_active", lambda *a, **k: True)
     hist = _hist(_sb_session())
@@ -161,34 +167,17 @@ def test_worker_closes_a_fill_bar_stop_at_once(owner, monkeypatch):
                         stop=low, target=low + 4, rr=3.0, filled_intrabar=True)
     monkeypatch.setattr(worker.setup_bots, "decisions", lambda _ctx, **_: [dec])
 
-    [opened] = worker.run_setup_bots(owner, "SNXX", _result(hist), asof)
+    result = _result(hist, asof)
+    result.quote.price = low + 1
+    [opened] = worker.run_setup_bots(owner, "SNXX", result, asof)
     [row] = [r for r in virtualbook.load(user_id=owner) if r["id"] == opened["id"]]
-    assert row["status"] == "closed" and row["close_reason"] == "stop_hit"
+    assert row["status"] == "open" and row["entry"] == dec.entry
 
 
 def test_worker_skips_the_opening_range_and_missing_frames(owner):
     import stockanalyzer.radar_worker as worker
     hist = _hist(_sb_session())
     early = pd.Timestamp(f"{DAY} 09:35", tz="America/New_York").to_pydatetime()
-    assert worker.run_setup_bots(owner, "SNXX", _result(hist), early) == []
+    assert worker.run_setup_bots(owner, "SNXX", _result(hist, early), early) == []
     assert worker.run_setup_bots(owner, "SNXX", NS(reports={}, quote=None),
                                  _done("10:10").to_pydatetime()) == []
-
-
-def test_prewarm_signs_looks_each_ticker_up_once(monkeypatch):
-    """The first radar scan after a start warms the per-process fund-sign lookups
-    side by side; the values are the ones ``market_sign`` returns."""
-    import functools
-    seen: list[str] = []
-
-    @functools.lru_cache(maxsize=None)
-    def _sign(ticker: str) -> int:
-        seen.append(ticker)
-        return -1 if ticker == "SQQQ" else 1
-
-    monkeypatch.setattr(setup_bots, "market_sign", _sign)
-    setup_bots.prewarm_signs(["NVDA", "SQQQ", "NVDA", "AAPL"])
-    assert sorted(seen) == ["AAPL", "NVDA", "SQQQ"]
-    assert setup_bots.market_sign("SQQQ") == -1 and len(seen) == 3
-    setup_bots.prewarm_signs(["NVDA"])                 # a single ticker: nothing to pool
-    assert len(seen) == 3

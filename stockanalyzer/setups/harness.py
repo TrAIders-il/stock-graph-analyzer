@@ -10,7 +10,7 @@ before today) and asks each variant's ``signal``. The first fire per variant per
 day is the trade. It is judged stop-first over the rest of the session and
 flattened at the last regular bar's close, 15:55 or 12:55 on an early close
 (``replay.judge_intraday``, the same judge as the
-day-trade backtest and the replay), minus a flat per-share round-trip spread.
+day-trade backtest and the replay), including round-trip commission and modeled execution drag.
 
 Read the output with the guardrails in ``algolab/LEARNINGS.md``: distinct days,
 not rows; both halves; the best day removed. yfinance serves 5-min bars for the
@@ -29,7 +29,7 @@ from stockanalyzer.data.market_session import regular_bars, regular_slots
 from stockanalyzer.data.schema import Timeframe
 
 from . import SETUPS
-from .base import SetupContext, SetupDecision
+from .base import SetupContext, SetupDecision, after_fill, fill_in_bar, in_opening_freeze
 
 SPREAD_PER_SHARE = 0.02     # round trip, the flat cost the book charges (store/manage)
 MIN_SESSION_BARS = 60       # of 78; fewer = an illiquid tape, skipped
@@ -40,12 +40,11 @@ _PRE_START = "04:00"
 
 
 def load(ticker: str, provider=None) -> dict:
-    """60 sessions of 5-min bars (with pre/post) + a year of daily bars."""
-    if provider is None:
-        from stockanalyzer.data.providers import get_provider
-        provider = get_provider("yfinance")
+    """60 sessions of 5-min bars (with pre/post) + two years of daily bars, so the oldest
+    session still has a full year before it. ``provider`` (tests) gives the daily bars."""
     i5 = replay.yf_intraday(ticker, "5m", replay.INTRADAY_PERIOD)
-    daily = provider.fetch_cached(ticker, Timeframe.Y1).copy()
+    daily = (replay.yf_daily(ticker) if provider is None
+             else provider.fetch_cached(ticker, Timeframe.Y1).copy())
     if isinstance(daily.index, pd.DatetimeIndex) and daily.index.tz is not None:
         daily.index = daily.index.tz_localize(None)
     return {"i5": i5, "daily": daily, "days": asof.trading_days(i5)}
@@ -72,6 +71,14 @@ def enough_bars(sess: pd.DataFrame, day) -> bool:
     return len(sess) >= MIN_SESSION_BARS * regular_slots(day) / FULL_SESSION_SLOTS
 
 
+def valid_prefix(sess):
+    if sess.empty or not sess.index.is_unique or not sess.index.is_monotonic_increasing:
+        return False
+    first, last = sess.index[0], sess.index[-1]
+    slots = (last - first) / pd.Timedelta(minutes=5) + 1
+    return first.strftime("%H:%M") == "09:30" and len(sess) >= slots * MIN_SESSION_BARS / FULL_SESSION_SLOTS
+
+
 def history_before(i5: pd.DataFrame, days: list, i: int,
                    n: int = HISTORY_SESSIONS) -> pd.DataFrame | None:
     """Regular bars of the ``n`` sessions before ``days[i]`` (``ctx.history``)."""
@@ -94,31 +101,36 @@ def load_ref(ticker: str, manual: dict | None = None) -> dict | None:
     """The underlying of a leveraged / inverse single-stock ETF:
     ``{"ticker", "i5", "daily", "leverage"}``, from ``manual`` (``{etf: (underlying,
     leverage)}``, the CLI's ``--link``, like a user link in the app) or the fund name
-    (``etf_links.detect``). None for a plain stock (its own reference) or on failure."""
+    (``etf_links.lookup``). None for a verified ordinary ticker (its own reference);
+    ``missing`` when the underlying or its bars can't be had, so level setups stand aside,
+    as they do live."""
     try:
         if manual and ticker in manual:
             underlying, lev = manual[ticker]
         else:
-            from stockanalyzer.etf_links import detect
-            link = detect(ticker)
-            if link is None:
-                return None
+            from stockanalyzer.etf_links import lookup
+            link = lookup(ticker)
+            if link is None or not link.follows:
+                return (None if link and link.source == "plain"
+                        else {"ticker": None, "missing": True})
             underlying, lev = link.underlying, link.leverage
         hist = load(underlying)
         return {"ticker": underlying, "i5": hist["i5"], "daily": hist["daily"],
                 "leverage": float(lev)}
     except Exception:
-        return None
+        if "underlying" in locals():
+            return {"ticker": underlying, "missing": True}
+        raise
 
 
 def ref_day(ref: dict | None, day):
     """(regular bars of ``day``, daily bars before it, leverage) of a reference, or None."""
-    if not ref:
+    if not ref or ref.get("missing"):
         return None
     bars = _regular(asof.day_bars(ref["i5"], day))
     if not len(bars):
         return None
-    daily = ref["daily"][asof.naive_dates(ref["daily"].index) < day]
+    daily = asof.year_before(ref["daily"], day)
     return bars, daily, float(ref["leverage"])
 
 
@@ -130,18 +142,20 @@ def inverse_sign(names) -> int:
 
 
 def judge(dec: SetupDecision, sess: pd.DataFrame, j: int,
-          spread: float = SPREAD_PER_SHARE) -> dict:
+          spread: float | None = None, target_first: bool = False) -> dict:
     """Outcome of a decision that fired on bar ``j`` of ``sess``, in R, and the clock
-    of the bar it exits on (``exit_t``; None while still open)."""
+    of the bar it exits on (``exit_t``; None while still open). ``target_first`` gives the
+    optimistic bound of a bar that holds both the stop and the target."""
     if dec.filled_intrabar and float(sess["low"].iloc[j]) <= dec.stop:
         status, r = "stop", -1.0                # resting order filled, same bar stopped
         exit_t = sess.index[j].strftime("%H:%M")
     else:
         rest = sess.iloc[j + 1:]
-        status, r = replay.judge_intraday(rest, dec.entry, dec.stop, dec.target, dec.rr)
+        status, r = replay.judge_intraday(rest, dec.entry, dec.stop, dec.target, dec.rr,
+                                          target_first)
         exit_t = _exit_time(rest, dec.stop, dec.target)
-    cost = spread / (dec.entry - dec.stop)
-    return {"status": status, "gross_r": float(r), "net_r": float(r) - cost,
+    cost = costs.net_r(dec.entry, dec.stop, r, drag=spread)
+    return {"status": status, "gross_r": float(r), "net_r": cost,
             "risk_pct": (dec.entry - dec.stop) / dec.entry * 100, "exit_t": exit_t}
 
 
@@ -155,56 +169,85 @@ def _exit_time(rest: pd.DataFrame, stop: float, target: float) -> str | None:
     return rest.index[k].strftime("%H:%M")
 
 
-def run_day(hist: dict, i: int, variants: list[tuple], spread: float = SPREAD_PER_SHARE,
-            ticker: str = "", cost_gate: bool = True) -> list[dict]:
+def run_day(hist: dict, i: int, variants: list[tuple], spread: float | None = None,
+            ticker: str = "", cost_gate: bool = True, every=frozenset()) -> list[dict]:
     """Step one session bar by bar; the first fire per (setup, variant) that is worth
     its broker fee on the book's stake (``costs.entry_check``, as live) is a trade.
-    ``cost_gate=False`` takes every first fire: the setup's raw edge."""
+    ``cost_gate=False`` takes every first fire: the setup's raw edge. ``every`` names the
+    variants whose later fires are listed too, marked ``later``: what the bot could still
+    have taken had one account refused the first."""
     i5, days = hist["i5"], hist["days"]
     day = days[i]
     allbars = asof.day_bars(i5, day)
     sess = _regular(allbars)
-    if not enough_bars(sess, day):
+    if sess.empty:
         return []
     pre = allbars.between_time(_PRE_START, asof.REG_START, inclusive="left")
     prev = _regular(asof.day_bars(i5, days[i - 1])) if i > 0 else None
-    daily = hist["daily"][asof.naive_dates(hist["daily"].index) < day]
+    daily = asof.year_before(hist["daily"], day)
     prev_close = float(daily["close"].iloc[-1]) if len(daily) else None
     history = history_before(i5, days, i)
     mkt = market_day(hist.get("market_i5"), day)
     sign = int(hist.get("market_sign", 1))
     ref = ref_day(hist.get("ref"), day)
 
-    pending = list(variants)
+    pending, taken = list(variants), set()
     trades = []
     for j in range(len(sess)):
         if not pending:
             break
         now = sess.index[j]
+        if not valid_prefix(sess.iloc[:j + 1]):
+            continue
         ctx = SetupContext(sess.iloc[:j + 1], prev, pre, prev_close, daily,
                            history=history,
                            market=None if mkt is None else mkt[mkt.index <= now],
-                           market_sign=sign,
+                           market_sign=sign, reference_required=bool(hist.get("ref")),
                            **({} if ref is None else
                               {"ref_session": ref[0][ref[0].index <= now],
                                "ref_daily": ref[1], "ref_leverage": ref[2]}))
         for mod, cfg in list(pending):
+            if in_opening_freeze(mod, ctx.decision_at):
+                continue
             dec = mod.signal(ctx, cfg)
-            if dec.fired and (not cost_gate or costs.entry_check(
-                    dec.entry, dec.stop, dec.target).ok):
-                # a setup with its own exit (level_fade's trail) judges itself
-                outcome = (mod.judge_trade(dec, sess, j, cfg, spread)
-                           if hasattr(mod, "judge_trade") else judge(dec, sess, j, spread))
-                trades.append({"ticker": ticker, "day": day, "t": sess.index[j].strftime("%H:%M"),
+            if not dec.fired or j + 1 >= len(sess):
+                continue
+            k = j + 1
+            if "volume" in sess and not 0 < sess.volume.iloc[k] < float("inf"):
+                continue
+            if sess.index[k] != now + pd.Timedelta(minutes=5):
+                continue
+            dec = fill_in_bar(dec, sess.iloc[k], sess.index[k], cost_gate)
+            if dec:
+                # Judge from the fill on: the whole bar after an entry at its open, only what
+                # surely came later after an entry inside it.
+                def outcome_of(target_first=False):
+                    seen = after_fill(dec, sess, k, target_first)
+                    if hasattr(mod, "judge_trade"):
+                        return mod.judge_trade(dec, seen, k, cfg, spread, target_first)
+                    return judge(dec, seen, k - 1, spread, target_first)
+
+                outcome = outcome_of()
+                # A trade is booked stop-first. ``best_r`` is the same trade target-first.
+                outcome["best_r"] = outcome_of(target_first=True)["net_r"]
+                from ..data.market_session import last_bar_clock
+                if outcome["status"] == "eod" and outcome["exit_t"] != last_bar_clock(day):
+                    outcome.update(status="open", exit_t=None, gross_r=None, net_r=None, best_r=None)
+                if outcome["gross_r"] is not None:
+                    outcome["raw_exit"] = dec.entry + outcome["gross_r"] * (dec.entry - dec.stop)
+                trades.append({"ticker": ticker, "day": day, "t": sess.index[k].strftime("%H:%M"),
+                               "signal_t": now.strftime("%H:%M"),
                                "setup": mod.NAME, "variant": cfg.name, "entry": dec.entry,
                                "stop": dec.stop, "target": dec.target, "rr": dec.rr,
-                               **outcome})
-                pending.remove((mod, cfg))
+                               "later": cfg.name in taken, **outcome})
+                taken.add(cfg.name)
+                if cfg.name not in every:
+                    pending.remove((mod, cfg))
     return trades
 
 
 def run(histories: dict, variants: list[tuple], days: int = 40, offset: int = 0,
-        spread: float = SPREAD_PER_SHARE, cost_gate: bool = True) -> pd.DataFrame:
+        spread: float | None = None, cost_gate: bool = True) -> pd.DataFrame:
     """Trades for the ``days`` sessions ending ``offset`` sessions before the latest."""
     rows = []
     for tk, hist in histories.items():
@@ -221,6 +264,8 @@ def summarize(trades: pd.DataFrame) -> pd.DataFrame:
     out = []
     if trades.empty:
         return pd.DataFrame(out)
+    if trades["net_r"].isna().any():
+        raise ValueError("Unresolved outcomes require a complete exit history")
     dates = sorted(trades["day"].unique())
     mid = dates[len(dates) // 2]
     for (setup, variant), g in trades.groupby(["setup", "variant"], sort=False):
@@ -231,6 +276,10 @@ def summarize(trades: pd.DataFrame) -> pd.DataFrame:
             "win_pct": round((g["net_r"] > 0).mean() * 100),
             "avg_gross": round(g["gross_r"].mean(), 2), "avg_net": round(g["net_r"].mean(), 2),
             "total_net": round(g["net_r"].sum(), 1),
+            # bars that held both the stop and the target: how many, and the average
+            # if the target had come first every time
+            "ambiguous": int((g["best_r"] > g["net_r"] + 1e-9).sum()),
+            "avg_best": round(g["best_r"].mean(), 2),
             "half1": round(g[g["day"] < mid]["net_r"].mean(), 2),
             "half2": round(g[g["day"] >= mid]["net_r"].mean(), 2),
             "no_best_day": round(rest["net_r"].mean(), 2) if len(rest) else np.nan,
@@ -241,10 +290,10 @@ def summarize(trades: pd.DataFrame) -> pd.DataFrame:
 
 
 def random_entry_null(histories: dict, trades: pd.DataFrame, reps: int = 200,
-                      spread: float = SPREAD_PER_SHARE, seed: int = 7,
+                      spread: float | None = None, seed: int = 7,
                       start: str = "09:35", end: str = "15:00") -> np.ndarray:
     """Average net R of ``reps`` fake books: every trade re-entered at a random
-    bar's close on the same ticker-day, with the same risk % and R target. If the
+    bar's open on the same ticker-day, with the same risk % and R target. If the
     setup's timing beats this, the pattern adds something beyond its geometry."""
     rng = np.random.default_rng(seed)
     sessions, means = {}, []
@@ -258,11 +307,11 @@ def random_entry_null(histories: dict, trades: pd.DataFrame, reps: int = 200,
         for tr in trades.itertuples():
             s, idx = sessions[(tr.ticker, tr.day)]
             j = int(rng.choice(idx))
-            e = float(s["close"].iloc[j])
+            e = float(s["open"].iloc[j])
             risk = e * tr.risk_pct / 100
             dec = SetupDecision(True, "", tr.setup, tr.variant, entry=e, stop=e - risk,
                                 target=e + tr.rr * risk, rr=tr.rr)
-            nets.append(judge(dec, s, j, spread)["net_r"])
+            nets.append(judge(dec, s, j - 1, spread)["net_r"])
         means.append(np.mean(nets))
     return np.array(means)
 
@@ -287,7 +336,7 @@ def main(argv=None) -> None:
     ap.add_argument("--days", type=int, default=40)
     ap.add_argument("--offset", type=int, default=0,
                     help="skip this many most recent sessions (holdout windows)")
-    ap.add_argument("--spread", type=float, default=SPREAD_PER_SHARE)
+    ap.add_argument("--spread", type=float, default=None)
     ap.add_argument("--no-cost-gate", action="store_true",
                     help="keep fires whose target doesn't pay for the broker fee")
     ap.add_argument("--trades", action="store_true", help="list every trade")
@@ -316,7 +365,10 @@ def main(argv=None) -> None:
             hist = load(tk)
             hist["market_i5"], hist["market_sign"] = market_i5, fund_sign(tk)
             hist["ref"] = load_ref(tk, manual)
+            if hist["ref"] and hist["ref"].get("missing"):
+                raise ValueError(f"{tk}: missing required underlying")
             if hist["ref"]:
+                hist["market_sign"] = -1 if hist["ref"]["leverage"] < 0 else 1
                 print(f"{tk}: levels from {hist['ref']['ticker']} "
                       f"(leverage {hist['ref']['leverage']:+g})")
         except Exception as exc:
@@ -336,11 +388,19 @@ def main(argv=None) -> None:
         return
     first, last = trades["day"].min().date(), trades["day"].max().date()
     print(f"{', '.join(histories)} · {a.days} sessions (offset {a.offset}) · trades "
-          f"{first}..{last} · spread ${a.spread:.2f}/share round trip\n")
+          f"{first}..{last} · round-trip fee plus drag {a.spread if a.spread is not None else 'modeled'}\n")
     pd.set_option("display.width", 200)
+    unresolved = trades["net_r"].isna()
+    if unresolved.any():
+        print(f"⚠ {int(unresolved.sum())} trade(s) have no exit in the data (outage or a session "
+              "still trading). They are counted here and left out of the table:")
+        print(trades[unresolved].groupby("variant").size().to_string(), "\n")
+        trades = trades[~unresolved]
     print(summarize(trades).to_string(index=False))
     print("\ndays = distinct dates (two legs of one pair on a date count once). "
-          "half1/half2 split the date range; no_best_day drops the best date.")
+          "half1/half2 split the date range; no_best_day drops the best date.\n"
+          "ambiguous = stopped in a bar that also held the target; avg_best books those "
+          "at the target (an upper bound, not a result).")
     if a.null:
         print(f"\nrandom-entry null ({a.null} reps; same ticker-day, risk % and R target):")
         for (setup, variant), g in trades.groupby(["setup", "variant"], sort=False):

@@ -19,15 +19,16 @@ def ema(series: pd.Series, length: int) -> pd.Series:
 
 
 def rsi(close: pd.Series, length: int = 14) -> pd.Series:
-    """Wilder's RSI."""
+    """Wilder's RSI. NaN until ``length`` changes are known: a warm-up is unavailable, not
+    overbought. A window without a single loss is 100; one that never moved is 50, neither
+    side."""
     delta = close.diff()
     gain = delta.clip(lower=0.0)
     loss = -delta.clip(upper=0.0)
     avg_gain = gain.ewm(alpha=1 / length, adjust=False, min_periods=length).mean()
     avg_loss = loss.ewm(alpha=1 / length, adjust=False, min_periods=length).mean()
-    rs = avg_gain / avg_loss.replace(0.0, np.nan)
-    out = 100 - (100 / (1 + rs))
-    return out.fillna(100.0).where(avg_loss != 0, 100.0)
+    moved = avg_gain + avg_loss
+    return (100 * avg_gain / moved.where(moved != 0)).where(moved != 0, 50.0).where(moved.notna())
 
 
 def macd(
@@ -58,6 +59,9 @@ def atr(high: pd.Series, low: pd.Series, close: pd.Series, length: int = 14) -> 
 
 
 def bollinger(close: pd.Series, length: int = 20, mult: float = 2.0) -> pd.DataFrame:
+    """Bands at ``mult`` SAMPLE standard deviations (ddof=1). Charting sites divide by n
+    (ddof=0), which makes 20-bar bands about 2.6% narrower. The rules were tuned on these:
+    another convention is an algorithm change (``tests/test_analysis.py`` pins it)."""
     mid = sma(close, length)
     std = close.rolling(length, min_periods=length).std()
     return pd.DataFrame({"mid": mid, "upper": mid + mult * std, "lower": mid - mult * std})
@@ -91,7 +95,11 @@ def adx(high: pd.Series, low: pd.Series, close: pd.Series,
 
 
 def relative_volume(df: pd.DataFrame, length: int = 20) -> float | None:
-    """Current bar's volume ÷ trailing average volume (RVOL).
+    """Current bar's volume ÷ the average volume of the last ``length`` bars, itself included.
+
+    The bar is part of its own average, so a reading of 1.5 needs about 1.54x the mean of the
+    19 bars before it, and a reading can never pass ``length``. The thresholds were set on
+    this gauge: leaving the bar out is an algorithm change (``tests/test_analysis.py`` pins it).
 
     The breakout-confirmation gauge: RVOL > 1 means the latest bar traded above
     its recent norm — the volume surge that separates a real break from a drift.
@@ -106,6 +114,22 @@ def relative_volume(df: pd.DataFrame, length: int = 20) -> float | None:
     if avg <= 0:
         return None
     return float(vol.iloc[-1] / avg)
+
+
+def relative_volume_at_clock(bars: pd.DataFrame, sessions: int = 14,
+                             min_sessions: int = 5) -> float | None:
+    """The last bar's volume ÷ the mean volume of the SAME clock slot in up to
+    ``sessions`` earlier days. ``relative_volume`` compares a bar with the bars just before
+    it, so it falls through every morning and counts thin pre-market prints as normal
+    volume. ``None`` with fewer than ``min_sessions`` earlier prints of the slot."""
+    if bars is None or not len(bars):
+        return None
+    last = bars.index[-1]
+    slot = bars["volume"][(bars.index.time == last.time()) & (bars.index.normalize() < last.normalize())]
+    slot = slot[slot > 0].tail(sessions)
+    if len(slot) < min_sessions:
+        return None
+    return float(bars["volume"].iloc[-1] / slot.mean())
 
 
 def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
