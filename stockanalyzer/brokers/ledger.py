@@ -43,7 +43,8 @@ def store(book: LockedLedger, incoming) -> list[Fill]:
     """Store what the broker reports now and return every fill ever seen, in today's shares
     (``adjusted``). A fill reported twice counts once. A commission may arrive after its fill,
     and a numbered correction replaces the report it corrects; any other difference is for a
-    person to look at."""
+    person to look at. Only ``correct_commission`` replaces a commission that is known, and
+    the amount it replaced is ignored when the broker repeats it."""
     known = {row["execution_id"]: Fill(**row) for row in book.executions()}
     current = {_revision(key)[0]: key for key in known}
     for fill in incoming:
@@ -70,6 +71,8 @@ def store(book: LockedLedger, incoming) -> list[Fill]:
         elif fill.commission is None or fill.commission == old.commission:
             continue                                # the same report, or one still without it
         elif old.commission is not None:
+            if _plain(fill.commission) in {was for was, _ in _corrections(book, key)}:
+                continue                                # the amount a person already corrected
             raise ValueError("broker correction requires reconciliation")
         else:
             book.set_commission(key, fill.commission)
@@ -87,6 +90,48 @@ def reconcile(book: LockedLedger, incoming, positions) -> list[Fill]:
     if any(abs(shares.get(s, 0) - reported.get(s, 0)) > 1e-6 for s in {*shares, *reported}):
         raise ValueError("position and fill history disagree")
     return fills
+
+
+def _plain(usd: float) -> str:
+    """One spelling per amount: a statement without a commission says -0.0."""
+    return repr(float(usd) + 0.0)
+
+
+def _corrections(book: LockedLedger, execution_id: str) -> list[tuple[str, str]]:
+    """``(was, became)`` for each time a person corrected this execution's commission."""
+    parts = [e["event_id"].rsplit(":", 3) for e in book.events() if e["kind"] == "fee"]
+    return [(was, became) for head, _, was, became in parts if head == f"fee:{execution_id}"]
+
+
+def correct_commission(book: LockedLedger, execution_id: str, *, was: float, commission: float,
+                       positions, ts: float, note: str) -> bool:
+    """Replace a commission the broker had already reported. ``store`` refuses such a change
+    under the same execution id, so a person makes it here, from the broker's statement.
+
+    ``was`` must be the amount on record, so a correction prepared against older data changes
+    nothing. The fills must add up to ``positions`` first. The replaced amount, the new one,
+    ``ts`` and ``note`` stay in ``broker_events``. False when this correction is already the
+    last one made; nothing is written then."""
+    if not math.isfinite(commission):
+        raise ValueError("invalid commission")
+    if not note.strip():
+        raise ValueError("a commission correction needs its reason")
+    fill = next((f for f in reconcile(book, [], positions) if f.execution_id == execution_id), None)
+    if fill is None:
+        raise ValueError("unknown or replaced execution")
+    if fill.commission is None:
+        raise ValueError("the broker has not reported this commission yet")
+    past, change = _corrections(book, execution_id), (_plain(was), _plain(commission))
+    if past and past[-1] == change and fill.commission == commission:
+        return False
+    if fill.commission != was:
+        raise ValueError(f"the recorded commission is {fill.commission}, not {was}")
+    if commission == was:
+        raise ValueError("the commission is already that amount")
+    book.add_event(dict(event_id=":".join((f"fee:{execution_id}", f"{len(past):03d}", *change)),
+                        kind="fee", symbol=fill.symbol, ts=ts, ratio=None, cash=0.0, note=note))
+    book.set_commission(execution_id, commission, source="corrected")
+    return True
 
 
 def adjusted(fills: list[Fill], events: list[dict]) -> list[Fill]:

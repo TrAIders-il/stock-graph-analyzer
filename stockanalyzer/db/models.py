@@ -332,9 +332,10 @@ class BrokerLedger(Base):
 
 class BrokerExecution(Base):
     """A fill exactly as the broker reported it. Never changed, except that a commission
-    the broker reports later is filled in and a correction marks the report it replaces.
+    the broker reports later is filled in, a correction marks the report it replaces, and a
+    person may correct a known commission (the old amount stays in ``broker_events``).
 
-    ``commission_source``: ``reported`` (also a confirmed zero), ``pending``, or
+    ``commission_source``: ``reported`` (also a confirmed zero), ``corrected``, ``pending``, or
     ``legacy_zero``: stored as 0 before the two could be told apart, so unknown."""
     __tablename__ = "broker_executions"
     account: Mapped[str] = mapped_column(
@@ -374,12 +375,13 @@ class BrokerExit(Base):
 
 class BrokerEvent(Base):
     """What changed shares or cash without an execution: a split, a deposit, a fee, interest.
-    Recorded by a person or from a broker statement, never inferred."""
+    Recorded by a person or from a broker statement, never inferred. A ``fee`` row is the
+    record of a corrected commission. It moves no cash: the execution carries the amount."""
     __tablename__ = "broker_events"
     account: Mapped[str] = mapped_column(
         ForeignKey("broker_ledgers.account", ondelete="CASCADE"), primary_key=True)
     event_id: Mapped[str] = mapped_column(String(128), primary_key=True)
-    kind: Mapped[str] = mapped_column(String(8), nullable=False)            # split | cash
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)            # split | cash | fee
     symbol: Mapped[str | None] = mapped_column(String(32))
     ts: Mapped[float] = mapped_column(Float, nullable=False)
     ratio: Mapped[float | None] = mapped_column(Float)                       # new shares per old

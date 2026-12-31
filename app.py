@@ -1107,9 +1107,12 @@ def _run_bots(ticker: str, plan, reports=None, verdict=None, rec=None,
     setups the engine flagged as bad (the SPCX/INTC/NOK class).
 
     The Gap-and-Go bots have their own ORB entry logic (gap + window + OR-High
-    break + volume). No bot opens during the opening-range freeze (first 15 min)."""
-    if phase in ("opening_range", "closed", "premarket"):
-        return                                    # 15-min freeze: no entries
+    break + volume). No bot opens during the opening-range freeze (first 15 min).
+
+    A caller that gives no price or no phase opens nothing: the plan's own price may
+    never have traded, and an unknown phase is not an open market."""
+    if phase != "regular" or not price:
+        return
     _run_gap_bots(ticker, reports, orange, price)
     if not getattr(plan, "actionable", True) or _is_extended(plan):
         return
@@ -1117,7 +1120,8 @@ def _run_bots(ticker: str, plan, reports=None, verdict=None, rec=None,
         try:
             if cond(plan) and not virtualbook.has_open(ticker, name, user_id=st.session_state.auth_user_id):
                 row = virtualbook.open_position(
-                    ticker=ticker, trader=name, entry=price if price and plan.kind == "immediate" else plan.entry, stop=plan.stop,
+                    ticker=ticker, trader=name,
+                    entry=price if plan.kind == "immediate" else plan.entry, stop=plan.stop,
                     target=plan.target1, kind=plan.kind, trigger=plan.trigger,
                     horizon_days=3,
                     snapshot=_plan_snapshot(plan, reports, verdict, rec),
@@ -1134,10 +1138,10 @@ def _run_bots(ticker: str, plan, reports=None, verdict=None, rec=None,
 def _run_reversal_bots(tk: str, res, price: float | None, phase=None) -> None:
     """Fast reversal-at-support day-trade family. Each variant fires its own bot
     (own cohort) so the trade book proves which risk profile wins — nothing is
-    re-weighted here. Shares the ORB freeze: no entries in the first 15 min. The
-    fired decisions are stashed for the radar card to surface."""
+    re-weighted here. Shares the ORB freeze: no entries in the first 15 min, and none
+    when the caller gives no phase. The fired decisions are stashed for the radar card."""
     fired: list = []
-    if phase not in ("opening_range", "closed", "premarket") and res is not None and price:
+    if phase == "regular" and res is not None and price:
         reports = res.reports
         card = build_day_card(reports, price)
         if card is not None:
@@ -1200,7 +1204,10 @@ def _run_setup_bots(tk: str, res, phase=None) -> None:
     """The setups/ bots (Silver Bullet, Double Bottom, Level fade): each variant is its
     own bot, deciding on completed 5-minute bars (``stockanalyzer.setup_bots``, the
     same code the radar worker runs). Shares the ORB freeze (no entries in the first
-    15 min) except for setups marked ``OPENING_RANGE_OK``."""
+    15 min) except for setups marked ``OPENING_RANGE_OK``. Like the worker, it opens
+    nothing outside the session or when the phase is unknown."""
+    if phase not in ("opening_range", "regular"):
+        return
     if res is None or not getattr(res, "reports", None):
         return
     reports = res.reports
@@ -1783,14 +1790,25 @@ def _portfolio_panel() -> None:
                     pid = sel.split(" · ")[-1]
                     pos = next((p for p in live if p["id"] == pid), None)
                     px = prices.get(pos["ticker"]) if pos else None
-                    if not px and pos and pos["status"] == "open":
+                    if pos and pos["status"] == "pending":
+                        # An armed order holds no shares: it needs no price to go away.
+                        if virtualbook.cancel_order(
+                                pid, user_id=st.session_state.auth_user_id):
+                            st.toast(f"Cancelled the order in {pos['ticker']}",
+                                     icon=":material/sell:")
+                            st.rerun(scope="fragment")
+                        else:
+                            st.warning("The order was filled or closed meanwhile. "
+                                       "Nothing was cancelled.")
+                    elif px:
+                        closed = virtualbook.close_position(
+                            pid, px, user_id=st.session_state.auth_user_id)
+                        if closed:
+                            st.toast(f"Closed {closed['ticker']} "
+                                     f"({closed.get('pnl_pct', 0):+.1f}%)", icon=":material/sell:")
+                            st.rerun(scope="fragment")
+                    elif pos:
                         st.warning("No fresh market quote. Position remains open.")
-                    closed = virtualbook.close_position(
-                        pid, px, user_id=st.session_state.auth_user_id)
-                    if closed:
-                        st.toast(f"Closed {closed['ticker']} "
-                                 f"({closed.get('pnl_pct', 0):+.1f}%)", icon=":material/sell:")
-                        st.rerun(scope="fragment")
 
             # The improvement evidence: who/what actually makes money.
             closed_n = s["totals"]["n"]
@@ -2778,8 +2796,8 @@ def _live_mid_frame(ctx: dict) -> None:
         st.toast(theme.md(top_ev.text), icon=":material/bolt:")
 
     # Virtual book: bots act on the analyzed ticker too. Mark every ~2s when we
-    # hold a position (ASAP stop/target/trend reaction) else ~10s; manage runs
-    # BEFORE mark so a freshly-tightened stop can close on the same tick.
+    # hold a position (ASAP stop/target/trend reaction) else ~10s. Mark, then manage,
+    # then enter: a print never fills a stop it moved or a position it opened.
     mark_gap = 2 if virtualbook.has_any_open(
         ticker, user_id=st.session_state.auth_user_id) else 10
     fresh_price = p["fresh_price"]

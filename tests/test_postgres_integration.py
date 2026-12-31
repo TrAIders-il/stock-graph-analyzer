@@ -4,7 +4,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date
-from threading import Barrier
+from threading import Barrier, Event, Timer
 
 import pandas as pd
 import pytest
@@ -190,7 +190,9 @@ def test_postgres_virtual_book_lifecycle_and_analytics(postgres_database):
                                snapshot={"setup": "gap_and_go_orb"}, now=1_000_000.0,
                                user_id=owner)
     vb.manage("AAA", 102.0, now=1_000_100.0, friday_flat=False, user_id=owner)
-    assert {t["id"]: t for t in vb.load(user_id=owner)}[managed["id"]]["stop"] == 100.02
+    # +1R moves the stop to where ten shares get their costs back: $5 fee + 10 x $0.10
+    # execution = $6, so $0.60 a share over the $100 entry (it was entry + $0.02).
+    assert {t["id"]: t for t in vb.load(user_id=owner)}[managed["id"]]["stop"] == 100.60
 
     ideas = vb.algorithm_correctness(user_id=owner)["totals"]
     assert ideas["n_ideas"] == 1 and ideas["n_trades"] == 2
@@ -227,7 +229,8 @@ def test_postgres_trade_query_sources(postgres_database):
     with postgres_database.connect() as conn:
         by_psql = conn.exec_driver_sql(select_sql.replace(":'uname'", "'query-owner'")).scalar_one()
     question = "SELECT ticker, strategy, setup, r, pnl_usd, hold_min FROM closed_trades"
-    expected = [("MU", "sb-mkt", "Silver bullet", 1.75, 35.0, 60)]  # net of the $5 fee
+    # 10 shares x $4 = $40, less the $5 fee and 10 x $0.10 execution: $34 = 3.4%, on 2% risk 1.7R
+    expected = [("MU", "sb-mkt", "Silver bullet", 1.7, 34.0, 60)]
     assert tq.build(by_url).execute(question).fetchall() == expected
     assert tq.build(by_psql).execute(question).fetchall() == expected
 
@@ -334,14 +337,53 @@ def test_postgres_broker_ledger_admits_one_client_at_a_time(postgres_database):
     with ledger.account_lock("ibkr/paper/PG") as book:
         assert book.pending == won[0]
         ledger.acknowledge(book, won[0])
-    fill = Fill("a", "ABC", "buy", 10, 100 / 3, 0.0, 1.5, "one")
+    # None = not reported yet. A reported 0.0 is a confirmed zero and would not be replaced.
+    fill = Fill("a", "ABC", "buy", 10, 100 / 3, None, 1.5, "one")
     held = [Position("ABC", 10, 100 / 3)]
     _together(*(lambda: _reconcile(fill, held) for _ in range(4)))
+    late = replace(fill, commission=0.37)
+    assert _reconcile(late, held) == [late]
+
+    # Four clients make the same correction of a known commission: it is refused as a report,
+    # and one of the four writes it.
+    with pytest.raises(ValueError, match="correction"):
+        _reconcile(replace(fill, commission=2.5), held)
+
+    def correct():
+        with ledger.account_lock("ibkr/paper/PG") as book:
+            return ledger.correct_commission(book, "one", was=0.37, commission=2.5,
+                                             positions=held, ts=2.0, note="statement")
+    assert sorted(_together(*(correct for _ in range(4)))) == [False, False, False, True]
+    assert _reconcile(late, held) == [replace(fill, commission=2.5)]    # the old report again
     with ledger.account_lock("ibkr/paper/PG") as book:
-        assert ledger.reconcile(book, [replace(fill, commission=0.37)], held) == [
-            replace(fill, commission=0.37)]
+        assert [e["event_id"] for e in book.events()] == ["fee:one:000:0.37:2.5"]
 
 
 def _reconcile(fill, held):
     with ledger.account_lock("ibkr/paper/PG") as book:
         return ledger.reconcile(book, [fill], held)
+
+
+def test_postgres_the_next_worker_waits_for_the_protection_pass(postgres_database, monkeypatch):
+    """The real advisory lock: refused while the first worker may still mark, free after."""
+    from stockanalyzer import radar_worker as worker
+
+    in_pass, let_go, marked = Event(), Event(), []
+
+    def slow_pass():
+        in_pass.set()
+        assert let_go.wait(10)
+        marked.append(True)
+        return []
+
+    monkeypatch.setattr(worker, "protection_pass", slow_pass)
+    with worker.worker_lease(postgres_database) as first:
+        assert first
+        with worker.position_protection(Event(), 0.01) as thread:
+            assert in_pass.wait(10)
+            with worker.worker_lease(postgres_database) as second:
+                assert not second
+            Timer(0.3, let_go.set).start()
+        assert marked and not thread.is_alive()
+    with worker.worker_lease(postgres_database) as second:
+        assert second

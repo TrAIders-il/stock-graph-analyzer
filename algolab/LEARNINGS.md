@@ -1630,3 +1630,33 @@ code of this entry has not been run yet.
 
 **How we'll know it worked:** the tests named in the report pass. Then count how often downloads disagree
 and how far real stops slip before loosening either rule.
+
+### 2026-12-31 — Closed doors in the app and the worker's shutdown (ALGORITHM CHANGE, on paper only, not executed yet)
+
+No setup, score, threshold or stake changed. The app's callers already passed a price and a phase, so no
+different entries are expected.
+
+- **An unknown phase or price is not permission.** `_run_bots` and `_run_reversal_bots` listed the phases
+  that block, so a call without one could enter, at the plan's price. They now name the phase that allows.
+  The app's setup bots also stand aside outside the session, as the worker's do.
+- **The worker gave up its lease while its protection thread could still mark.** It now waits for the pass.
+- **Cancelling an armed order never sells.** If the order filled meanwhile, the position stays open.
+- **A known broker commission** changes only by a person's correction, which keeps the old amount.
+- **Radar removal stops trailing.** The protection pass services stops, targets and the close. A managed
+  bot's stop is no longer tightened once its ticker leaves the radar. Open, not changed.
+- **200 drifted golden plans, two causes found by reading the code:** the new `vetoes` field on every plan,
+  and the RSI warm-up fix of 2026-12-30 on some. Compare old fields apart from new ones, or one harmless
+  addition hides the plans whose score moved.
+
+- **Reviewed the same day:** Astra ran 187 focused tests (passed, 2 skipped) and `ta_drift.py` (exit 0), and
+  accepted the seven execution changes and the RSI correction. All 200 plans gained `vetoes`, 52 changed
+  another field, and none still differed with the old RSI. The scores moved: AAPL conviction 94 to 97, CRCL
+  47 to 50. Scores from before the RSI fix do not compare with later ones.
+- **An indicator that is still warming up must read as unknown.** RSI 100 in the warm-up made a later, higher
+  high look weaker, so it could invent a bearish divergence.
+- **New pins and goldens come from a script that accepts only the reviewed difference.** `repin.py --write` and
+  `ta_drift.py --freeze` have not run yet; six pins and the golden stay red until then.
+
+**How we'll know it worked:** the tests listed in
+[pinned-functions.md](../docs/bot-audit-64ef514/pinned-functions.md) pass on SQLite and PostgreSQL, and
+`docs/bot-audit-64ef514/ta_drift.py` exits 0. The full minute algo gate has not run: the hold stays.

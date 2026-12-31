@@ -1,0 +1,194 @@
+TA goldens, version 2 against 64ef514:tests/valuation/fixtures/ta_golden.json
+
+`vetoes` added: 200 of 200 plans
+
+Changed in a field version 1 holds (the RSI warm-up): 52 plans
+  AAPL|t-0|fast
+      checks[10].detail: '1M +0.57' -> '1M +0.79'
+      checks[16].detail: 'investor conviction 94% bullish' -> 'investor conviction 97% bullish'
+  AAPL|t-0|standard
+      checks[10].detail: '1M +0.57' -> '1M +0.79'
+      checks[16].detail: 'investor conviction 94% bullish' -> 'investor conviction 97% bullish'
+  AMD|t-0|fast
+      checks[10].detail: '1M +0.20' -> '1M +0.40'
+      checks[16].detail: 'investor conviction 76% bullish' -> 'investor conviction 79% bullish'
+  AMD|t-0|standard
+      checks[10].detail: '1M +0.20' -> '1M +0.40'
+      checks[16].detail: 'investor conviction 76% bullish' -> 'investor conviction 79% bullish'
+  BAC|t-20|fast
+      checks[10].detail: '1M +0.32' -> '1M +0.63'
+      checks[16].detail: 'investor conviction 65% bullish' -> 'investor conviction 69% bullish'
+  BAC|t-20|standard
+      checks[10].detail: '1M +0.32' -> '1M +0.63'
+      checks[16].detail: 'investor conviction 65% bullish' -> 'investor conviction 69% bullish'
+  CRCL|t-20|fast
+      checks[10].detail: '1M -0.13' -> '1M +0.05'
+      checks[16].detail: 'investor conviction 43% bullish' -> 'investor conviction 46% bullish'
+      checks[16].ok: False -> True
+      score: 47 -> 50
+  CRCL|t-20|standard
+      checks[10].detail: '1M -0.13' -> '1M +0.05'
+      checks[16].detail: 'investor conviction 43% bullish' -> 'investor conviction 46% bullish'
+      checks[16].ok: False -> True
+      score: 47 -> 50
+  INTC|t-0|fast
+      checks[10].detail: '1M +0.20' -> '1M +0.40'
+      checks[16].detail: 'investor conviction 63% bullish' -> 'investor conviction 66% bullish'
+  INTC|t-0|standard
+      checks[10].detail: '1M +0.20' -> '1M +0.40'
+      checks[16].detail: 'investor conviction 63% bullish' -> 'investor conviction 66% bullish'
+  JPM|emerging-30|fast
+      checks[10].detail: '1M +0.19' -> '1M +0.60'
+      checks[16].detail: 'investor conviction 60% bullish' -> 'investor conviction 65% bullish'
+  JPM|emerging-30|standard
+      checks[10].detail: '1M +0.19' -> '1M +0.60'
+      checks[16].detail: 'investor conviction 60% bullish' -> 'investor conviction 65% bullish'
+  KO|t-20|fast
+      checks[10].detail: '1M +0.21' -> '1M +0.43'
+      checks[16].detail: 'investor conviction 68% bullish' -> 'investor conviction 71% bullish'
+  KO|t-20|standard
+      checks[10].detail: '1M +0.21' -> '1M +0.43'
+      checks[16].detail: 'investor conviction 68% bullish' -> 'investor conviction 71% bullish'
+  MSFT|emerging-30|fast
+      checks[10].detail: '1M +0.28' -> '1M +0.66'
+      checks[16].detail: 'investor conviction 47% bullish' -> 'investor conviction 65% bullish'
+  MSFT|emerging-30|standard
+      checks[10].detail: '1M +0.28' -> '1M +0.66'
+      checks[16].detail: 'investor conviction 47% bullish' -> 'investor conviction 65% bullish'
+  NOK|emerging-30|fast
+      checks[10].detail: '1M +0.11' -> '1M +0.54'
+      checks[16].detail: 'investor conviction 55% bullish' -> 'investor conviction 61% bullish'
+  NOK|emerging-30|standard
+      checks[10].detail: '1M +0.11' -> '1M +0.54'
+      checks[16].detail: 'investor conviction 55% bullish' -> 'investor conviction 61% bullish'
+  NVDA|t-60|fast
+      checks[10].detail: '1M -0.70' -> '1M -0.59'
+      checks[16].detail: 'investor conviction 46% bullish' -> 'investor conviction 48% bullish'
+  NVDA|t-60|standard
+      checks[10].detail: '1M -0.70' -> '1M -0.59'
+      checks[16].detail: 'investor conviction 46% bullish' -> 'investor conviction 48% bullish'
+  O|emerging-30|fast
+      checks[16].detail: 'investor conviction 37% bullish' -> 'investor conviction 43% bullish'
+  O|emerging-30|standard
+      checks[16].detail: 'investor conviction 37% bullish' -> 'investor conviction 43% bullish'
+  O|t-60|fast
+      checks[0].detail: 'Support test (uptrend)' -> 'Trend-change reversal (early) — countertrend, scalp tier'
+      checks[0].weight: 15 -> 8
+      checks[10].detail: '1M +0.68' -> '1M +0.90'
+      checks[16].detail: 'investor conviction 83% bullish' -> 'investor conviction 86% bullish'
+      entry_note: "the workable ceiling $65.39 is +4% away — beyond this horizon's ~3% reach" -> 'bounce room to $63.84 is only +1.3% — too small'
+      guidance: "No swing here (the workable ceiling $65.39 is +4% away — beyond this horizon's ~3% reach). Watch a break above $63.84 or a slide under $62.88." -> 'No swing here (bounce room to $63.84 is only +1.3% — too small). Watch a break above $63.84 or a slide under $62.88.'
+      reasons: ['✓ Hammer — long lower shadow, potential bullish reversal.', '✓ Double bottom near 60.22; close broke neckline 62.97 — bullish reversal.', 'Daily volatility ~1.6%/day (from 6M daily bars) sizes the stop.', 'Entry $63.04 · Stop $62.32 (-1.1%) · Target $63.52 (+0.8%) · R:R 0.7:1.'] -> ['✓ Hammer — long lower shadow, potential bullish reversal.', '✓ Double bottom near 60.22; close broke neckline 62.97 — bullish reversal.', '✓ Hammer — long lower shadow, potential bullish reversal.', '✓ Double bottom near 60.22; close broke neckline 62.97 — bullish reversal.', '⚠️ Countertrend setup — a bounce scalp against the prevailing move; first-wall target only, size small.', 'Daily volatility ~1.6%/day (from 6M daily bars) sizes the stop.', 'Entry $63.04 · Stop $62.32 (-1.1%) · Target $63.52 (+0.8%) · R:R 0.7:1.']
+      setup: 'Support test (uptrend)' -> 'Trend-change reversal (early)'
+  O|t-60|standard
+      checks[0].detail: 'Support test (uptrend)' -> 'Trend-change reversal (early) — countertrend, scalp tier'
+      checks[0].weight: 15 -> 8
+      checks[10].detail: '1M +0.68' -> '1M +0.90'
+      checks[16].detail: 'investor conviction 83% bullish' -> 'investor conviction 86% bullish'
+      entry_note: "the workable ceiling $67.28 is +7% away — beyond this horizon's ~5% reach" -> 'bounce room to $63.84 is only +1.3% — too small'
+      guidance: "No swing here (the workable ceiling $67.28 is +7% away — beyond this horizon's ~5% reach). Watch a break above $63.84 or a slide under $62.88." -> 'No swing here (bounce room to $63.84 is only +1.3% — too small). Watch a break above $63.84 or a slide under $62.88.'
+      reasons: ['✓ Hammer — long lower shadow, potential bullish reversal.', '✓ Double bottom near 60.22; close broke neckline 62.97 — bullish reversal.', 'Daily volatility ~1.6%/day (from 6M daily bars) sizes the stop.', 'Entry $63.04 · Stop $61.80 (-2.0%) · Target $63.52 (+0.8%) · R:R 0.4:1.'] -> ['✓ Hammer — long lower shadow, potential bullish reversal.', '✓ Double bottom near 60.22; close broke neckline 62.97 — bullish reversal.', '✓ Hammer — long lower shadow, potential bullish reversal.', '✓ Double bottom near 60.22; close broke neckline 62.97 — bullish reversal.', '⚠️ Countertrend setup — a bounce scalp against the prevailing move; first-wall target only, size small.', 'Daily volatility ~1.6%/day (from 6M daily bars) sizes the stop.', 'Entry $63.04 · Stop $61.80 (-2.0%) · Target $63.52 (+0.8%) · R:R 0.4:1.']
+      setup: 'Support test (uptrend)' -> 'Trend-change reversal (early)'
+  PFE|t-120|fast
+      checks[10].detail: '1M +0.20' -> '1M +0.40'
+      checks[16].detail: 'investor conviction 78% bullish' -> 'investor conviction 80% bullish'
+  PFE|t-120|standard
+      checks[10].detail: '1M +0.20' -> '1M +0.40'
+      checks[16].detail: 'investor conviction 78% bullish' -> 'investor conviction 80% bullish'
+  PLTR|t-0|fast
+      checks[10].detail: '1M +0.20' -> '1M +0.43'
+      checks[16].detail: 'investor conviction 44% bullish' -> 'investor conviction 48% bullish'
+      checks[16].ok: False -> True
+      score: 77 -> 81
+  PLTR|t-0|standard
+      checks[10].detail: '1M +0.20' -> '1M +0.43'
+      checks[16].detail: 'investor conviction 44% bullish' -> 'investor conviction 48% bullish'
+      checks[16].ok: False -> True
+      score: 66 -> 70
+  PLTR|t-20|fast
+      checks[10].detail: '1M +0.13' -> '1M +0.40'
+      checks[16].detail: 'investor conviction 61% bullish' -> 'investor conviction 65% bullish'
+  PLTR|t-20|standard
+      checks[10].detail: '1M +0.13' -> '1M +0.40'
+      checks[16].detail: 'investor conviction 61% bullish' -> 'investor conviction 65% bullish'
+  RIVN|t-20|fast
+      checks[10].detail: '1M +0.00' -> '1M +0.46'
+      checks[10].ok: False -> True
+      checks[16].detail: 'investor conviction 48% bullish' -> 'investor conviction 55% bullish'
+      score: 69 -> 74
+  RIVN|t-20|standard
+      checks[10].detail: '1M +0.00' -> '1M +0.46'
+      checks[10].ok: False -> True
+      checks[16].detail: 'investor conviction 48% bullish' -> 'investor conviction 55% bullish'
+      score: 58 -> 64
+  RIVN|t-60|fast
+      checks[10].detail: '1M +0.33' -> '1M +0.69'
+      checks[16].detail: 'investor conviction 78% bullish' -> 'investor conviction 82% bullish'
+  RIVN|t-60|standard
+      checks[10].detail: '1M +0.33' -> '1M +0.69'
+      checks[16].detail: 'investor conviction 78% bullish' -> 'investor conviction 82% bullish'
+  SMCI|t-0|fast
+      checks[10].detail: '1M +0.59' -> '1M +1.00'
+      checks[16].detail: 'investor conviction 43% bullish' -> 'investor conviction 49% bullish'
+      checks[16].ok: False -> True
+  SMCI|t-0|standard
+      checks[10].detail: '1M +0.59' -> '1M +1.00'
+      checks[16].detail: 'investor conviction 43% bullish' -> 'investor conviction 49% bullish'
+      checks[16].ok: False -> True
+  SNOW|t-60|fast
+      checks[10].detail: '1M -0.05' -> '1M +0.20'
+      checks[10].ok: False -> True
+      checks[16].detail: 'investor conviction 48% bullish' -> 'investor conviction 51% bullish'
+      score: 65 -> 70
+  SNOW|t-60|standard
+      checks[10].detail: '1M -0.05' -> '1M +0.20'
+      checks[10].ok: False -> True
+      checks[16].detail: 'investor conviction 48% bullish' -> 'investor conviction 51% bullish'
+      score: 54 -> 59
+      score_label: 'Weak — wait' -> 'Good'
+  TSLA|emerging-30|fast
+      checks[10].detail: '1M +0.46' -> '1M +1.00'
+      checks[16].detail: 'investor conviction 39% bullish' -> 'investor conviction 63% bullish'
+      checks[16].ok: False -> True
+  TSLA|emerging-30|standard
+      checks[10].detail: '1M +0.46' -> '1M +1.00'
+      checks[16].detail: 'investor conviction 39% bullish' -> 'investor conviction 63% bullish'
+      checks[16].ok: False -> True
+  TSLA|t-0|fast
+      checks[10].detail: '1M +0.18' -> '1M +0.41'
+      checks[16].detail: 'investor conviction 62% bullish' -> 'investor conviction 65% bullish'
+  TSLA|t-0|standard
+      checks[10].detail: '1M +0.18' -> '1M +0.41'
+      checks[16].detail: 'investor conviction 62% bullish' -> 'investor conviction 65% bullish'
+  WMT|emerging-30|fast
+      checks[10].detail: '1M +0.47' -> '1M +0.73'
+      checks[16].detail: 'investor conviction 93% bullish' -> 'investor conviction 96% bullish'
+  WMT|emerging-30|standard
+      checks[10].detail: '1M +0.47' -> '1M +0.73'
+      checks[16].detail: 'investor conviction 93% bullish' -> 'investor conviction 96% bullish'
+  WMT|t-0|fast
+      checks[10].detail: '1M +0.43' -> '1M +0.72'
+      checks[16].detail: 'investor conviction 69% bullish' -> 'investor conviction 73% bullish'
+  WMT|t-0|standard
+      checks[10].detail: '1M +0.43' -> '1M +0.72'
+      checks[16].detail: 'investor conviction 69% bullish' -> 'investor conviction 73% bullish'
+  WMT|t-20|fast
+      checks[10].detail: '1M -0.57' -> '1M -0.43'
+      checks[16].detail: 'investor conviction 24% bullish' -> 'investor conviction 26% bullish'
+  WMT|t-20|standard
+      checks[10].detail: '1M -0.57' -> '1M -0.43'
+      checks[16].detail: 'investor conviction 24% bullish' -> 'investor conviction 26% bullish'
+  XOM|t-120|fast
+      checks[10].detail: '1M +0.11' -> '1M +0.55'
+      checks[16].detail: 'investor conviction 88% bullish' -> 'investor conviction 94% bullish'
+  XOM|t-120|standard
+      checks[10].detail: '1M +0.11' -> '1M +0.55'
+      checks[16].detail: 'investor conviction 88% bullish' -> 'investor conviction 94% bullish'
+  XOM|t-20|fast
+      checks[10].detail: '1M +0.15' -> '1M +0.57'
+      checks[16].detail: 'investor conviction 68% bullish' -> 'investor conviction 74% bullish'
+  XOM|t-20|standard
+      checks[10].detail: '1M +0.15' -> '1M +0.57'
+      checks[16].detail: 'investor conviction 68% bullish' -> 'investor conviction 74% bullish'
+
+Still different with the old RSI: 0 plans

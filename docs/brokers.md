@@ -119,7 +119,11 @@ is not confirmed yet. That row is also the lock: two clients never decide on one
 Before each entry the router compares the broker's fills with its positions. It places nothing when:
 
 - they disagree, or the broker changed a fill it had already reported. A commission that arrives
-  after its fill is not a change; until it arrives the fill counts as costing $2.50.
+  after its fill is not a change; until it arrives the fill counts as costing $2.50. A reported
+  zero is a confirmed zero: another amount after it is a change. When the statement shows that the
+  new amount is right, a person replaces it with `ledger.correct_commission`. That call checks the
+  shares first, keeps the old amount, the new one and the reason in `broker_events`, and does
+  nothing the second time. There is no command for it yet.
 - the last order is unconfirmed. This happens when the connection drops between sending an order
   and seeing it at the broker. The router clears it by itself once the broker shows the order,
   with its stop if it filled.

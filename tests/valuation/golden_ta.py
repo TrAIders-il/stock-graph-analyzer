@@ -9,8 +9,15 @@ multi-timeframe view ``backtest.py`` uses. No network at test time.
 
 Capture (network, run once / when intentionally re-baselining):
     .venv\\Scripts\\python.exe -m tests.valuation.golden_ta capture
-Regenerate goldens from the frozen CSVs (no network):
+Regenerate goldens from the frozen CSVs (no network), only once every difference is explained:
     .venv\\Scripts\\python.exe -m tests.valuation.golden_ta rebuild
+
+Versions of ``ta_golden.json`` (the frozen CSVs are the same in both):
+- 1, up to ``64ef514``: the captured engine.
+- 2, reviewed 2026-12-31: RSI is unknown until 14 changes are known (it read 100), which changes
+  52 plans, and all 200 plans hold ``vetoes``, the GO gates they failed. Written by
+  ``docs/bot-audit-64ef514/ta_drift.py --freeze``, which refuses any other difference and
+  lists each changed field in ``ta-golden-v2.txt`` beside it.
 """
 from __future__ import annotations
 
@@ -110,6 +117,18 @@ def compute_goldens() -> dict:
     return out
 
 
+def drift(expected, actual, at: str = "") -> list[str]:
+    """Every field that differs, as ``checks[10].detail: 'old' -> 'new'``."""
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return [line for k in sorted({*expected, *actual})
+                for line in drift(expected.get(k, "(no such field)"),
+                                  actual.get(k, "(no such field)"), f"{at}.{k}".lstrip("."))]
+    if isinstance(expected, list) and isinstance(actual, list) and len(expected) == len(actual):
+        return [line for n, (a, b) in enumerate(zip(expected, actual))
+                for line in drift(a, b, f"{at}[{n}]")]
+    return [] if expected == actual else [f"{at}: {expected!r} -> {actual!r}"]
+
+
 def capture() -> None:
     import yfinance as yf
 
@@ -130,8 +149,8 @@ def capture() -> None:
     rebuild()
 
 
-def rebuild() -> None:
-    goldens = compute_goldens()
+def rebuild(goldens: dict | None = None) -> None:
+    goldens = compute_goldens() if goldens is None else goldens
     GOLDEN_PATH.write_text(json.dumps(goldens, indent=1, sort_keys=True,
                                       ensure_ascii=False), encoding="utf-8")
     print(f"wrote {len(goldens)} golden plans -> {GOLDEN_PATH}")

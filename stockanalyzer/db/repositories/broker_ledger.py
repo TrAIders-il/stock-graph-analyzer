@@ -61,9 +61,9 @@ class LockedLedger:
             commission_source="pending" if execution["commission"] is None else "reported"))
         self._session.flush()
 
-    def set_commission(self, execution_id: str, commission: float) -> None:
+    def set_commission(self, execution_id: str, commission: float, source: str = "reported") -> None:
         row = self._session.get_one(BrokerExecution, (self.account, execution_id))
-        row.commission, row.commission_source = commission, "reported"
+        row.commission, row.commission_source = commission, source
         self._session.flush()
 
     def supersede(self, execution_id: str, by: str) -> None:

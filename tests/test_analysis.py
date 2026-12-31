@@ -109,6 +109,33 @@ def test_rsi_warm_up_flat_and_one_way_windows():
         100 - 100 / (1 + _wilder(change.clip(lower=0)) / _wilder(-change.clip(upper=0))))
 
 
+@pytest.mark.parametrize("changes, first", [
+    ([0] * 14, 50),                             # never moved
+    ([1] * 14, 100), ([0] * 13 + [1], 100),     # no loss
+    ([-1] * 14, 0), ([0] * 13 + [-1], 0),       # no gain
+    ([1] * 13 + [-1], 100 * 13 / 14)])          # one loss ends the 100
+def test_the_first_rsi_comes_with_the_fourteenth_change(changes, first):
+    from stockanalyzer.analysis.indicators import rsi
+
+    closes = pd.Series(np.cumsum([100.0, *changes]))
+    assert rsi(closes.iloc[:14]).isna().all()               # 13 changes
+    got = rsi(closes)
+    assert got.iloc[:14].isna().all() and got.iloc[14] == pytest.approx(first)
+
+
+def test_a_high_inside_the_rsi_warm_up_is_no_divergence():
+    """One way the old warm-up reached a plan: a first high read as RSI 100 made a later, higher
+    high look weaker, a bearish signal out of nothing."""
+    from stockanalyzer.analysis.indicator_signals import _rsi_divergence
+    from stockanalyzer.analysis.indicators import rsi
+
+    df = _frame([*range(100, 108), *range(106, 102, -1), *range(104, 116), 114, 113, 112])
+    df["rsi"] = rsi(df["close"])
+    assert _rsi_divergence(df) is None
+    df["rsi"] = df["rsi"].fillna(100.0)                     # as it read before
+    assert _rsi_divergence(df).name == "rsi_bearish_divergence"
+
+
 def _wilder(x):
     avg = x.iloc[0]
     for v in x.iloc[1:]:

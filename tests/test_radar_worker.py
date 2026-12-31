@@ -415,6 +415,60 @@ def test_postgres_worker_lease_prevents_duplicate_worker_instances():
     assert calls[-1] == "close"
 
 
+@pytest.mark.parametrize("crash", [False, True])
+def test_the_lease_is_given_up_only_after_the_protection_pass_ended(monkeypatch, tmp_path, crash):
+    """Stopped, or crashed, while a pass is still marking: the next worker may take the lease
+    only once this one can no longer write."""
+    import stockanalyzer.radar_worker as worker
+    from stockanalyzer import config, pipeline  # noqa: F401  (run_forever imports it)
+    from stockanalyzer.db import session as db_session
+
+    events, handlers = [], {}
+    in_pass, let_go = threading.Event(), threading.Event()
+
+    @contextmanager
+    def lease(_engine):
+        events.append("lease taken")
+        try:
+            yield True
+        finally:
+            events.append("lease released")
+
+    def slow_pass():
+        in_pass.set()
+        assert let_go.wait(10)
+        events.append("mark written")
+        return []
+
+    def first_look(_now):
+        """The radar loop's first question, asked while the pass is under way."""
+        assert in_pass.wait(10)
+        threading.Timer(0.3, let_go.set).start()
+        if crash:
+            raise RuntimeError("radar loop died")
+        handlers[worker.signal.SIGTERM](None, None)
+        return "closed"
+
+    monkeypatch.setenv("RADAR_WORKER_HEARTBEAT", str(tmp_path / "heartbeat"))
+    monkeypatch.setattr(config.Settings, "from_env", lambda: NS(database_url="unused"))
+    monkeypatch.setattr(db_session, "configure_engine", lambda _url: None)
+    monkeypatch.setattr(worker, "worker_lease", lease)
+    monkeypatch.setattr(worker, "protection_pass", slow_pass)
+    monkeypatch.setattr(worker.market_session, "market_phase", first_look)
+    monkeypatch.setattr(worker.signal, "signal", handlers.__setitem__)
+    monkeypatch.setattr(worker.workerstatus, "coverage", lambda _blind: None)
+    monkeypatch.setattr(worker.workerstatus, "beat_in_background", lambda: None)
+
+    if crash:
+        with pytest.raises(RuntimeError, match="radar loop died"):
+            worker.run_forever()
+    else:
+        assert worker.run_forever() == 0
+    assert events == ["lease taken", "mark written", "lease released"]
+    assert not any(t.name == "position-protection" for t in threading.enumerate())
+    assert worker.protection_heartbeat(tmp_path / "heartbeat").exists()
+
+
 def test_healthcheck_cli_uses_worker_heartbeat(tmp_path, monkeypatch):
     from stockanalyzer.radar_worker import main, protection_heartbeat, write_heartbeat
 

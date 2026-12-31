@@ -690,6 +690,22 @@ def protect_positions(stop, interval, beat: Callable[[], None] | None = None):
         stop.wait(min(30.0, interval))
 
 
+@contextmanager
+def position_protection(stop: threading.Event, interval: float,
+                        beat: Callable[[], None] | None = None) -> Iterator[threading.Thread]:
+    """Run ``protect_positions`` beside the radar loop. Leaving waits for a pass in progress,
+    however long it takes: the caller gives up the worker lease next, and the worker that
+    takes over must not find this one still marking the book."""
+    thread = threading.Thread(target=protect_positions, name="position-protection", daemon=True,
+                              args=(stop, interval, beat))
+    thread.start()
+    try:
+        yield thread
+    finally:
+        stop.set()
+        thread.join()
+
+
 def run_forever() -> int:
     """Run persisted radars until SIGTERM/SIGINT, independent of Streamlit."""
     from stockanalyzer.config import Settings
@@ -717,10 +733,9 @@ def run_forever() -> int:
             logger.error("another radar worker already holds the database lease")
             return 2
         logger.info("radar worker started interval_seconds=%s", interval)
-        threading.Thread(target=protect_positions, name="position-protection", daemon=True,
-                         args=(stop, interval, lambda: write_heartbeat(
-                             protection_heartbeat(heartbeat)))).start()
-        with heartbeat_writer(heartbeat, stop):
+        with position_protection(
+                stop, interval, lambda: write_heartbeat(protection_heartbeat(heartbeat))
+        ), heartbeat_writer(heartbeat, stop):
             while not stop.is_set():
                 if market_session.market_phase(market_session.now_et()) != "closed":
                     # What each ticker follows, before a bot reads it or buys beside it.

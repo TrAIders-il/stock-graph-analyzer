@@ -165,6 +165,36 @@ def test_a_missing_plan_still_marks_the_position(owner, monkeypatch):
     assert report.changed == 1 and _row(owner)["close_reason"] == "stop_hit"
 
 
+@pytest.mark.parametrize("lost, report", [
+    ("removed before the scan", (0, 0, 0)),
+    ("removed during the scan", (1, 1, 0)),
+    ("analysis failed", (1, 0, 1)),
+])
+def test_a_held_position_outlives_its_place_on_the_radar(owner, lost, report):
+    """The radar loses the stock while it is under its stop. The radar cycle then does nothing
+    for it, and the protection pass, which reads the book and not the radar, sells it."""
+    from stockanalyzer import swingwatch
+    from stockanalyzer.db.repositories.swingwatch import SwingWatchRepository
+    _open(owner)
+    swingwatch.add("AAA", user_id=owner)
+    now = _at("2026-12-23 11:07")
+
+    def analyze(ticker):
+        if lost == "analysis failed":
+            raise RuntimeError("no data")
+        swingwatch.remove(ticker, user_id=owner)
+        return NS(quote=NS(price=97.0, observed_ts=now.timestamp()), reports={})
+    if lost == "removed before the scan":
+        swingwatch.remove("AAA", user_id=owner)
+    done = worker.run_cycle(SwingWatchRepository(), analyze=analyze,
+                            process=worker.process_analysis, clock=now.to_pydatetime)
+    assert (done.assignments, done.tickers_analyzed, done.failures) == report
+    assert _row(owner)["status"] == "open"
+    assert worker.protection_pass(Provider(now, AAA=97.0), now) == []
+    row = _row(owner)
+    assert (row["close_reason"], row["exit_price"]) == ("stop_hit", 97.0)
+
+
 # --------------------------------------------------------------------------- prices in order
 def _print(price, when):
     from stockanalyzer.data.schema import Print

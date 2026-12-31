@@ -149,9 +149,17 @@ def open_position(*, ticker: str, trader: str, entry: float, stop: float,
                               reserve_since=None if trader in HUMAN_TRADERS else _et_day_start(now))
 
 
-def close_position(pid: str, exit_price: float, reason: str = "manual",
+def close_position(pid: str, exit_price: float | None, reason: str = "manual",
                    now: float | None = None, *, user_id: str) -> dict | None:
+    """Sell an open position at ``exit_price``. Without a price it stays open and None is
+    returned. A pending order is cancelled instead, whatever the price."""
     return _REPOSITORY.close(_owner(user_id), pid, exit_price, reason, now)
+
+
+def cancel_order(pid: str, now: float | None = None, *, user_id: str) -> dict | None:
+    """Cancel a pending order. It never sells: None when the order has filled meanwhile (the
+    position stays open) or is already closed."""
+    return _REPOSITORY.close(_owner(user_id), pid, None, "cancelled", now)
 
 
 def mark(ticker: str, price: float, now: float | None = None,

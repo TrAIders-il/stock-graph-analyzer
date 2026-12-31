@@ -87,6 +87,83 @@ def test_a_late_commission_completes_its_fill(book_db):
             ledger.reconcile(book, [replace(first, commission=0.99)], held)
 
 
+BOUGHT = Fill("a", "AAA", "buy", 10, 30.0, 0.0, 1.0, "one")
+HELD = [Position("AAA", 10, 30.0)]
+
+
+def correct(book, was=0.0, commission=2.5, execution_id="one", positions=HELD, note="statement of 12-30"):
+    return ledger.correct_commission(book, execution_id, was=was, commission=commission,
+                                     positions=positions, ts=5.0, note=note)
+
+
+def test_a_known_commission_changes_only_when_a_person_corrects_it(book_db):
+    with ledger.account_lock(KEY) as book:
+        ledger.reconcile(book, [BOUGHT], HELD)
+    with pytest.raises(ValueError, match="correction"):
+        with ledger.account_lock(KEY) as book:
+            ledger.reconcile(book, [replace(BOUGHT, commission=2.5)], HELD)
+    with ledger.account_lock(KEY) as book:
+        assert ledger.reconcile(book, [], HELD) == [BOUGHT]             # nothing slipped in
+        assert correct(book) is True
+    with ledger.account_lock(KEY) as book:                              # after a restart
+        assert correct(book) is False                                   # the same one, once
+        # the broker may show the corrected amount, the old one again, or none
+        for seen in (2.5, 0.0, -0.0, None):
+            assert ledger.reconcile(book, [replace(BOUGHT, commission=seen)], HELD) == [
+                replace(BOUGHT, commission=2.5)]
+        [event] = book.events()
+        assert (event["event_id"], event["kind"], event["cash"], event["note"]) == (
+            "fee:one:000:0.0:2.5", "fee", 0.0, "statement of 12-30")
+    for other in (replace(BOUGHT, commission=3.0), replace(BOUGHT, commission=0.0, price=30.01)):
+        with pytest.raises(ValueError, match="correction"):
+            with ledger.account_lock(KEY) as book:
+                ledger.reconcile(book, [other], HELD)
+    with book_db.connect() as db:
+        assert db.exec_driver_sql("SELECT commission, commission_source FROM broker_executions"
+                                  ).fetchall() == [(2.5, "corrected")]
+
+
+def test_a_correction_can_itself_be_corrected(book_db):
+    with ledger.account_lock(KEY) as book:
+        ledger.reconcile(book, [BOUGHT], HELD)
+        assert correct(book, 0.0, 25.0) and correct(book, 25.0, 2.5)    # a typing mistake
+        assert correct(book, 2.5, 0.0) and correct(book, 0.0, 2.5)      # there and back
+        assert [f.commission for f in ledger.reconcile(book, [BOUGHT], HELD)] == [2.5]
+        assert [e["event_id"] for e in book.events()] == [
+            "fee:one:000:0.0:25.0", "fee:one:001:25.0:2.5", "fee:one:002:2.5:0.0",
+            "fee:one:003:0.0:2.5"]
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"was": 1.0}, "recorded commission is 0.0"), ({"commission": 0.0}, "already that amount"),
+    ({"commission": float("nan")}, "invalid"), ({"note": " "}, "reason"),
+    ({"execution_id": "two"}, "not reported"), ({"execution_id": "x.01"}, "unknown or replaced"),
+    ({"execution_id": "nine"}, "unknown or replaced"),
+    ({"positions": [Position("AAA", 9, 30.0)]}, "disagree")])
+def test_a_correction_that_does_not_fit_the_record_changes_nothing(book_db, change, why):
+    late = Fill("b", "BBB", "buy", 1, 30.0, None, 2.0, "two")
+    old, new = (Fill("c", "CCC", "buy", 1, p, 0.0, 3.0, f"x.0{n}") for n, p in ((1, 30.0), (2, 29.0)))
+    held = [*HELD, Position("BBB", 1, 30.0), Position("CCC", 1, 29.0)]
+    with ledger.account_lock(KEY) as book:
+        before = ledger.reconcile(book, [BOUGHT, late, old, new], held)
+    with pytest.raises(ValueError, match=why):
+        with ledger.account_lock(KEY) as book:
+            correct(book, **{"positions": held, **change})
+    with ledger.account_lock(KEY) as book:
+        assert ledger.reconcile(book, [], held) == before and book.events() == []
+
+
+def test_the_cash_agrees_once_the_commission_is_corrected(book_db):
+    """$1,000, ten shares at $30 and a $2.50 fee the broker first reported as zero."""
+    with ledger.account_lock(KEY) as book:
+        ledger.check_cash(book, 1000.0, [])
+        fills = ledger.reconcile(book, [BOUGHT], HELD)
+        with pytest.raises(ValueError, match="disagree by -2.50"):
+            ledger.check_cash(book, 697.5, fills)
+        correct(book)
+        ledger.check_cash(book, 697.5, ledger.reconcile(book, [], HELD))
+
+
 @pytest.mark.parametrize("change", [{"qty": 9}, {"price": 30.01}, {"side": "sell"}, {"ts": 2.0},
                                     {"symbol": "BBB"}, {"client_order_id": "b"}])
 def test_any_other_change_is_a_correction(book_db, change):
